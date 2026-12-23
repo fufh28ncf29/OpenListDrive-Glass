@@ -8,12 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: 'Apple runner image (macos-14 / macos-15 / macos-26)'
+        description: 'Apple runner image (macos-15 / macos-26)'
         required: false
-        default: 'macos-14'
+        default: 'macos-15'
         type: choice
         options:
-          - macos-14
           - macos-15
           - macos-26
 
@@ -45,7 +44,7 @@ jobs:
 
   apple-macos-and-ios:
     name: Apple macOS ARM64 (.dmg) & iOS / LiveContainer (.ipa) + KMP XCFramework
-    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

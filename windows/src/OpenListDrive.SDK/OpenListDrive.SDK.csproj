@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>OpenListDrive.SDK</RootNamespace>
+    <AssemblyName>OpenListDrive.SDK</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenListDrive.Core\OpenListDrive.Core.csproj" />
+  </ItemGroup>
+</Project>

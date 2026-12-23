@@ -1,0 +1,26 @@
+{
+  "version": "v4.2.10",
+  "license": "AGPL-3.0",
+  "repository": "https://github.com/OpenListTeam/OpenList",
+  "releaseUrl": "https://github.com/OpenListTeam/OpenList/releases/tag/v4.2.10",
+  "assets": {
+    "darwin-arm64": {
+      "fileName": "openlist-darwin-arm64.tar.gz",
+      "url": "https://github.com/OpenListTeam/OpenList/releases/download/v4.2.10/openlist-darwin-arm64.tar.gz",
+      "sha256": "160f22aba518107bc4523c4b1a27afb6af3b00aed9870ea37505ebca2d4b8ccc",
+      "executableName": "openlist"
+    },
+    "windows-amd64": {
+      "fileName": "openlist-windows-amd64.zip",
+      "url": "https://github.com/OpenListTeam/OpenList/releases/download/v4.2.10/openlist-windows-amd64.zip",
+      "sha256": "e5317fb186a541558421ffebd4b0b9579d0292f9e884025f0b85994bbf6c7c81",
+      "executableName": "openlist.exe"
+    },
+    "windows-arm64": {
+      "fileName": "openlist-windows-arm64.zip",
+      "url": "https://github.com/OpenListTeam/OpenList/releases/download/v4.2.10/openlist-windows-arm64.zip",
+      "sha256": "90a695c3e0b2d18bcae14beeda0828980d75419f7b0d2c0d89d03b5f8e1831e1",
+      "executableName": "openlist.exe"
+    }
+  }
+}

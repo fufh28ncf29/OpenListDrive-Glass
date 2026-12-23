@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>OpenListDrive.App</RootNamespace>
+    <AssemblyName>OpenListDrive</AssemblyName>
+    <ApplicationIcon>Assets\OpenListDrive.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Remove="Assets\OpenListDrive.ico" />
+    <Content Include="Assets\OpenListDrive.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.241114003" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.22621.3233" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenListDrive.Core\OpenListDrive.Core.csproj" />
+    <ProjectReference Include="..\OpenListDrive.SDK\OpenListDrive.SDK.csproj" />
+    <ProjectReference Include="..\OpenListDrive.SyncEngine\OpenListDrive.SyncEngine.csproj" />
+    <ProjectReference Include="..\OpenListDrive.Service\OpenListDrive.Service.csproj" />
+    <ProjectReference Include="..\OpenListDrive.CloudFiles\OpenListDrive.CloudFiles.csproj" />
+    <ProjectReference Include="..\OpenListDrive.VirtualDisk\OpenListDrive.VirtualDisk.csproj" />
+    <ProjectReference Include="..\OpenListDrive.Shell\OpenListDrive.Shell.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,49 @@
+name: OpenListDrive
+options:
+  bundleIdPrefix: io.openlistdrive
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  OpenListDriveCore:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_REQUIRED: NO
+
+targets:
+  OpenListDrive:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/OpenListDriveApp
+    resources:
+      - path: Resources/AppIcon.icns
+      - path: Vendor/openlist/openlist
+        buildPhase: resources
+        optional: true
+    info:
+      path: Resources/Info-App.plist
+    entitlements:
+      path: Entitlements/OpenListDrive.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.openlistdrive.app
+        PRODUCT_NAME: OpenListDrive
+    dependencies:
+      - package: OpenListDriveCore
+        product: OpenListCore
+      - package: OpenListDriveCore
+        product: OpenListSDK
+      - package: OpenListDriveCore
+        product: OpenListService
+      - package: OpenListDriveCore
+        product: OpenListSyncEngine
+      - package: OpenListDriveCore
+        product: OpenListUpdate

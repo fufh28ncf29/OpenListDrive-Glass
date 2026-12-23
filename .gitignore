@@ -1,0 +1,48 @@
+# SwiftPM & Xcode build outputs
+.build/
+.swiftpm/
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Packaged binaries & DMG artifacts (built automatically in GitHub Actions)
+dist/
+*.dmg
+*.tar.gz
+*.zip
+
+# Bundled OpenList binary (downloaded & SHA256-verified by CI / build script; exceeds GitHub 100MB limit)
+Vendor/openlist/
+Vendor/openlist-win/
+
+# Windows .NET / Visual Studio / WinUI 3 outputs
+windows/**/bin/
+windows/**/obj/
+windows/**/publish/
+.vs/
+*.user
+*.suo
+*.exe
+*.msi
+*.msix
+
+# macOS system files
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# KMP / Gradle / Mobile build outputs
+.gradle/
+shared-core/build/
+shared-core/.gradle/
+mobile/android/build/
+mobile/android/.gradle/
+core/
+vlc/
+out/
+out-lc/
+unsigned/
+Vendor/rclone/
+Vendor/rclone-*/

@@ -1,0 +1,32 @@
+{
+  "designLanguage": "Apple Liquid Glass",
+  "version": "1.0.0-glass",
+  "radii": {
+    "card": 20,
+    "sheet": 24,
+    "tile": 14,
+    "capsule": 999
+  },
+  "specularRim": {
+    "width": 0.75,
+    "lightTopAlpha": 0.52,
+    "lightBottomAlpha": 0.12,
+    "darkTopAlpha": 0.28,
+    "darkBottomAlpha": 0.06
+  },
+  "palette": {
+    "accentBlue": "#0A84FF",
+    "accentCyan": "#38BDF8",
+    "accentIndigo": "#5E5CE6",
+    "glassSurfaceLight": "#B8FFFFFF",
+    "glassSurfaceDark": "#8A161B26",
+    "canvasLight": "#F2F5FA",
+    "canvasDark": "#0B0F17"
+  },
+  "platforms": {
+    "macos": "macOS 26 .glassEffect() + GlassEffectContainer (macOS 14-15 .ultraThinMaterial specular fallback)",
+    "ios": "iOS 26 .glassEffect() + LiveContainer-optimized guest framework (iOS 17-18 .ultraThinMaterial specular fallback)",
+    "windows": "WinUI 3 MicaBackdrop BaseAlt + LiquidGlassStyles translucent specular cards",
+    "android": "Jetpack Compose Material 3 LiquidGlassTheme translucent specular surfaces"
+  }
+}

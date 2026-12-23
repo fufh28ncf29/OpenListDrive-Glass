@@ -1,0 +1,8 @@
+OpenList Drive uses libVLC for compatible playback.
+Android libvlc-all 3.6.5 https://code.videolan.org/videolan/vlc-android
+iOS MobileVLCKit 3.7.3 https://code.videolan.org/videolan/VLCKit
+VideoLAN and contributors, GNU LGPL 2.1 or later.
+https://www.videolan.org/vlc/download-sources.html
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+Rebuild with a compatible replacement library using mobile/android/build.gradle.kts
+or the vlc/MobileVLCKit.framework directory and mobile/ios/build.sh.

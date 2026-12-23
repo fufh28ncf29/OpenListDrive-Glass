@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>OpenListDrive.SyncEngine</RootNamespace>
+    <AssemblyName>OpenListDrive.SyncEngine</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenListDrive.Core\OpenListDrive.Core.csproj" />
+    <ProjectReference Include="..\OpenListDrive.SDK\OpenListDrive.SDK.csproj" />
+  </ItemGroup>
+</Project>

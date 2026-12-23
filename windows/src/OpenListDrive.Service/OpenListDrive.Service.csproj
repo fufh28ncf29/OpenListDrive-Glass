@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>OpenListDrive.Service</RootNamespace>
+    <AssemblyName>OpenListDrive.Service</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenListDrive.Core\OpenListDrive.Core.csproj" />
+    <ProjectReference Include="..\OpenListDrive.SDK\OpenListDrive.SDK.csproj" />
+  </ItemGroup>
+</Project>

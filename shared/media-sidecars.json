@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "videoExtensions": [
+    "mp4", "mov", "m4v", "mkv", "avi", "ts", "webm", "m3u8",
+    "mpg", "mpeg", "flv", "mts", "m2ts", "3gp", "wmv", "rmvb", "strm"
+  ],
+  "imageExtensions": [
+    "jpg", "jpeg", "png", "webp", "avif", "heic", "bmp", "tif", "tiff"
+  ],
+  "explicitPosterSuffixes": ["-poster", "_poster", ".poster"],
+  "explicitCoverSuffixes": ["-cover", "_cover", ".cover"],
+  "explicitThumbSuffixes": ["-thumb", "_thumb", ".thumb"],
+  "singleVideoFolderPosters": ["poster", "folder", "cover"],
+  "singleVideoFolderNfos": ["movie", "tvshow"],
+  "imageExtensionPriority": ["jpg", "jpeg", "webp", "png", "avif", "heic"]
+}

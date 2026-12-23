@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>OpenListDrive.VirtualDisk</RootNamespace>
+    <AssemblyName>OpenListDrive.VirtualDisk</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="winfsp.net" Version="2.2.26323" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenListDrive.Core\OpenListDrive.Core.csproj" />
+    <ProjectReference Include="..\OpenListDrive.SDK\OpenListDrive.SDK.csproj" />
+  </ItemGroup>
+</Project>

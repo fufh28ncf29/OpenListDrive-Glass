@@ -1,0 +1,76 @@
+<Page
+    x:Class="OpenListDrive.App.Views.SharesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid RowSpacing="12" Padding="24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Spacing="6">
+            <TextBlock Text="文件分享管理" Style="{ThemeResource TitleTextBlockStyle}" />
+            <TextBlock Text="严格区分本机 localhost / 局域网 LAN / 公网 / 网盘直链，真实后端校验密码、有效期与下载次数，绝不泄露管理员 Token" Opacity="0.72" FontSize="12" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="300" />
+            </Grid.ColumnDefinitions>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12">
+                <ListView x:Name="SharesListView" SelectionMode="Single" SelectionChanged="SharesListView_SelectionChanged">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="6,8" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{Binding Title}" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="{Binding Url}" FontSize="11" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Policy}" FontSize="11" Opacity="0.65" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+
+            <!-- QR Code & Actions Pane -->
+            <Border Grid.Column="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="分享详情与二维码" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <Border Background="White" CornerRadius="8" Padding="10" HorizontalAlignment="Center">
+                        <Image x:Name="QrCodeImage" Width="200" Height="200" />
+                    </Border>
+                    <TextBlock x:Name="SelectedScopeText" Style="{ThemeResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SelectedUrlText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    <InfoBar x:Name="LocalhostWarningBar"
+                             IsOpen="False"
+                             IsClosable="False"
+                             Severity="Warning"
+                             Title="仅限本机访问"
+                             Message="当前服务仅监听 127.0.0.1，其他设备无法打开此链接。可在设置中启用局域网共享或配置公网反向代理地址。" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="复制链接" Style="{ThemeResource AccentButtonStyle}" Click="CopyLink_Click" />
+                        <Button Content="取消分享" Click="RevokeShare_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>

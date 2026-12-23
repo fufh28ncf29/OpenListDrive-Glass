@@ -1,0 +1,158 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using OpenListDrive.Core.Models;
+using OpenListDrive.Core.Paths;
+using OpenListDrive.SDK;
+
+namespace OpenListDrive.Service;
+
+/// <summary>
+/// Loopback-only (`127.0.0.1`) authenticated HTTP Range streaming proxy for native video & audio preview.
+/// Allows WinUI 3 MediaPlayerElement and external players (VLC/PotPlayer/Windows Media Player) to
+/// stream private/authenticated OpenList videos with instant seek-bar scrubbing without downloading the file!
+/// </summary>
+public sealed class LocalMediaStreamProxy : IDisposable
+{
+    private readonly ConcurrentDictionary<string, (OpenListClient Client, RemoteFileItem Item)> _entries = new();
+    private HttpListener? _listener;
+    private CancellationTokenSource? _cts;
+    private int _port;
+
+    public void EnsureStarted()
+    {
+        if (_listener?.IsListening == true) return;
+        _port = FindFreePort();
+        _cts = new CancellationTokenSource();
+        var l = new HttpListener();
+        l.Prefixes.Add($"http://127.0.0.1:{_port}/stream/");
+        l.Start();
+        _listener = l;
+        _ = Task.Run(() => AcceptLoopAsync(l, _cts.Token));
+    }
+
+    public Uri RegisterPlaybackUri(OpenListClient client, RemoteFileItem item)
+    {
+        EnsureStarted();
+        var id = Guid.NewGuid().ToString("N");
+        _entries[id] = (client, item);
+        // Keep dictionary bounded
+        if (_entries.Count > 64)
+        {
+            foreach (var oldKey in _entries.Keys.Take(_entries.Count - 32))
+                _entries.TryRemove(oldKey, out _);
+        }
+        var safeFileName = Uri.EscapeDataString(item.Name);
+        return new Uri($"http://127.0.0.1:{_port}/stream/{id}/{safeFileName}");
+    }
+
+    private async Task AcceptLoopAsync(HttpListener listener, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && listener.IsListening)
+        {
+            HttpListenerContext ctx;
+            try { ctx = await listener.GetContextAsync(); }
+            catch { break; }
+            _ = Task.Run(() => HandleRequestAsync(ctx, ct), ct);
+        }
+    }
+
+    private async Task HandleRequestAsync(HttpListenerContext ctx, CancellationToken ct)
+    {
+        try
+        {
+            var segs = ctx.Request.Url?.AbsolutePath.Trim('/').Split('/') ?? [];
+            if (segs.Length < 2 || !_entries.TryGetValue(segs[1], out var entry))
+            {
+                ctx.Response.StatusCode = 404;
+                ctx.Response.Close();
+                return;
+            }
+
+            var (client, item) = entry;
+            var fullItem = string.IsNullOrWhiteSpace(item.RawUrl) ? await client.GetItemAsync(item.Path, ct: ct) : item;
+            var targetUri = client.ResolveDownloadUri(fullItem);
+
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var method = ctx.Request.HttpMethod.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+                ? HttpMethod.Head : HttpMethod.Get;
+            var rangeHeader = ctx.Request.Headers["Range"];
+
+            async Task<HttpResponseMessage> SendUpstreamAsync(Uri uri)
+            {
+                using var req = new HttpRequestMessage(method, uri);
+                if (uri.Host.Equals(client.BaseUri.Host, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(client.CurrentToken))
+                    req.Headers.TryAddWithoutValidation("Authorization", client.CurrentToken);
+                if (!string.IsNullOrWhiteSpace(rangeHeader))
+                    req.Headers.TryAddWithoutValidation("Range", rangeHeader);
+                return await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+
+            var upstream = await SendUpstreamAsync(targetUri);
+            if (client.ShouldFallbackToProxy(targetUri, upstream.StatusCode))
+            {
+                upstream.Dispose();
+                client.RememberMountRequiresProxy(fullItem.Path);
+                var proxyUri = client.BuildProxyStreamUri(fullItem.Path, fullItem.Sign);
+                upstream = await SendUpstreamAsync(proxyUri);
+            }
+
+            using (upstream)
+            {
+                ctx.Response.StatusCode = (int)upstream.StatusCode;
+                ctx.Response.ContentType = GuessMimeType(fullItem.Name);
+                ctx.Response.AddHeader("Accept-Ranges", "bytes");
+
+                if (upstream.Content.Headers.ContentRange is { } cr)
+                    ctx.Response.AddHeader("Content-Range", cr.ToString());
+                if (upstream.Content.Headers.ContentLength is long cl)
+                    ctx.Response.ContentLength64 = cl;
+
+                if (method == HttpMethod.Get)
+                {
+                    await using var stream = await upstream.Content.ReadAsStreamAsync(ct);
+                    await stream.CopyToAsync(ctx.Response.OutputStream, 128 * 1024, ct);
+                }
+                ctx.Response.OutputStream.Close();
+            }
+        }
+        catch
+        {
+            try { ctx.Response.Abort(); } catch { }
+        }
+    }
+
+    private static string GuessMimeType(string name) => OpenListPath.Extension(name) switch
+    {
+        "mp4" or "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "ts" or "m2ts" or "mts" => "video/mp2t",
+        "flv" => "video/x-flv",
+        "wmv" => "video/x-ms-wmv",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "m4a" or "aac" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        _ => "application/octet-stream"
+    };
+
+    private static int FindFreePort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        try { _listener?.Stop(); _listener?.Close(); } catch { }
+        _listener = null;
+    }
+}

@@ -1,0 +1,62 @@
+<Page
+    x:Class="OpenListDrive.App.Views.NativeAdminPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid RowSpacing="12" Padding="24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <StackPanel>
+                <TextBlock Text="原生 OpenList 管理后台（零 WebView）" Style="{ThemeResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="DriverCountText" Opacity="0.72" FontSize="12" Text="支持动态读取 OpenList 全部 94+ 存储驱动架构、用户权限、元信息与站点设置" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="刷新数据" Click="RefreshAdmin_Click" />
+                <Button Content="在浏览器打开原版后台" Click="OpenWebAdmin_Click" />
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+            <ComboBox x:Name="SectionCombo" Width="200" SelectedIndex="0" SelectionChanged="SectionCombo_SelectionChanged">
+                <ComboBoxItem Content="网盘存储挂载 (storage)" Tag="storage" />
+                <ComboBoxItem Content="用户与权限 (user)" Tag="user" />
+                <ComboBoxItem Content="元信息规则 (meta)" Tag="meta" />
+                <ComboBoxItem Content="站点系统设置 (setting)" Tag="setting" />
+            </ComboBox>
+            <Button Content="挂载新存储" Style="{ThemeResource AccentButtonStyle}" Click="AddStorage_Click" />
+            <Button Content="启用所选" Click="EnableSelected_Click" />
+            <Button Content="禁用所选" Click="DisableSelected_Click" />
+            <Button Content="删除所选" Click="DeleteSelected_Click" />
+        </StackPanel>
+
+        <Border Grid.Row="2"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12">
+            <ListView x:Name="AdminRecordsList" SelectionMode="Single">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Padding="6,8" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Title}" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Border>
+    </Grid>
+</Page>

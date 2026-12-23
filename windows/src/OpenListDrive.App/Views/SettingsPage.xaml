@@ -1,0 +1,81 @@
+<Page
+    x:Class="OpenListDrive.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer Padding="24,18">
+        <StackPanel Spacing="18" MaxWidth="920" HorizontalAlignment="Left">
+            <TextBlock Text="设置" Style="{ThemeResource TitleTextBlockStyle}" />
+
+            <!-- 1. General & Theme -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="通用与外观 (Fluent Design)" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <ToggleSwitch x:Name="LaunchAtLoginSwitch" Header="登录 Windows 后自动静默启动到系统托盘" />
+                    <ToggleSwitch x:Name="KeepRunningSwitch" Header="关闭主窗口后保持同步引擎、云盘与本地服务在后台运行" />
+                    <ComboBox x:Name="ThemeCombo" Header="界面主题" Width="240">
+                        <ComboBoxItem Content="跟随系统" />
+                        <ComboBoxItem Content="浅色模式" />
+                        <ComboBoxItem Content="深色模式" />
+                    </ComboBox>
+                </StackPanel>
+            </Border>
+
+            <!-- 2. Multi-Site Servers -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel Spacing="10">
+                    <Grid>
+                        <TextBlock Text="服务器与多账号（凭据由 Windows Credential Manager / DPAPI 加密存储）" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                        <Button Content="添加远程 OpenList / WebDAV 站点" Style="{ThemeResource AccentButtonStyle}" HorizontalAlignment="Right" Click="AddSite_Click" />
+                    </Grid>
+                    <ListView x:Name="SitesListView" SelectionMode="Single" MaxHeight="200">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="4,6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.72" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="重新连接所选" Click="ReconnectSite_Click" />
+                        <Button Content="移除所选远程站点" Click="RemoveSite_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 3. Sync, Transfers, Cache & Smart Media -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="同步、传输、本地索引与智能媒体体验" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <NumberBox x:Name="MaxUpBox" Header="并发上传数" Minimum="1" Maximum="12" Width="150" />
+                        <NumberBox x:Name="MaxDownBox" Header="并发下载数" Minimum="1" Maximum="12" Width="150" />
+                        <NumberBox x:Name="UpLimitBox" Header="上传限速 (KB/s, 0=不限)" Minimum="0" Maximum="1000000" Width="200" />
+                        <NumberBox x:Name="DownLimitBox" Header="下载限速 (KB/s, 0=不限)" Minimum="0" Maximum="1000000" Width="200" />
+                    </StackPanel>
+                    <ToggleSwitch x:Name="LocalIndexSwitch" Header="启用 SQLite WAL 本地目录索引（秒开深层与超大云端目录）" />
+                    <ToggleSwitch x:Name="SmartMediaSwitch" Header="智能媒体配对：存在同名 .nfo / -poster / -thumb 时优先海报缩略图并自动隐藏附属文件" />
+                    <ToggleSwitch x:Name="ExplorerMenuSwitch" Header="注册 Windows 资源管理器右键菜单（无需管理员权限）" />
+                    <ToggleSwitch x:Name="LanShareSwitch" Header="允许局域网设备访问本地 OpenList 与分享网关（默认仅限本机 127.0.0.1）" />
+                    <TextBox x:Name="PublicShareUrlBox" Header="公网反向代理基地址（可选，用于生成公网可访问分享链接）" PlaceholderText="例如：https://drive.example.com" />
+                </StackPanel>
+            </Border>
+
+            <!-- 4. Save & Updates -->
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <Button Content="保存全部设置" Style="{ThemeResource AccentButtonStyle}" Click="SaveSettings_Click" />
+                <Button Content="检查应用更新" Click="CheckAppUpdate_Click" />
+                <TextBlock x:Name="AboutText" VerticalAlignment="Center" Opacity="0.72" Text="OpenList Drive for Windows v1.0.0 • MIT License • 内置 OpenList Core (AGPLv3 独立子进程)" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

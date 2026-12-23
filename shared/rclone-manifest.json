@@ -1,0 +1,26 @@
+{
+  "version": "1.76.1",
+  "license": "MIT",
+  "homepage": "https://rclone.org/",
+  "repository": "https://github.com/rclone/rclone",
+  "assets": {
+    "win-x64": {
+      "fileName": "rclone-v1.76.1-windows-amd64.zip",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-windows-amd64.zip",
+      "sha256": "dd427474e0cdb8bf1461c742340c893f153ec7bede92e5c1c80659248ec1dfa8",
+      "binaryInsideZip": "rclone-v1.76.1-windows-amd64/rclone.exe"
+    },
+    "win-arm64": {
+      "fileName": "rclone-v1.76.1-windows-arm64.zip",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-windows-arm64.zip",
+      "sha256": "66b5f01604aa913284689a6b0c1111523c4d8317d47650232cf995a9fe50f805",
+      "binaryInsideZip": "rclone-v1.76.1-windows-arm64/rclone.exe"
+    },
+    "osx-arm64": {
+      "fileName": "rclone-v1.76.1-osx-arm64.zip",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-osx-arm64.zip",
+      "sha256": "f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292",
+      "binaryInsideZip": "rclone-v1.76.1-osx-arm64/rclone"
+    }
+  }
+}

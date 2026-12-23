@@ -1,0 +1,375 @@
+<Page
+    xmlns:views="using:OpenListDrive.App.Views"
+    x:Class="OpenListDrive.App.Views.FileBrowserPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    AllowDrop="True"
+    DragOver="Page_DragOver"
+    Drop="Page_Drop">
+
+    <Grid RowSpacing="10" Padding="20,16,20,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Fluent Command Bar & Path Navigation -->
+        <Grid Grid.Row="0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="2*" MaxWidth="340" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button x:Name="BackBtn" Click="Back_Click" ToolTipService.ToolTip="后退">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                </Button>
+                <Button x:Name="ForwardBtn" Click="Forward_Click" ToolTipService.ToolTip="前进">
+                    <FontIcon Glyph="&#xE72A;" FontSize="14" />
+                </Button>
+                <Button x:Name="UpBtn" Click="Up_Click" ToolTipService.ToolTip="上级目录">
+                    <FontIcon Glyph="&#xE74A;" FontSize="14" />
+                </Button>
+                <Button Click="Refresh_Click" ToolTipService.ToolTip="刷新当前目录 (强制从云端拉取)">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                </Button>
+            </StackPanel>
+
+            <Border Grid.Column="1"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10,4"
+                    VerticalAlignment="Center">
+                <TextBlock x:Name="CurrentPathText" Text="/" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </Border>
+
+            <AutoSuggestBox Grid.Column="2"
+                            x:Name="SearchBox"
+                            PlaceholderText="搜索文件（本地索引 + 云端）"
+                            QueryIcon="Find"
+                            QuerySubmitted="SearchBox_QuerySubmitted" />
+
+
+        </Grid>
+
+        <!-- Sub-toolbar: View Switcher (Grid default / List), smart sidecar toggle, actions -->
+        <StackPanel Grid.Row="1" Spacing="6">
+            <views:CommandWrapPanel>
+                <Button Content="上传文件" Style="{ThemeResource AccentButtonStyle}" Click="UploadFiles_Click" />
+                <Button Content="上传文件夹" Click="UploadFolder_Click" />
+                <Button Content="新建文件夹" Click="NewFolder_Click" />
+                <Button x:Name="BuildIndexBtn" Content="本地索引" Click="BuildLocalIndex_Click" ToolTipService.ToolTip="建立 SQLite 本地目录索引，大幅提升深层目录打开、文件夹封面与搜索速度" />
+                <Button x:Name="BackfillSidecarsBtn" Content="补全 NFO/海报" Click="BackfillSidecars_Click" ToolTipService.ToolTip="复用本地索引数据库全盘扫描缺失 NFO/海报的视频，调用 FFmpeg 自动抽帧并回传网盘" />
+                <CheckBox x:Name="ShowSidecarsCheck"
+                          Content="显示 .nfo / 海报附属文件"
+                          Checked="ShowSidecarsCheck_Changed"
+                          Unchecked="ShowSidecarsCheck_Changed" />
+                <Button x:Name="GridViewBtn" Click="SwitchToGridView_Click" ToolTipService.ToolTip="大图网格视图（展示海报与缩略图）">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xF0E2;" FontSize="14" />
+                        <TextBlock Text="网格" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ListViewBtn" Click="SwitchToListView_Click" ToolTipService.ToolTip="详细列表视图">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8FD;" FontSize="14" />
+                        <TextBlock Text="列表" />
+                    </StackPanel>
+                </Button>
+                <Button Content="下载" Click="DownloadSelected_Click" />
+                <Button Content="分享" Click="ShareSelected_Click" />
+                <Button Content="重命名" Click="RenameSelected_Click" />
+                <Button Content="删除" Click="DeleteSelected_Click" />
+            </views:CommandWrapPanel>
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ProgressRing x:Name="LoadingRing" IsActive="False" Width="18" Height="18" />
+                <StackPanel Grid.Column="1">
+                    <TextBlock x:Name="StatusMetaText" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ProgressStatusText" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+
+        <!-- Live FFmpeg / Video Sidecar Generation & Cloud Upload Activity Bar -->
+        <Border x:Name="SidecarStatusBar"
+                Grid.Row="2"
+                Visibility="Collapsed"
+                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,6">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ProgressRing x:Name="SidecarBusyRing" IsActive="False" Width="16" Height="16" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock x:Name="SidecarStatusText" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="SidecarCountsText" FontSize="11" Opacity="0.72" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <CheckBox x:Name="SidecarAutoCheck" Content="自动生成并回传" IsChecked="True" MinWidth="0" Checked="SidecarAutoCheck_Changed" Unchecked="SidecarAutoCheck_Changed" />
+                    <Button x:Name="StopSidecarBtn" Content="停止" Visibility="Collapsed" Click="StopSidecarBtn_Click" Padding="10,3" />
+                    <Button x:Name="CloseSidecarBannerBtn" Content="✕" Visibility="Collapsed" Click="CloseSidecarBanner_Click" Padding="8,3" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main File Canvas: Default Rich Fluent GridView + Optional ListView -->
+        <Border Grid.Row="3"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="10">
+            <Grid>
+                <!-- 1. Gorgeous Large-Card Grid View (Default! Virtualized on-demand thumbnails) -->
+                <GridView x:Name="FilesGridView" SizeChanged="ResizeTiles" Loaded="TilesLoaded"
+                          SelectionMode="Extended"
+                          IsDoubleTapEnabled="True"
+                          ContainerContentChanging="FilesContainer_ContainerContentChanging"
+                          DoubleTapped="FilesContainer_DoubleTapped"
+                          RightTapped="FilesContainer_RightTapped">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="252" ItemHeight="210" /></ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
+                    <GridView.ItemContainerTransitions><TransitionCollection /></GridView.ItemContainerTransitions>
+                    <GridView.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Text="打开 / 在线流式预览" Click="OpenSelectedContext_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="使用内置 mpv 全格式播放" Click="PlayWithMpvContext_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B2;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="添加到时光相册并扫描" Click="AddToPhotos_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="FFmpeg 生成并回传 NFO 与海报" Click="GenerateSidecarsContext_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE76E;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="下载到本地" Click="DownloadSelected_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="创建分享链接与二维码" Click="ShareSelected_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="复制到其他云盘…" Click="CopyToCloudDrive_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="移动到其他云盘…" Click="MoveToCloudDrive_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="重命名" Click="RenameSelected_Click" />
+                            <MenuFlyoutItem Text="删除" Click="DeleteSelected_Click" />
+                        </MenuFlyout>
+                    </GridView.ContextFlyout>
+                    <GridView.ItemContainerStyle>
+                        <Style TargetType="GridViewItem">
+                            <Setter Property="Margin" Value="6" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </GridView.ItemContainerStyle>
+                    <GridView.ItemTemplate>
+                        <DataTemplate>
+                            <Border HorizontalAlignment="Stretch"
+                                    Height="198"
+                                    Background="Transparent"
+                                    CornerRadius="10"
+                                    Padding="4">
+                                <Grid RowSpacing="7">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="138" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Top 16:9 Widescreen Visual Cover / Folder Tile / File Badge (strictly uniform 240x135) -->
+                                    <Border Grid.Row="0"
+                                            HorizontalAlignment="Stretch"
+                                            Height="135"
+                                            CornerRadius="10"
+                                            Background="{Binding CardBackgroundBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1">
+                                        <Grid HorizontalAlignment="Stretch" Height="135">
+                                            <!-- Styled Folder Tile (when folder has no media cover yet) -->
+                                            <Grid Visibility="{Binding FolderPlaceholderVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <StackPanel HorizontalAlignment="Center" Spacing="0">
+                                                    <Border Width="48" Height="13" CornerRadius="6,6,0,0" HorizontalAlignment="Left" Margin="6,0,0,-2" Background="#FF2B7CE9" />
+                                                    <Border Width="116" Height="78" CornerRadius="10" Background="#FF4FA3FF">
+                                                        <Grid>
+                                                            <Border Height="22" VerticalAlignment="Top" CornerRadius="10,10,0,0" Background="#28FFFFFF" />
+                                                            <FontIcon Glyph="&#xE8B7;" FontSize="34" Foreground="White" Opacity="0.92" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Grid>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Styled Non-Folder File Placeholder (until video frame/thumb loads or for docs/archives) -->
+                                            <StackPanel Visibility="{Binding FilePlaceholderVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+                                                <Border Width="58" Height="58" CornerRadius="14" Background="{Binding BadgeBrush}">
+                                                    <FontIcon Glyph="{Binding IconGlyph}" FontSize="28" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Center">
+                                                    <TextBlock Text="{Binding TypePill}" FontSize="10" FontWeight="SemiBold" Opacity="0.88" />
+                                                </Border>
+                                            </StackPanel>
+
+                                            <!-- Loaded Poster / Real 16:9 Video Frame / Image Thumbnail -->
+                                            <Image Source="{Binding ThumbnailSource}"
+                                                   Visibility="{Binding ThumbnailVisibility}"
+                                                   HorizontalAlignment="Stretch"
+                                                   Height="135"
+                                                   Stretch="UniformToFill" />
+
+                                            <!-- Bottom-right Duration / Format Pill for Videos (e.g. 33:53) -->
+                                            <Border Visibility="{Binding VideoBadgeVisibility}"
+                                                    Background="#CC000000"
+                                                    CornerRadius="6"
+                                                    Padding="7,2"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Bottom"
+                                                    Margin="0,0,8,8">
+                                                <TextBlock Text="{Binding VideoBadgeText}" FontSize="11" Foreground="White" FontWeight="SemiBold" />
+                                            </Border>
+
+                                            <!-- Folder Cover Corner Badge (when folder displays a media cover!) -->
+                                            <Border Visibility="{Binding FolderCoverBadgeVisibility}"
+                                                    Background="#CC1E6FE8"
+                                                    CornerRadius="6"
+                                                    Padding="6,2"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Top"
+                                                    Margin="8,8,0,0">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <FontIcon Glyph="&#xE8B7;" FontSize="11" Foreground="White" />
+                                                    <TextBlock Text="文件夹" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Bottom File Name & Metadata (Date · Resolution · Size) -->
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Top" Padding="2,0">
+                                        <TextBlock Text="{Binding Name}"
+                                                   Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                                   FontSize="13"
+                                                   MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTipService.ToolTip="{Binding Name}" />
+                                        <TextBlock Text="{Binding CompactMeta}"
+                                                   FontSize="11"
+                                                   Opacity="0.68"
+                                                   MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </GridView.ItemTemplate>
+                </GridView>
+
+                <!-- 2. Detailed List View (with 40x40 live thumbnails/posters!) -->
+                <ListView x:Name="FilesListView"
+                          Visibility="Collapsed"
+                          SelectionMode="Extended"
+                          IsDoubleTapEnabled="True"
+                          ContainerContentChanging="FilesContainer_ContainerContentChanging"
+                          DoubleTapped="FilesContainer_DoubleTapped"
+                          RightTapped="FilesContainer_RightTapped">
+                    <ListView.ItemContainerTransitions><TransitionCollection /></ListView.ItemContainerTransitions>
+                    <ListView.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Text="打开 / 在线流式预览" Click="OpenSelectedContext_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="使用内置 mpv 全格式播放" Click="PlayWithMpvContext_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B2;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="添加到时光相册并扫描" Click="AddToPhotos_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="FFmpeg 生成并回传 NFO 与海报" Click="GenerateSidecarsContext_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE76E;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="下载到本地" Click="DownloadSelected_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="创建分享链接与二维码" Click="ShareSelected_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="复制到其他云盘…" Click="CopyToCloudDrive_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="移动到其他云盘…" Click="MoveToCloudDrive_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="重命名" Click="RenameSelected_Click" />
+                            <MenuFlyoutItem Text="删除" Click="DeleteSelected_Click" />
+                        </MenuFlyout>
+                    </ListView.ContextFlyout>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="6,6" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="145" />
+                                    <ColumnDefinition Width="120" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Width="40" Height="40" CornerRadius="6" Background="{Binding CardBackgroundBrush}">
+                                    <Grid>
+                                        <FontIcon Glyph="{Binding IconGlyph}" FontSize="18" Foreground="{Binding BadgeBrush}" Visibility="{Binding ListFallbackIconVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image Source="{Binding ThumbnailSource}" Visibility="{Binding ThumbnailVisibility}" Stretch="UniformToFill" />
+                                    </Grid>
+                                </Border>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" Style="{ThemeResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.68" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}" VerticalAlignment="Center" HorizontalAlignment="Right" Opacity="0.8" />
+                                <TextBlock Grid.Column="3" Text="{Binding ModifiedDisplay}" VerticalAlignment="Center" Opacity="0.72" />
+                                <TextBlock Grid.Column="4" Text="{Binding ProviderDisplay}" VerticalAlignment="Center" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <StackPanel x:Name="EmptyStatePanel"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8">
+                    <FontIcon Glyph="&#xE8B7;" FontSize="48" Opacity="0.45" />
+                    <TextBlock Text="当前目录为空" Style="{ThemeResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="可直接将本地文件或文件夹拖拽到此窗口上传" Opacity="0.65" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Footer index info -->
+        <Grid Grid.Row="4">
+            <TextBlock x:Name="FooterIndexText" FontSize="12" Opacity="0.68" />
+        </Grid>
+    </Grid>
+</Page>

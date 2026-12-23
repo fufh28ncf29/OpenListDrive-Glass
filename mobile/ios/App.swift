@@ -7,12 +7,14 @@ import WebKit
 enum AppTab: String, CaseIterable, Identifiable {
     case files = "文件"
     case photos = "时光相册"
+    case devices = "设备"
     case settings = "设置"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .files: return "folder.fill"
         case .photos: return "photo.on.rectangle.angled"
+        case .devices: return "server.rack"
         case .settings: return "gearshape.fill"
         }
     }
@@ -225,6 +227,10 @@ private struct RootShellView: View {
                             .tabItem { Label(AppTab.photos.rawValue, systemImage: AppTab.photos.icon) }
                             .tag(AppTab.photos)
 
+                        tabContent(for: .devices, drive: drive)
+                            .tabItem { Label(AppTab.devices.rawValue, systemImage: AppTab.devices.icon) }
+                            .tag(AppTab.devices)
+
                         tabContent(for: .settings, drive: drive)
                             .tabItem { Label(AppTab.settings.rawValue, systemImage: AppTab.settings.icon) }
                             .tag(AppTab.settings)
@@ -315,6 +321,8 @@ private struct RootShellView: View {
             }
         case .photos:
             PhotosView(drive: drive, albumRoot: $albumRoot)
+        case .devices:
+            MobileNasDevicesView(session: session)
         case .settings:
             SettingsView(session: session, drive: drive, albumRoot: $albumRoot)
         }

@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\OpenListDrive.Core\OpenListDrive.Core.csproj" />
+    <ProjectReference Include="..\..\src\OpenListDrive.SDK\OpenListDrive.SDK.csproj" />
     <ProjectReference Include="..\..\src\OpenListDrive.Service\OpenListDrive.Service.csproj" />
     <ProjectReference Include="..\..\src\OpenListDrive.Shell\OpenListDrive.Shell.csproj" />
   </ItemGroup>

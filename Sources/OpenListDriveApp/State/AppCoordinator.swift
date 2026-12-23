@@ -15,6 +15,7 @@ public enum SidebarSection: Hashable, Identifiable {
     case recents
     case transfers
     case syncAndConflicts
+    case devices
     case nativeAdmin
     case localService
 

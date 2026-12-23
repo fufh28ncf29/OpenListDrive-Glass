@@ -363,7 +363,13 @@ private fun HomeScaffold(
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    icon = { Icon(if (tab == 2) Icons.Filled.Settings else Icons.Outlined.Settings, "设置") },
+                    icon = { Icon(if (tab == 2) Icons.Filled.Dns else Icons.Outlined.Dns, "设备") },
+                    label = { Text("设备") }
+                )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
+                    icon = { Icon(if (tab == 3) Icons.Filled.Settings else Icons.Outlined.Settings, "设置") },
                     label = { Text("设置") }
                 )
             }
@@ -395,7 +401,8 @@ private fun HomeScaffold(
                     onGoFiles = { tab = 0 },
                     onOpenViewer = { list, idx -> PlaybackActivity.gallery(ctx, drive, list, idx, allowFullThumb, thumbBudgetMB) }
                 ) }
-                2 -> SettingsScreen(
+                2 -> NasDevicesScreen(sites = sites)
+                3 -> SettingsScreen(
                     drive = drive,
                     sites = sites,
                     activeSiteId = activeSiteId,

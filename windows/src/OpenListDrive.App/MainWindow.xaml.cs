@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
             "sync" => typeof(SyncManagerPage),
             "transfers" => typeof(TransferCenterPage),
             "shares" => typeof(SharesPage),
+            "devices" => typeof(DevicesPage),
             "admin" => typeof(NativeAdminPage),
             "service" => typeof(ServiceLogsPage),
             "settings" => typeof(SettingsPage),

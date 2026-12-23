@@ -204,7 +204,7 @@ internal class AndroidAudioController(private val appContext: Context) {
                         }
                     }
                     override fun onIsPlayingChanged(playing: Boolean) {
-                        isPlaying = playing
+                        this@AndroidAudioController.isPlaying = playing
                     }
                     override fun onPlayerError(error: PlaybackException) {
                         Diagnostics.warn("Audio", "Playback failed: ${error.errorCodeName}")

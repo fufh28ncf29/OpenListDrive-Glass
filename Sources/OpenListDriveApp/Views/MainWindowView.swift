@@ -134,9 +134,11 @@ struct MainWindowView: View {
             }
 
             Section("服务端与管理") {
+                Label("设备与 NAS", systemImage: "server.rack")
+                    .tag(SidebarSection.devices)
                 Label("原生管理后台", systemImage: "slider.horizontal.3")
                     .tag(SidebarSection.nativeAdmin)
-                Label("本地 OpenList 服务", systemImage: "server.rack")
+                Label("本地 OpenList 服务", systemImage: "desktopcomputer")
                     .tag(SidebarSection.localService)
             }
 
@@ -482,6 +484,8 @@ struct MainWindowView: View {
             TransferCenterView(coordinator: coordinator)
         case .syncAndConflicts:
             SyncManagerView(coordinator: coordinator)
+        case .devices:
+            DevicesAndNasView(coordinator: coordinator)
         case .nativeAdmin:
             NativeAdminView(coordinator: coordinator)
         case .localService:

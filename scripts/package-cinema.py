@@ -1,5 +1,5 @@
 """Stage the same offline cinema engine on both native platforms. No npm install."""
-import os, hashlib, shutil, subprocess, sys, tempfile
+import os, hashlib, platform, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -57,10 +57,11 @@ with tempfile.TemporaryDirectory() as tmp:
             shutil.copy2(f,ff/f.name)
             if mac and (f.suffix=='.dylib' or not f.suffix and f.stem in ('ffmpeg','ffprobe')):
                 run('codesign','--force','--sign','-',ff/f.name)
+    can_exec = (mac and platform.machine() == 'arm64') or (not mac and arch == 'x64')
     for tool in ('ffprobe','ffmpeg'):
         exe = ff/(tool if mac else tool+'.exe')
         if not exe.exists(): raise RuntimeError('Missing '+str(exe))
-        if mac or arch=='x64': run(exe,'-version',timeout=20)
+        if can_exec: run(exe,'-version',timeout=20)
     download('https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3',ff/'GPLv3.txt',
              '8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903')
     ui = dest/'ui'
@@ -83,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
              '3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04')
     shutil.copy2(root/'shared/cinema/thumbfast.conf',ui/'script-opts/thumbfast.conf')
     shutil.copy2(root/'THIRD_PARTY_NOTICES.md',dest)
-    if mac or arch=='x64':
+    if can_exec:
         run(dest/binary, '--version')
         tests = list((root/'shared/cinema').glob('*.test.mjs'))
         if tests: run(dest/binary,'--test',*tests,env={**os.environ,'CINEMA_TEST_HOME':str(dest.resolve())})
@@ -104,10 +105,10 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         exe = next(player.rglob('mpv.exe'))
     (dest/'player-path.txt').write_text(exe.relative_to(dest).as_posix(),encoding='utf-8')
-    if mac or arch=='x64':
+    if can_exec:
         run(exe,'--no-config','--version',timeout=30)
     print("Verified Cinema runtime",binary,exe)
-    if mac or arch=='x64':
+    if can_exec:
         server = root/'Vendor'/('openlist/openlist' if mac else 'openlist-win/openlist.exe')
         if server.exists():
             run(dest/binary,root/'scripts/verify-cinema.mjs',dest,server,timeout=90)

@@ -100,7 +100,7 @@ jobs:
           fi
       - name: Build Native macOS .app & .dmg Installer
         run: |
-          ./scripts/build.sh
+          bash ./scripts/build.sh
           cd dist
           shasum -a 256 OpenListDrive-1.0.0-arm64.dmg > SHA256SUMS
           cat SHA256SUMS

@@ -7,8 +7,43 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-                <ResourceDictionary Source="Styles/LiquidGlassStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!-- Apple Liquid Glass Design Tokens for WinUI 3 -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="LiquidGlassCardBrush" Color="#B0161E2B" />
+                    <SolidColorBrush x:Key="LiquidGlassCapsuleBrush" Color="#BF1B2536" />
+                    <LinearGradientBrush x:Key="LiquidGlassSpecularBorderBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#47FFFFFF" Offset="0.0" />
+                        <GradientStop Color="#12FFFFFF" Offset="1.0" />
+                    </LinearGradientBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="LiquidGlassCardBrush" Color="#CCFFFFFF" />
+                    <SolidColorBrush x:Key="LiquidGlassCapsuleBrush" Color="#D9FFFFFF" />
+                    <LinearGradientBrush x:Key="LiquidGlassSpecularBorderBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#88FFFFFF" Offset="0.0" />
+                        <GradientStop Color="#24FFFFFF" Offset="1.0" />
+                    </LinearGradientBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <Style x:Key="LiquidGlassCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource LiquidGlassCardBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource LiquidGlassSpecularBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="18" />
+            </Style>
+
+            <Style x:Key="LiquidGlassCapsuleStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource LiquidGlassCapsuleBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource LiquidGlassSpecularBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="10,3" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

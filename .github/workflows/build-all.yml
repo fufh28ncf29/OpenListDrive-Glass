@@ -35,7 +35,7 @@ jobs:
 
   macos-arm64:
     name: macOS ARM64 (.dmg + KMP + rclone)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -131,6 +131,14 @@ jobs:
         run: |
           dotnet restore windows/OpenListDrive.Windows.sln -p:Platform=x64
           dotnet build windows/OpenListDrive.Windows.sln -c Release -p:Platform=x64 --no-restore
+      - name: Show WinUI compiler diagnostics
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem windows/src/OpenListDrive.App/obj -Recurse -Filter output.json -ErrorAction SilentlyContinue | ForEach-Object {
+            $report = Get-Content $_.FullName -Raw | ConvertFrom-Json
+            $report.LogEntries | Where-Object { $_.Message } | Select-Object -Last 30 | Format-List
+          }
       - name: Run Core Tests (with live KMP openlist_shared_core.dll P/Invoke)
         shell: pwsh
         run: |

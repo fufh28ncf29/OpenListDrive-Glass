@@ -33,16 +33,16 @@ windows/**/publish/
 .Spotlight-V100
 .Trashes
 
-# KMP / Gradle / Mobile build outputs
+# KMP / Gradle / Mobile build outputs (anchored to repo root so mobile/ios/Core is never ignored!)
 .gradle/
-shared-core/build/
-shared-core/.gradle/
-mobile/android/build/
-mobile/android/.gradle/
-core/
-vlc/
-out/
-out-lc/
-unsigned/
-Vendor/rclone/
-Vendor/rclone-*/
+/shared-core/build/
+/shared-core/.gradle/
+/mobile/android/build/
+/mobile/android/.gradle/
+/core/
+/vlc/
+/out/
+/out-lc/
+/unsigned/
+/Vendor/rclone/
+/Vendor/rclone-*/

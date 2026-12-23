@@ -393,33 +393,47 @@ struct LiquidGlassAudioMiniPlayer: View {
                 .frame(width: 210, alignment: .leading)
 
                 VStack(spacing: 3) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         Button { controller.toggleShuffle() } label: {
                             Image(systemName: "shuffle")
+                                .font(.callout)
                                 .foregroundStyle(controller.isShuffle ? Color.accentColor : .secondary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
 
                         Button { controller.previous() } label: {
                             Image(systemName: "backward.fill")
+                                .font(.callout)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
 
                         Button { controller.togglePlayPause() } label: {
                             Image(systemName: controller.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.title2)
+                                .font(.system(size: 30))
                                 .foregroundStyle(Color.accentColor)
+                                .frame(width: 42, height: 42)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
 
                         Button { controller.next(userInitiated: true) } label: {
                             Image(systemName: "forward.fill")
+                                .font(.callout)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
 
                         Button { controller.cycleRepeat() } label: {
                             Image(systemName: controller.repeatMode == .one ? "repeat.1" : "repeat")
+                                .font(.callout)
                                 .foregroundStyle(controller.repeatMode == .off ? .secondary : Color.accentColor)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                     }

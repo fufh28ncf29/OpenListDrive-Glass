@@ -623,6 +623,20 @@ public sealed partial class FileBrowserPage : Page
         }
     }
 
+    private async void FilesContainer_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        // Touch & Pen devices (e.g., ROG Flow Z13 / 幻X 2025 tablet mode): single tap opens directly!
+        // Mouse/trackpad keeps classic desktop selection + double-click behavior.
+        if (e.PointerDeviceType is not (Microsoft.UI.Input.PointerDeviceType.Touch or Microsoft.UI.Input.PointerDeviceType.Pen))
+            return;
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not FileTileViewModel tile)
+            return;
+        if (_isGridMode) FilesGridView.SelectedItem = tile;
+        else FilesListView.SelectedItem = tile;
+        e.Handled = true;
+        await OpenSelectedTileAsync();
+    }
+
     private async void FilesContainer_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
         => await OpenSelectedTileAsync();
 

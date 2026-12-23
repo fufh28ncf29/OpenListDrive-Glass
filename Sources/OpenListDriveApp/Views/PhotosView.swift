@@ -236,13 +236,14 @@ struct PhotosView: View {
                         mediaFilter = f
                     } label: {
                         Text(f.rawValue)
-                            .font(.caption.weight(mediaFilter == f ? .semibold : .regular))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .font(.callout.weight(mediaFilter == f ? .semibold : .regular))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
                             .background(
                                 mediaFilter == f ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08),
                                 in: Capsule()
                             )
+                            .contentShape(Capsule())
                             .foregroundStyle(mediaFilter == f ? Color.accentColor : Color.primary)
                     }
                     .buttonStyle(.plain)
@@ -695,7 +696,13 @@ private struct PhotoLightboxSheet: View {
                     }
                 } else {
                     if let img = fullImage ?? coordinator.photoLibrary.cachedThumbnail(for: current) {
-                        ZoomableMacImageView(image: img, zoomScale: $zoomScale, panOffset: $panOffset)
+                        ZoomableMacImageView(
+                            image: img,
+                            zoomScale: $zoomScale,
+                            panOffset: $panOffset,
+                            onSwipePrevious: currentIndex > 0 ? { step(-1) } : nil,
+                            onSwipeNext: currentIndex + 1 < assets.count ? { step(1) } : nil
+                        )
                             .padding(16)
                     } else {
                         ProgressView("正在从云端解密加载原图…").tint(.white).foregroundStyle(.white)

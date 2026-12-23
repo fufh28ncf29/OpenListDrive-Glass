@@ -933,13 +933,16 @@ struct NativeFullscreenAVPlayerView: NSViewRepresentable {
     }
 }
 
-/// Reusable smooth continuous image zoom & pan canvas for macOS (Trackpad pinch + drag pan + double-click toggle).
+/// Reusable smooth continuous image zoom, pan & touch-swipe canvas for macOS (MacBook Pro 2026 OLED Touch + Trackpad).
 struct ZoomableMacImageView: View {
     let image: NSImage
     @Binding var zoomScale: CGFloat
     @Binding var panOffset: CGSize
+    var onSwipePrevious: (() -> Void)? = nil
+    var onSwipeNext: (() -> Void)? = nil
     @ViewState private var gestureMagnification: CGFloat = 1.0
     @ViewState private var dragStartOffset: CGSize = .zero
+    @ViewState private var swipeDragX: CGFloat = 0
     @ViewState private var isDragging = false
 
     private var effectiveScale: CGFloat {
@@ -953,7 +956,7 @@ struct ZoomableMacImageView: View {
                 .scaledToFit()
                 .frame(width: geo.size.width, height: geo.size.height)
                 .scaleEffect(effectiveScale)
-                .offset(panOffset)
+                .offset(x: panOffset.width + swipeDragX, y: panOffset.height)
                 .contentShape(Rectangle())
                 .gesture(
                     MagnifyGesture()
@@ -970,20 +973,38 @@ struct ZoomableMacImageView: View {
                         }
                 )
                 .simultaneousGesture(
-                    DragGesture()
+                    DragGesture(minimumDistance: 12)
                         .onChanged { value in
-                            guard effectiveScale > 1.02 else { return }
-                            if !isDragging {
-                                isDragging = true
-                                dragStartOffset = panOffset
+                            if effectiveScale > 1.02 {
+                                if !isDragging {
+                                    isDragging = true
+                                    dragStartOffset = panOffset
+                                }
+                                panOffset = CGSize(
+                                    width: dragStartOffset.width + value.translation.width,
+                                    height: dragStartOffset.height + value.translation.height
+                                )
+                            } else if onSwipePrevious != nil || onSwipeNext != nil {
+                                if abs(value.translation.width) > abs(value.translation.height) * 1.15 {
+                                    swipeDragX = value.translation.width * 0.45
+                                }
                             }
-                            panOffset = CGSize(
-                                width: dragStartOffset.width + value.translation.width,
-                                height: dragStartOffset.height + value.translation.height
-                            )
                         }
-                        .onEnded { _ in
+                        .onEnded { value in
                             isDragging = false
+                            if effectiveScale <= 1.02, abs(value.translation.width) > 64,
+                               abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                                let dx = value.translation.width
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                    swipeDragX = 0
+                                }
+                                if dx < 0 { onSwipeNext?() }
+                                else { onSwipePrevious?() }
+                            } else if swipeDragX != 0 {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                    swipeDragX = 0
+                                }
+                            }
                         }
                 )
                 .onTapGesture(count: 2) {
@@ -1301,9 +1322,15 @@ struct OnlineMediaPreviewSheet: View {
                     NativeFullscreenAVPlayerView(player: player)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let image {
-                    ZoomableMacImageView(image: image, zoomScale: $zoomScale, panOffset: $panOffset)
+                    ZoomableMacImageView(
+                        image: image,
+                        zoomScale: $zoomScale,
+                        panOffset: $panOffset,
+                        onSwipePrevious: hasPrevious ? { stepPrevious() } : nil,
+                        onSwipeNext: hasNext ? { stepNext() } : nil
+                    )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, items.count > 1 ? 56 : 12)
+                        .padding(.horizontal, items.count > 1 ? 62 : 12)
                         .padding(.vertical, 12)
                 } else if isLoading {
                     VStack(spacing: 10) {
@@ -1314,33 +1341,37 @@ struct OnlineMediaPreviewSheet: View {
                     }
                 }
 
-                // Floating Left / Right Arrows
+                // Floating Left / Right Arrows (48x48pt Apple HIG touch targets for MacBook Pro 2026 Touch)
                 if items.count > 1 {
                     HStack {
                         Button { stepPrevious() } label: {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
+                                .frame(width: 48, height: 48)
                                 .background(Color.black.opacity(0.55), in: Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!hasPrevious)
-                        .opacity(hasPrevious ? 0.92 : 0.22)
+                        .opacity(hasPrevious ? 0.94 : 0.22)
                         .padding(.leading, 14)
 
                         Spacer()
 
                         Button { stepNext() } label: {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
+                                .frame(width: 48, height: 48)
                                 .background(Color.black.opacity(0.55), in: Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!hasNext)
-                        .opacity(hasNext ? 0.92 : 0.22)
+                        .opacity(hasNext ? 0.94 : 0.22)
                         .padding(.trailing, 14)
                     }
                 }

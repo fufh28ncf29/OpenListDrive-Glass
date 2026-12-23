@@ -36,7 +36,9 @@
                               DoubleTapped="ImageZoomViewer_DoubleTapped">
                     <Grid x:Name="PreviewStage"
                           HorizontalAlignment="Center"
-                          VerticalAlignment="Center">
+                          VerticalAlignment="Center"
+                          ManipulationMode="TranslateX,System"
+                          ManipulationCompleted="PreviewStage_ManipulationCompleted">
                         <Image x:Name="PreviewImage"
                                Stretch="Uniform"
                                HorizontalAlignment="Center"
@@ -72,38 +74,38 @@
                             Background="#B81B202C"
                             BorderBrush="#36FFFFFF"
                             BorderThickness="1">
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <Button x:Name="MotionButton" Content="实况" Visibility="Collapsed" Height="30" MinHeight="30"
-                                    CornerRadius="14" Padding="10,0" Background="#26FFFFFF" Foreground="White" BorderThickness="0" Click="PlayMotion" />
-                            <Button Height="30" MinHeight="30" CornerRadius="14" Padding="9,0" Background="Transparent" Foreground="White" BorderThickness="0" Click="ZoomOut_Click" ToolTipService.ToolTip="缩小 (-)">
-                                <FontIcon Glyph="&#xE71F;" FontSize="12" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button x:Name="MotionButton" Content="实况" Visibility="Collapsed" Height="38" MinHeight="38"
+                                    CornerRadius="19" Padding="12,0" Background="#26FFFFFF" Foreground="White" BorderThickness="0" Click="PlayMotion" />
+                            <Button Height="38" MinHeight="38" MinWidth="38" CornerRadius="19" Padding="10,0" Background="Transparent" Foreground="White" BorderThickness="0" Click="ZoomOut_Click" ToolTipService.ToolTip="缩小 (-)">
+                                <FontIcon Glyph="&#xE71F;" FontSize="13" />
                             </Button>
-                            <Button x:Name="ZoomResetBtn" Content="适应" Height="30" MinHeight="30" MinWidth="50" CornerRadius="14" Padding="8,0" Background="#1FFFFFFF" Foreground="White" BorderThickness="0" Click="ZoomReset_Click" ToolTipService.ToolTip="重置缩放 (0)" />
-                            <Button Height="30" MinHeight="30" CornerRadius="14" Padding="9,0" Background="Transparent" Foreground="White" BorderThickness="0" Click="ZoomIn_Click" ToolTipService.ToolTip="放大 (+)">
-                                <FontIcon Glyph="&#xE8A3;" FontSize="12" />
+                            <Button x:Name="ZoomResetBtn" Content="适应" Height="38" MinHeight="38" MinWidth="56" CornerRadius="19" Padding="10,0" Background="#1FFFFFFF" Foreground="White" BorderThickness="0" Click="ZoomReset_Click" ToolTipService.ToolTip="重置缩放 (0)" />
+                            <Button Height="38" MinHeight="38" MinWidth="38" CornerRadius="19" Padding="10,0" Background="Transparent" Foreground="White" BorderThickness="0" Click="ZoomIn_Click" ToolTipService.ToolTip="放大 (+)">
+                                <FontIcon Glyph="&#xE8A3;" FontSize="13" />
                             </Button>
-                            <Button Height="30" MinHeight="30" CornerRadius="14" Padding="9,0" Background="#24FFFFFF" Foreground="White" BorderThickness="0" Click="CloseGallery" ToolTipService.ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭">
-                                <FontIcon Glyph="&#xE711;" FontSize="12" />
+                            <Button Height="38" MinHeight="38" MinWidth="38" CornerRadius="19" Padding="10,0" Background="#24FFFFFF" Foreground="White" BorderThickness="0" Click="CloseGallery" ToolTipService.ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭">
+                                <FontIcon Glyph="&#xE711;" FontSize="13" />
                             </Button>
                         </StackPanel>
                     </Border>
                 </Grid>
 
-                <!-- Circular Liquid Glass Prev / Next Controls -->
+                <!-- Circular Liquid Glass Prev / Next Controls (48x48 Touch HIG targets) -->
                 <Button x:Name="PrevButton"
                         Click="PrevButton_Click"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
                         Margin="14,0,0,0"
-                        Width="42" Height="42"
-                        CornerRadius="21"
+                        Width="48" Height="48"
+                        CornerRadius="24"
                         Padding="0"
                         Background="#9E1B202C"
                         Foreground="White"
                         BorderBrush="#36FFFFFF"
                         BorderThickness="1"
                         ToolTipService.ToolTip="上一张 (←)">
-                    <FontIcon Glyph="&#xE76B;" FontSize="14" />
+                    <FontIcon Glyph="&#xE76B;" FontSize="16" />
                 </Button>
 
                 <Button x:Name="NextButton"
@@ -111,15 +113,15 @@
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Margin="0,0,14,0"
-                        Width="42" Height="42"
-                        CornerRadius="21"
+                        Width="48" Height="48"
+                        CornerRadius="24"
                         Padding="0"
                         Background="#9E1B202C"
                         Foreground="White"
                         BorderBrush="#36FFFFFF"
                         BorderThickness="1"
                         ToolTipService.ToolTip="下一张 (→)">
-                    <FontIcon Glyph="&#xE76C;" FontSize="14" />
+                    <FontIcon Glyph="&#xE76C;" FontSize="16" />
                 </Button>
 
                 <!-- Floating Liquid Glass Bottom Metadata Capsule -->

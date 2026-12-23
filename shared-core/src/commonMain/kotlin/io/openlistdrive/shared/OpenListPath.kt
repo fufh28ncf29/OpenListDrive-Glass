@@ -40,6 +40,12 @@ object OpenListPath {
         return if (idx < 0) norm else norm.substring(idx + 1)
     }
 
+    fun extension(path: String): String {
+        val base = basename(path)
+        val dot = base.lastIndexOf('.')
+        return if (dot > 0 && dot < base.length - 1) base.substring(dot + 1).lowercase() else ""
+    }
+
     fun join(base: String, child: String): String {
         val b = normalize(base)
         val c = child.trim().replace('\\', '/').trimStart('/')

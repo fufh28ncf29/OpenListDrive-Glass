@@ -347,14 +347,8 @@ public sealed class AudioPlaybackService : IDisposable
 
         try
         {
-            var full = string.IsNullOrWhiteSpace(lrcItem.RawUrl)
-                ? await client.GetItemAsync(lrcItem.Path, ct: cts.Token)
-                : lrcItem;
-            var uri = client.ResolveDownloadUri(full);
-            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-            if (!string.IsNullOrWhiteSpace(client.AuthToken) && uri.IsLoopback)
-                req.Headers.TryAddWithoutValidation("Authorization", client.AuthToken);
-            using var resp = await _lrcHttp.SendAsync(req, cts.Token);
+            var proxyUri = App.Coordinator.MediaStreamProxy.RegisterPlaybackUri(client, lrcItem);
+            using var resp = await _lrcHttp.GetAsync(proxyUri, cts.Token);
             if (!resp.IsSuccessStatusCode) return;
             var rawBytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
             if (rawBytes.Length == 0 || rawBytes.Length > 512 * 1024) return;

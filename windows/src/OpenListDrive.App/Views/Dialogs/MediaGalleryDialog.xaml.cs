@@ -102,6 +102,19 @@ public sealed partial class MediaGalleryDialog : ContentDialog
         ImageZoomViewer.ChangeView(null, null, next);
     }
 
+    private void PreviewStage_ManipulationCompleted(object sender, ManipulationCompletedRoutedEventArgs e)
+    {
+        // Touch swipe left/right at 1x zoom flips photos cleanly on ROG Flow Z13 / 幻X 2025.
+        if (ImageZoomViewer.ZoomFactor > 1.05f || _images.Count <= 1) return;
+        var dx = e.Cumulative.Translation.X;
+        var dy = e.Cumulative.Translation.Y;
+        if (Math.Abs(dx) > 56 && Math.Abs(dx) > Math.Abs(dy) * 1.4)
+        {
+            Step(dx < 0 ? 1 : -1);
+            e.Handled = true;
+        }
+    }
+
     private void Dialog_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Left)

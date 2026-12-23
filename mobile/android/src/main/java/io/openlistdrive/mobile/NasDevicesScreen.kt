@@ -668,12 +668,15 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
                     }
                 }
                 items(fsItems, key = { it.path }) { item ->
-                    ElevatedCard(Modifier.fillMaxWidth(), onClick = {
-                        if (item.isDir) {
-                            fsPath = item.path
-                            scope.launch { fsItems = runCatching { dsmClient.listFileStation(fsPath) }.getOrDefault(emptyList()) }
-                        }
-                    }) {
+                    ElevatedCard(
+                        onClick = {
+                            if (item.isDir) {
+                                fsPath = item.path
+                                scope.launch { fsItems = runCatching { dsmClient.listFileStation(fsPath) }.getOrDefault(emptyList()) }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (item.isDir) Icons.Default.Folder else Icons.Default.InsertDriveFile, null)
                             Spacer(Modifier.width(10.dp))

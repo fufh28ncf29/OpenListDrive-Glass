@@ -296,7 +296,7 @@ public sealed partial class DevicesPage : Page
         if (openlistEps.Count > 0)
         {
             var r = await NasClient.ProbeBestEndpointAsync(openlistEps, "/api/public/settings");
-            RouteStatusBadge.Text = $"{r.RouteLabel} · {(r.IsReachable ? $"{r.LatencyMs}ms" : "离线")}";
+            RouteStatusBadge.Text = $"{r.RouteLabel} · {(r.IsVerified ? $"{r.LatencyMs}ms" : "离线")}";
         }
         else
         {
@@ -391,7 +391,7 @@ public sealed partial class DevicesPage : Page
         var site = GetSelectedAria2Site();
         if (site is null) return;
         var client = _coordinator.GetClient(site.Id);
-        var token = client?.AuthToken;
+        var token = client?.CurrentToken;
         try
         {
             var tools = await NasClient.FetchOfflineDownloadToolsAsync(site.BaseUrl, token, Aria2TargetPathBox.Text);
@@ -434,7 +434,7 @@ public sealed partial class DevicesPage : Page
         if (site is null) { _coordinator.PostError("请先选择执行站点"); return; }
         var urls = Aria2UrlsBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var tool = Aria2ToolCombo.SelectedItem as string ?? "aria2";
-        var token = _coordinator.GetClient(site.Id)?.AuthToken;
+        var token = _coordinator.GetClient(site.Id)?.CurrentToken;
         Aria2StatusText.Text = "正在向远程 NAS OpenList 提交离线任务…";
         var (accepted, _, _, msg) = await NasClient.SubmitOfflineDownloadAsync(site.Id.ToString("N"), site.BaseUrl, token, Aria2TargetPathBox.Text, urls, tool);
         Aria2StatusText.Text = msg;
@@ -445,14 +445,14 @@ public sealed partial class DevicesPage : Page
     private async void RetryAria2Task_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not Aria2TaskRowVm vm || GetSelectedAria2Site() is not { } site) return;
-        await NasClient.OperateOfflineTaskAsync(site.BaseUrl, _coordinator.GetClient(site.Id)?.AuthToken, vm.IsTransferStage, "retry", vm.Id);
+        await NasClient.OperateOfflineTaskAsync(site.BaseUrl, _coordinator.GetClient(site.Id)?.CurrentToken, vm.IsTransferStage, "retry", vm.Id);
         await LoadAria2ToolsAndTasksAsync();
     }
 
     private async void DeleteAria2Task_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not Aria2TaskRowVm vm || GetSelectedAria2Site() is not { } site) return;
-        await NasClient.OperateOfflineTaskAsync(site.BaseUrl, _coordinator.GetClient(site.Id)?.AuthToken, vm.IsTransferStage, "delete", vm.Id);
+        await NasClient.OperateOfflineTaskAsync(site.BaseUrl, _coordinator.GetClient(site.Id)?.CurrentToken, vm.IsTransferStage, "delete", vm.Id);
         await LoadAria2ToolsAndTasksAsync();
     }
 

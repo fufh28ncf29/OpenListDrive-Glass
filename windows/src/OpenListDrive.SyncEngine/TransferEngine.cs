@@ -25,6 +25,7 @@ public sealed class TransferEngine
     private readonly ConcurrentDictionary<Guid, Func<RemoteFileItem?, Task>> _completionCallbacks = new();
     private readonly ConcurrentDictionary<Guid, string> _cleanupFilesOnComplete = new();
     private readonly SemaphoreSlim _schedulerGate = new(1, 1);
+    private readonly object _enqueueUploadLock = new();
 
     private readonly BandwidthThrottle _uploadThrottle = new(0);
     private readonly BandwidthThrottle _downloadThrottle = new(0);
@@ -101,30 +102,35 @@ public sealed class TransferEngine
         Func<RemoteFileItem?, Task>? onCompleted = null)
     {
         var normRemote = OpenListPath.Normalize(remotePath);
-        // Deduplicate active/queued uploads to the exact same remote destination (prevents double-upload on FileSystemWatcher bursts)
-        var existing = _tasks.Values.FirstOrDefault(t =>
-            t.Kind == TransferKind.Upload
-            && t.DestinationSiteId == destinationSiteId
-            && t.DestinationPath.Equals(normRemote, StringComparison.Ordinal)
-            && t.State is TransferState.Queued or TransferState.Running or TransferState.Verifying);
-        if (existing is not null) return existing;
-
-        var size = File.Exists(localPath) ? new FileInfo(localPath).Length : 0;
-        var task = new TransferTaskRecord
+        TransferTaskRecord task;
+        lock (_enqueueUploadLock)
         {
-            Kind = TransferKind.Upload,
-            Origin = origin,
-            OriginDetail = originDetail,
-            FileName = OpenListPath.Basename(normRemote),
-            SourcePath = localPath,
-            DestinationSiteId = destinationSiteId,
-            DestinationPath = normRemote,
-            TotalBytes = size,
-            Priority = priority
-        };
-        if (deleteLocalSourceOnComplete) _cleanupFilesOnComplete[task.Id] = localPath;
-        if (onCompleted is not null) _completionCallbacks[task.Id] = onCompleted;
-        DiagnosticLogger.Shared.Info("Transfer", $"Enqueued upload [{origin}] '{localPath}' -> '{normRemote}' ({size} bytes)");
+            // Atomically deduplicate active/queued uploads to the exact same remote destination (prevents double-upload on CFAPI / FileSystemWatcher bursts)
+            var existing = _tasks.Values.FirstOrDefault(t =>
+                t.Kind == TransferKind.Upload
+                && t.DestinationSiteId == destinationSiteId
+                && t.DestinationPath.Equals(normRemote, StringComparison.Ordinal)
+                && t.State is TransferState.Queued or TransferState.Running or TransferState.Verifying);
+            if (existing is not null) return existing;
+
+            var size = File.Exists(localPath) ? new FileInfo(localPath).Length : 0;
+            task = new TransferTaskRecord
+            {
+                Kind = TransferKind.Upload,
+                Origin = origin,
+                OriginDetail = originDetail,
+                FileName = OpenListPath.Basename(normRemote),
+                SourcePath = localPath,
+                DestinationSiteId = destinationSiteId,
+                DestinationPath = normRemote,
+                TotalBytes = size,
+                Priority = priority
+            };
+            _tasks[task.Id] = task;
+            if (deleteLocalSourceOnComplete) _cleanupFilesOnComplete[task.Id] = localPath;
+            if (onCompleted is not null) _completionCallbacks[task.Id] = onCompleted;
+        }
+        DiagnosticLogger.Shared.Info("Transfer", $"Enqueued upload [{origin}] '{localPath}' -> '{normRemote}' ({task.TotalBytes} bytes)");
         await AddAndPumpAsync(task);
         return task;
     }

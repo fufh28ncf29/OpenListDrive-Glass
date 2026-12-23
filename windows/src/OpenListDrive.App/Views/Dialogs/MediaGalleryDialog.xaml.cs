@@ -56,16 +56,22 @@ public sealed partial class MediaGalleryDialog : ContentDialog
 
     private void ResizeGallery(XamlRoot root, XamlRootChangedEventArgs? args)
     {
-        GalleryBody.Width = Math.Clamp(root.Size.Width - 112, 1, 1120);
-        GalleryBody.Height = Math.Clamp(root.Size.Height - 180, 1, 710);
+        GalleryBody.Width = Math.Clamp(root.Size.Width - 96, 320, 1280);
+        GalleryBody.Height = Math.Clamp(root.Size.Height - 120, 280, 840);
+        FitStageToViewport(ImageZoomViewer.ActualWidth, ImageZoomViewer.ActualHeight);
     }
 
     private void FitPhoto(object sender, SizeChangedEventArgs e)
+        => FitStageToViewport(e.NewSize.Width, e.NewSize.Height);
+
+    private void FitStageToViewport(double width, double height)
     {
-        // A zoomable scroll viewer measures its child with unbounded space.
-        if (PreviewImage == null || e.NewSize.Width <= 0 || e.NewSize.Height <= 0) return;
-        PreviewImage.Width = Math.Floor(e.NewSize.Width);
-        PreviewImage.Height = Math.Floor(e.NewSize.Height);
+        // Keep the stage exact viewport size so Image centers reliably regardless of aspect ratio.
+        if (PreviewStage == null || PreviewImage == null || width <= 0 || height <= 0) return;
+        PreviewStage.Width = width;
+        PreviewStage.Height = height;
+        PreviewImage.MaxWidth = Math.Max(1, width - 36);
+        PreviewImage.MaxHeight = Math.Max(1, height - 28);
         ImageZoomViewer.ChangeView(0, 0, 1f, true);
     }
 

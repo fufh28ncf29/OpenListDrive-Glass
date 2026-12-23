@@ -69,3 +69,27 @@ fun oldriveComputeRclonePlanJson(
     val hw = RcloneHardwareProfile(totalRamBytes, cacheFreeBytes, cpuCount)
     return allocUtf8CString(RcloneAutoTuner.computePlanJson(preset, hw, explicitMaxCacheMB))
 }
+
+@CName("oldrive_is_audio_file")
+fun oldriveIsAudioFile(name: CPointer<ByteVar>?): Int =
+    if (AudioQueueReducer.isAudioFileName(name?.toKString() ?: "")) 1 else 0
+
+@CName("oldrive_parse_lrc_json")
+fun oldriveParseLrcJson(raw: CPointer<ByteVar>?): CPointer<ByteVar> =
+    allocUtf8CString(LrcParser.toJson(LrcParser.parse(raw?.toKString() ?: "")))
+
+@CName("oldrive_justified_layout_json")
+fun oldriveJustifiedLayoutJson(
+    aspectsCsv: CPointer<ByteVar>?,
+    containerWidth: Double,
+    targetRowHeight: Double,
+    spacing: Double
+): CPointer<ByteVar> =
+    allocUtf8CString(
+        JustifiedPhotoLayout.computeCompactJson(
+            aspectsCsv = aspectsCsv?.toKString() ?: "",
+            containerWidth = containerWidth,
+            targetRowHeight = targetRowHeight,
+            spacing = spacing
+        )
+    )

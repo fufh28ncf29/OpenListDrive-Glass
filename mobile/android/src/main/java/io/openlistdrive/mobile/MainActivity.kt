@@ -334,13 +334,20 @@ private fun HomeScaffold(
         return
     }
 
+    val audioController = remember(ctx) { AndroidAudioController(ctx.applicationContext) }
+    DisposableEffect(audioController) {
+        onDispose { audioController.stopAndClose() }
+    }
+
     BackHandler(enabled = tab == 0 && currentPath != "/") {
         currentPath = currentPath.substringBeforeLast('/').ifEmpty { "/" }
     }
 
     Scaffold(
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            Column {
+                AndroidLiquidGlassMiniPlayer(controller = audioController)
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
@@ -360,6 +367,7 @@ private fun HomeScaffold(
                     label = { Text("设置") }
                 )
             }
+            }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -376,6 +384,7 @@ private fun HomeScaffold(
                         prefs.edit().putString("source", dir).apply()
                     },
                     onPlayVideo = { PlaybackActivity.video(ctx, drive, it) },
+                    onPlayAudio = { dir, list, entry -> audioController.playFromFolder(drive, dir, list, entry) },
                     onOpenPhotos = { gallery, idx -> PlaybackActivity.gallery(ctx, drive, gallery, idx, allowFullThumb, thumbBudgetMB) }
                 ) }
                 1 -> galleryState.SaveableStateProvider("album") { PhotosScreen(
@@ -433,6 +442,7 @@ private fun FileBrowserScreen(
     onNavigate: (String) -> Unit,
     onSetAlbum: (String) -> Unit,
     onPlayVideo: (Entry) -> Unit,
+    onPlayAudio: (String, List<Entry>, Entry) -> Unit,
     onOpenPhotos: (Gallery, Int) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -701,6 +711,8 @@ private fun FileBrowserScreen(
                                     selectedPaths = if (selected) selectedPaths - e.path else selectedPaths + e.path
                                 } else if (e.dir) {
                                     onNavigate(e.path)
+                                } else if (io.openlistdrive.shared.AudioQueueReducer.isAudioFileName(e.name)) {
+                                    onPlayAudio(path, displayed, e)
                                 } else if (e.video) {
                                     onPlayVideo(e)
                                 } else if (e.photo) {
@@ -736,6 +748,7 @@ private fun FileBrowserScreen(
                                 onClick = {
                                     if (isSelecting) selectedPaths = if (selected) selectedPaths - e.path else selectedPaths + e.path
                                     else if (e.dir) onNavigate(e.path)
+                                    else if (io.openlistdrive.shared.AudioQueueReducer.isAudioFileName(e.name)) onPlayAudio(path, displayed, e)
                                     else if (e.video) onPlayVideo(e)
                                     else if (e.photo) {
                                         val photos = displayed.filter { !it.dir && it.photo }

@@ -1,11 +1,28 @@
 # Third-Party Open Source Notices & Trademark Disclaimer
 
-OpenList Drive's own macOS Swift source code, UI, sync engine, scripts, and
-generated app icon (`scripts/generate_icon.swift`) are original works licensed
-under the MIT License (see `LICENSE`).
+OpenListDrive-Glass's original cross-platform source code (Kotlin Multiplatform
+`shared-core/`, macOS Swift, Windows WinUI 3 / C#, iOS / LiveContainer Swift,
+Android Jetpack Compose / Kotlin, build scripts, and generated icons) is
+licensed under the **GNU Affero General Public License v3.0 or later
+(AGPL-3.0-or-later)** (see root `LICENSE` and `mobile/LICENSE`).
 
-This repository contains **zero third-party Swift package dependencies** and
-**zero copied proprietary code or visual assets**.
+Because the repository uses **GNU AGPL-3.0-or-later**, it is license-compatible
+with bundled and referenced AGPL-3.0, GPL-3.0, LGPL-2.1, MPL-2.0, Apache-2.0,
+and MIT open-source components while retaining every upstream copyright notice
+and attribution below.
+
+---
+
+## 0. Media Engine, Layout & Playback Reference Algorithms (Shared Core)
+
+- **Flickr `justified-layout` (MIT License)** — https://github.com/flickr/justified-layout
+  - Variable-count aspect-ratio-preserving photo row justification and orphan last-row clamping algorithm cleanly ported to Kotlin Multiplatform in `shared-core/src/commonMain/kotlin/io/openlistdrive/shared/JustifiedPhotoLayout.kt` (and C# / Swift parity bridges) for `PhotosPage` / `PhotosView`.
+- **NipaPlay-Reload (MIT License)** — https://github.com/MCDFSteve/NipaPlay-Reload
+  - Audio/subtitle track intent resolution (`FollowDefault` / `ForceOff` / `ManualSelect`) and sibling external subtitle matching rules adapted in `shared-core/src/commonMain/kotlin/io/openlistdrive/shared/TrackSelector.kt`.
+- **LRC Synced Lyrics Format & Multi-Timestamp Parser** — inspired by `accompanist-lyrics-core` (Apache-2.0, https://github.com/rory-dev/accompanist-lyrics-core) and `amlv` (Apache-2.0, https://github.com/chenqiao0708/amlv).
+  - Clean KMP implementation supporting multi-timestamp lines, `[offset:]`, bilingual same-timestamp grouping, and binary-search active-line lookup in `shared-core/src/commonMain/kotlin/io/openlistdrive/shared/LrcParser.kt`.
+- **AndroidX Media3 (`media3-exoplayer`, `media3-ui`, `media3-datasource-okhttp`)** — Apache-2.0, https://github.com/androidx/media
+- **VideoLAN `MobileVLCKit` / `libvlc-all`** — LGPL-2.1-or-later, https://code.videolan.org/videolan/VLCKit
 
 ---
 

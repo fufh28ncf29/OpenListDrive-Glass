@@ -44,7 +44,7 @@ xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk ipho
   -swift-version 5 -enable-bare-slash-regex -Osize -whole-module-optimization \
   -F "$(dirname "$fw")" -framework Openlistlib ${kmpFlags[@]+"${kmpFlags[@]}"} -framework Security -framework SystemConfiguration \
   -framework CoreFoundation -framework UIKit -framework MobileCoreServices -framework QuickLook \
-  -framework AVFoundation -framework AVKit -framework ImageIO -framework WebKit -framework CryptoKit \
+  -framework AVFoundation -framework AVKit -framework MediaPlayer -framework ImageIO -framework WebKit -framework CryptoKit \
   -lsqlite3 -lresolv -lz -lc++ \
   -Xlinker -no_adhoc_codesign "${vlcFlags[@]}" mobile/ios/*.swift mobile/ios/Core/Engine.swift -o "$app/OpenListDrive"
 xcrun lipo "$app/OpenListDrive" -verify_arch arm64
@@ -96,7 +96,7 @@ xcrun --sdk iphoneos swiftc "${flags[@]}" -emit-library -D LIVE_CONTAINER -modul
   mobile/ios/Core/Engine.swift -o "$engine/DriveEngine"
 xcrun --sdk iphoneos swiftc "${flags[@]}" -enable-bare-slash-regex -D LIVE_CONTAINER \
   ${kmpFlags[@]+"${kmpFlags[@]}"} -framework Security -framework SystemConfiguration -framework CoreFoundation -framework UIKit \
-  -framework MobileCoreServices -framework QuickLook -framework AVFoundation -framework AVKit \
+  -framework MobileCoreServices -framework QuickLook -framework AVFoundation -framework AVKit -framework MediaPlayer \
   -framework ImageIO -framework WebKit -framework CryptoKit -lsqlite3 -lz -lc++ \
   "${vlcFlags[@]}" mobile/ios/*.swift -o "$lc/OpenListDrive"
 for binary in "$lc/OpenListDrive" "$engine/DriveEngine"; do

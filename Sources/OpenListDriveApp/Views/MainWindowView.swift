@@ -15,29 +15,33 @@ struct MainWindowView: View {
                 detailContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Floating Apple Liquid Glass Toast Pill (replaces rigid full-width bar)
-                if let err = coordinator.bannerError {
-                    floatingToast(
-                        message: err,
-                        icon: "exclamationmark.triangle.fill",
-                        color: .red,
-                        onDismiss: { coordinator.bannerError = nil }
-                    )
-                    .padding(.bottom, 18)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let info = coordinator.bannerInfo {
-                    floatingToast(
-                        message: info,
-                        icon: "checkmark.circle.fill",
-                        color: .accentColor,
-                        onDismiss: { coordinator.bannerInfo = nil }
-                    )
-                    .padding(.bottom, 18)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack(spacing: 8) {
+                    // Floating Apple Liquid Glass Toast Pill (replaces rigid full-width bar)
+                    if let err = coordinator.bannerError {
+                        floatingToast(
+                            message: err,
+                            icon: "exclamationmark.triangle.fill",
+                            color: .red,
+                            onDismiss: { coordinator.bannerError = nil }
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let info = coordinator.bannerInfo {
+                        floatingToast(
+                            message: info,
+                            icon: "checkmark.circle.fill",
+                            color: .accentColor,
+                            onDismiss: { coordinator.bannerInfo = nil }
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    LiquidGlassAudioMiniPlayer()
                 }
+                .padding(.bottom, AudioPlaybackController.shared.hasActiveTrack ? 4 : 18)
             }
             .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.bannerError)
             .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.bannerInfo)
+            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: AudioPlaybackController.shared.hasActiveTrack)
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 1040, minHeight: 660)

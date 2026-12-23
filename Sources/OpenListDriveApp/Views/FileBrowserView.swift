@@ -859,6 +859,8 @@ struct FileBrowserView: View {
     private func openItem(_ item: RemoteFileItem) {
         if item.isDir {
             Task { await coordinator.loadDirectory(path: item.path, recordHistory: true, refresh: false) }
+        } else if SharedCoreBridge.isAudioFileName(item.name) && coordinator.selectedSite?.isWebDAV != true {
+            AudioPlaybackController.shared.playFromFolder(coordinator: coordinator, items: sortedItems, startItem: item)
         } else if MediaKind.classify(item).supportsInlineStreamPreview && coordinator.selectedSite?.isWebDAV != true {
             openMediaGallery(startingAt: item)
         } else {

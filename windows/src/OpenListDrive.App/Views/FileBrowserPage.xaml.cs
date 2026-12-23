@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using OpenListDrive.App.Services;
 using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
 using OpenListDrive.Core.Media;
@@ -176,6 +177,8 @@ public sealed partial class FileBrowserPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
     private List<RemoteFileItem> _visibleItems = [];
+    private HashSet<string> _nfoStems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _uiDecodeGate = new(2, 2);
     private List<FileTileViewModel> _tiles = [];
     private readonly Dictionary<(Guid, string), string> _folderAnchors = new();
     private Guid? _renderedSite;
@@ -277,6 +280,10 @@ public sealed partial class FileBrowserPage : Page
         _renderedItems = incoming;
         _renderedSite = site;
         _renderedPath = _coordinator.CurrentPath;
+        _nfoStems = new HashSet<string>(
+            incoming.Where(i => !i.IsDir && Path.GetExtension(i.Name).Equals(".nfo", StringComparison.OrdinalIgnoreCase))
+                .Select(i => Path.GetFileNameWithoutExtension(i.Name)),
+            StringComparer.OrdinalIgnoreCase);
         var analysis = _coordinator.AnalyzeCurrentDirectoryMedia(revealHiddenSidecars: showSidecars);
         _visibleItems = analysis.VisibleItems.ToList();
 
@@ -391,10 +398,7 @@ public sealed partial class FileBrowserPage : Page
             if (_coordinator.CanModifyCurrentDirectory)
             {
                 var stem = Path.GetFileNameWithoutExtension(tile.Item.Name);
-                var hasNfo = _coordinator.DirectoryItems.Any(i =>
-                    !i.IsDir
-                    && Path.GetExtension(i.Name).Equals(".nfo", StringComparison.OrdinalIgnoreCase)
-                    && Path.GetFileNameWithoutExtension(i.Name).Equals(stem, StringComparison.OrdinalIgnoreCase));
+                var hasNfo = _nfoStems.Contains(stem);
                 MediaSidecarGeneratorService.Shared.EnqueueAutoWriteback(
                     siteId,
                     tile.Item.ParentPath,
@@ -435,17 +439,20 @@ public sealed partial class FileBrowserPage : Page
             var bytes = await ThumbnailLoaderService.Shared.LoadImageBytesAsync(siteId, client, sourceItem, preferFull, ct);
             if (ct.IsCancellationRequested || bytes is null || bytes.Length == 0) return;
 
-            DispatcherQueue.TryEnqueue(async () =>
+            await _uiDecodeGate.WaitAsync(ct);
+            var enqueued = DispatcherQueue.TryEnqueue(async () =>
             {
-                if (ct.IsCancellationRequested) return;
                 try
                 {
+                    if (ct.IsCancellationRequested) return;
                     var bmp = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 360, ct: ct);
                     if (bmp is not null && !ct.IsCancellationRequested)
                         tile.ThumbnailSource = bmp;
                 }
                 catch { }
+                finally { _uiDecodeGate.Release(); }
             });
+            if (!enqueued) _uiDecodeGate.Release();
         }
         catch { }
     }
@@ -683,10 +690,17 @@ public sealed partial class FileBrowserPage : Page
                 }
             }
 
-            // 3. Video or Audio -> Sleek standalone Theater Window (or instant 0ms bundled mpv for MKV/HEVC/TS containers)
-            if (tile.IsVideo || tile.IsAudio)
+            // 3. Audio -> App-level continuous folder playback with floating Liquid Glass Mini-Player & SMTC!
+            if (tile.IsAudio)
             {
-                if (tile.IsVideo && CinemaPlayerLauncher.ShouldPreferMpv(tile.Item.Name) && CinemaPlayerLauncher.IsBundledMpvAvailable)
+                AudioPlaybackService.Shared.PlayFromFolder(site.Id, client, _visibleItems, tile.Item);
+                return;
+            }
+
+            // 4. Video -> Sleek standalone Theater Window (or instant 0ms bundled mpv for MKV/HEVC/TS containers)
+            if (tile.IsVideo)
+            {
+                if (CinemaPlayerLauncher.ShouldPreferMpv(tile.Item.Name) && CinemaPlayerLauncher.IsBundledMpvAvailable)
                 {
                     var streamUri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, tile.Item);
                     var subs = CinemaPlayerLauncher.CollectSiblingSubtitleUris(client, tile.Item, _coordinator.DirectoryItems);

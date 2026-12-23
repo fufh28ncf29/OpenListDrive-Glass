@@ -862,6 +862,15 @@ struct FileBrowserView: View {
     }
 
     private func openFile(_ entry: Entry) {
+        if SharedCoreBridge.isAudioFileName(entry.name) {
+            MobileAudioPlayerController.shared.playFromFolder(
+                drive: drive,
+                folderPath: path,
+                entries: displayedEntries,
+                startEntry: entry
+            )
+            return
+        }
         if entry.video {
             playingVideo = entry
             return

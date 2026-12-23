@@ -22,6 +22,7 @@ public sealed partial class NativeAdminPage : Page
 
     private void SectionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (!IsLoaded || AdminRecordsList is null) return;
         if (SectionCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag)
         {
             _route = tag;
@@ -34,6 +35,7 @@ public sealed partial class NativeAdminPage : Page
 
     private async Task ReloadAdminAsync()
     {
+        if (!IsLoaded || AdminRecordsList is null || DriverCountText is null) return;
         if (_coordinator.SelectedSite is not { } site || _coordinator.GetClient(site.Id) is not { } client)
         {
             AdminRecordsList.ItemsSource = Array.Empty<AdminRowVm>();
@@ -44,9 +46,11 @@ public sealed partial class NativeAdminPage : Page
             if (_drivers.Count == 0)
             {
                 _drivers = await client.FetchDriverSchemasAsync();
+                if (!IsLoaded || DriverCountText is null) return;
                 DriverCountText.Text = $"已从当前 OpenList 服务端动态读取 {_drivers.Count} 种网盘存储驱动（原生界面管理，零 WebView）";
             }
             var records = await client.FetchAdminRecordsAsync(_route);
+            if (!IsLoaded || AdminRecordsList is null) return;
             AdminRecordsList.ItemsSource = records.Select(r => _route switch
             {
                 "storage" => new AdminRowVm(r,

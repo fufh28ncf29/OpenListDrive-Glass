@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Interop;
 using OpenListDrive.Core.Paths;
 using Windows.System;
 
@@ -60,20 +61,27 @@ public sealed class PhotoTileViewModel : INotifyPropertyChanged
     }
 }
 
-public sealed class AlbumRow(PhotoTileViewModel[] tiles)
+public sealed class AlbumRow(PhotoTileViewModel[] tiles, int startIndex = 0)
 {
     public PhotoTileViewModel[] Tiles { get; } = tiles;
+    public int StartIndex { get; } = startIndex;
+
+    public void ApplyJustifiedSizes(double height, double[] widths)
+    {
+        for (int i = 0; i < Tiles.Length && i < widths.Length; i++)
+            Tiles[i].Resize(widths[i], height);
+    }
 
     public void Layout(double width, int density)
     {
         double available = Math.Max(1, width - (Tiles.Length - 1) * 3);
-        double height = available / Tiles.Sum(t => t.Aspect);
-        if (Tiles.Length < density) height = Math.Min(height, 1.28 * width / density);
+        double height = available / Math.Max(0.1, Tiles.Sum(t => t.Aspect));
+        if (Tiles.Length < density) height = Math.Min(height, 1.28 * width / Math.Max(1, density));
         double x = 0;
         foreach (var tile in Tiles)
         {
             double next = x + height * tile.Aspect;
-            tile.Resize(Math.Floor(next) - Math.Floor(x), Math.Max(1, Math.Floor(height)));
+            tile.Resize(Math.Max(1, Math.Floor(next) - Math.Floor(x)), Math.Max(1, Math.Floor(height)));
             x = next;
         }
     }
@@ -110,7 +118,9 @@ public sealed partial class PhotosPage : Page
     private readonly AppCoordinator _coordinator = App.Coordinator;
     private List<PhotoTileViewModel> _tiles = [];
     private AlbumRow[] _rows = [];
+    private int[] _itemToRow = [];
     private int _density = 1;
+    private double _targetRowHeight = 180;
     private double _albumWidth;
     private List<PhotoAssetItem> _lightboxItems = [];
     private int _lightboxIndex = -1;
@@ -185,7 +195,12 @@ public sealed partial class PhotosPage : Page
         DatePill.Margin = new Thickness(0, top + 16, 62, 0);
         var index = (int)Math.Round(_dateRatio * (_tiles.Count - 1));
         DateLabel.Text = _tiles[index].Asset.TakenAt.ToLocalTime().ToString("yyyy年M月");
-        if (_draggingDate && index / _density < _rows.Length) PhotosGridView.ScrollIntoView(_rows[index / _density], ScrollIntoViewAlignment.Leading);
+        if (_draggingDate && index < _itemToRow.Length)
+        {
+            var rowIdx = _itemToRow[index];
+            if (rowIdx >= 0 && rowIdx < _rows.Length)
+                PhotosGridView.ScrollIntoView(_rows[rowIdx], ScrollIntoViewAlignment.Leading);
+        }
     }
 
     private void DateDragStart(object sender, ManipulationStartedRoutedEventArgs e)
@@ -409,16 +424,63 @@ public sealed partial class PhotosPage : Page
     {
         if (PhotosGridView == null || TileSizeSlider == null) return;
         _albumWidth = Math.Max(1, Math.Floor(PhotosGridView.ActualWidth) - 16);
-        int density = Math.Max(1, (int)Math.Round(_albumWidth / Math.Max(1, TileSizeSlider.Value)));
-        int anchor = Math.Max(0, (PhotosGridView.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? 0) * _density;
-        bool regroup = reset || density != _density;
+        double targetHeight = Math.Clamp(TileSizeSlider.Value, 96, 360);
+        int density = Math.Max(1, (int)Math.Round(_albumWidth / targetHeight));
+
+        int firstVisibleRow = Math.Max(0, (PhotosGridView.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? 0);
+        int anchorItem = (!reset && firstVisibleRow < _rows.Length) ? _rows[firstVisibleRow].StartIndex : 0;
+
+        bool regroup = reset || Math.Abs(targetHeight - _targetRowHeight) > 0.5 || _rows.Length == 0 || density != _density;
         _density = density;
-        if (regroup) _rows = _tiles.Chunk(density).Select(chunk => new AlbumRow(chunk)).ToArray();
-        foreach (var row in _rows) row.Layout(_albumWidth, density);
-        if (!regroup) return;
-        PhotosGridView.ItemsSource = _rows;
-        if (!reset && anchor > 0 && anchor / density < _rows.Length)
-            PhotosGridView.ScrollIntoView(_rows[anchor / density], ScrollIntoViewAlignment.Leading);
+        _targetRowHeight = targetHeight;
+
+        if (_tiles.Count == 0)
+        {
+            _rows = [];
+            _itemToRow = [];
+            PhotosGridView.ItemsSource = _rows;
+            return;
+        }
+
+        if (regroup)
+        {
+            // Flickr justified-layout algorithm (via shared KMP/parity bridge):
+            // Variable tiles per row so mixed portrait & landscape photos render cleanly without distortion.
+            var aspects = new double[_tiles.Count];
+            for (int i = 0; i < _tiles.Count; i++) aspects[i] = _tiles[i].Aspect;
+
+            var specs = SharedCoreNativeBridge.ComputeJustifiedRows(aspects, _albumWidth, targetHeight, spacing: 3.0);
+            var rows = new AlbumRow[specs.Count];
+            var map = new int[_tiles.Count];
+            int cursor = 0;
+            for (int r = 0; r < specs.Count; r++)
+            {
+                int count = Math.Min(specs[r].Widths.Length, _tiles.Count - cursor);
+                var slice = new PhotoTileViewModel[count];
+                for (int k = 0; k < count; k++)
+                {
+                    slice[k] = _tiles[cursor + k];
+                    map[cursor + k] = r;
+                }
+                var row = new AlbumRow(slice, startIndex: cursor);
+                row.ApplyJustifiedSizes(specs[r].Height, specs[r].Widths);
+                rows[r] = row;
+                cursor += count;
+            }
+            _rows = rows;
+            _itemToRow = map;
+            PhotosGridView.ItemsSource = _rows;
+            if (!reset && anchorItem > 0 && anchorItem < _itemToRow.Length)
+            {
+                var targetRow = _itemToRow[anchorItem];
+                if (targetRow >= 0 && targetRow < _rows.Length)
+                    PhotosGridView.ScrollIntoView(_rows[targetRow], ScrollIntoViewAlignment.Leading);
+            }
+        }
+        else
+        {
+            foreach (var row in _rows) row.Layout(_albumWidth, _density);
+        }
     }
 
     private void BackFolder_Click(object sender, RoutedEventArgs e)

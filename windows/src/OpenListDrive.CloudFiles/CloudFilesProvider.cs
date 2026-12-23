@@ -942,8 +942,23 @@ public sealed class CloudFilesProvider : IDisposable
     {
         if (!TryResolveContext(info, out var config, out var fullLocalPath, out var remotePath)) return;
         if (!File.Exists(fullLocalPath)) return;
+        if (IsRemoteUploadActive?.Invoke(config.SiteId, remotePath) == true) return;
+        if (_recentUploadEnqueues.TryGetValue(fullLocalPath, out var lastAt)
+            && (DateTimeOffset.UtcNow - lastAt).TotalSeconds < 30)
+            return;
+        if (!_inFlightUploads.TryAdd(fullLocalPath, 0)) return;
 
-        _ = Task.Run(() => UploadLocalFileAndMarkInSyncAsync(config, fullLocalPath, remotePath));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await UploadLocalFileAndMarkInSyncAsync(config, fullLocalPath, remotePath);
+            }
+            finally
+            {
+                _inFlightUploads.TryRemove(fullLocalPath, out _);
+            }
+        });
     }
 
     /// <summary>
@@ -1105,18 +1120,26 @@ public sealed class CloudFilesProvider : IDisposable
     {
         var client = _clientResolver(config.SiteId);
         if (client is null || !File.Exists(fullLocalPath)) return;
+        if (IsRemoteUploadActive?.Invoke(config.SiteId, remotePath) == true) return;
         try
         {
             var fi = new FileInfo(fullLocalPath);
             // ONLY skip if the local file is ALREADY an IN_SYNC CFAPI placeholder matching our DB!
             // NEVER skip a brand-new normal non-placeholder file dragged in by the user!
             var existing = await _db.FetchItemAsync(config.SiteId, remotePath);
-            if (CfApiNative.TryGetPlaceholderInfo(fullLocalPath, out _, out var curState)
-                && (curState & CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER) != 0
-                && (curState & CfApiNative.CF_PLACEHOLDER_STATE.IN_SYNC) != 0
-                && existing is not null && existing.Size == fi.Length && existing.LocalModified.HasValue
-                && Math.Abs((fi.LastWriteTimeUtc - existing.LocalModified.Value.UtcDateTime).TotalSeconds) < 1.5)
-                return;
+            if (CfApiNative.TryGetPlaceholderInfo(fullLocalPath, out var curAttr, out var curState))
+            {
+                if ((curAttr & (CfApiNative.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | CfApiNative.FILE_ATTRIBUTE_OFFLINE)) != 0)
+                    return;
+                if ((curState & CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER) != 0
+                    && (curState & CfApiNative.CF_PLACEHOLDER_STATE.IN_SYNC) != 0
+                    && existing is not null && existing.Size == fi.Length && existing.LocalModified.HasValue
+                    && Math.Abs((fi.LastWriteTimeUtc - existing.LocalModified.Value.UtcDateTime).TotalSeconds) < 1.5)
+                    return;
+            }
+
+            if (IsRemoteUploadActive?.Invoke(config.SiteId, remotePath) == true) return;
+            _recentUploadEnqueues[fullLocalPath] = DateTimeOffset.UtcNow;
 
             DiagnosticLogger.Shared.Info("CloudFiles", $"Enqueuing CFAPI upload '{fullLocalPath}' -> '{remotePath}' ({fi.Length} bytes)");
             ActivityOccurred?.Invoke($"已加入上传任务：{fi.Name}");

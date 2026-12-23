@@ -280,8 +280,9 @@ private struct RootShellView: View {
                         .padding(.vertical, 9)
                         .liquidGlassCapsule(interactive: false)
                 }
+                MobileLiquidGlassMiniPlayer()
             }
-            .padding(.bottom, 74)
+            .padding(.bottom, 62)
         }
     }
 

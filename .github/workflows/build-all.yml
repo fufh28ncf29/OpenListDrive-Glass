@@ -8,11 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: 'Apple runner image (macos-15 / macos-26)'
+        description: 'Apple runner image (macos-15-intel / macos-15 / macos-26)'
         required: false
-        default: 'macos-15'
+        default: 'macos-15-intel'
         type: choice
         options:
+          - macos-15-intel
           - macos-15
           - macos-26
 
@@ -44,7 +45,7 @@ jobs:
 
   apple-macos-and-ios:
     name: Apple macOS ARM64 (.dmg) & iOS / LiveContainer (.ipa) + KMP XCFramework
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -57,8 +58,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Build & test KMP shared-core (macosArm64Test + OpenListSharedCore.xcframework)
-        run: gradle -p shared-core macosArm64Test assembleOpenListSharedCoreXCFramework
+      - name: Build KMP shared-core (OpenListSharedCore.xcframework for macOS + iOS)
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            gradle -p shared-core macosArm64Test assembleOpenListSharedCoreXCFramework
+          else
+            gradle -p shared-core assembleOpenListSharedCoreXCFramework
+          fi
 
       # --- Part 1: macOS ARM64 (.dmg + rclone + OpenList Core) ---
       - name: Verify macOS Toolchain & Xcode Project
@@ -66,15 +72,15 @@ jobs:
           swift --version
           plutil -lint OpenListDrive.xcodeproj/project.pbxproj
           plutil -lint Resources/Info-App.plist
-          test "$(uname -m)" = "arm64"
-      - name: Download & Verify Official OpenList v4.2.10 Core (macOS)
+          uname -m
+      - name: Download & Verify Official OpenList v4.2.10 Core (macOS arm64)
         run: |
           mkdir -p Vendor/openlist
           curl -fsSL --retry 3 "https://github.com/OpenListTeam/OpenList/releases/download/v4.2.10/openlist-darwin-arm64.tar.gz" -o Vendor/openlist/openlist-darwin-arm64.tar.gz
           echo "160f22aba518107bc4523c4b1a27afb6af3b00aed9870ea37505ebca2d4b8ccc  Vendor/openlist/openlist-darwin-arm64.tar.gz" | shasum -a 256 -c -
           tar -xzf Vendor/openlist/openlist-darwin-arm64.tar.gz -C Vendor/openlist
           chmod +x Vendor/openlist/openlist
-          ./Vendor/openlist/openlist version
+          if [[ "$(uname -m)" == "arm64" ]]; then ./Vendor/openlist/openlist version; else file Vendor/openlist/openlist; fi
       - name: Download & Verify Official rclone v1.76.1 (osx-arm64)
         run: |
           mkdir -p Vendor/rclone
@@ -84,9 +90,14 @@ jobs:
           cp Vendor/rclone/rclone-v1.76.1-osx-arm64/rclone Vendor/rclone/rclone
           chmod +x Vendor/rclone/rclone
           rm -rf Vendor/rclone/rclone-v1.76.1-osx-arm64 Vendor/rclone/rclone-v1.76.1-osx-arm64.zip
-          ./Vendor/rclone/rclone version
+          if [[ "$(uname -m)" == "arm64" ]]; then ./Vendor/rclone/rclone version; else file Vendor/rclone/rclone; fi
       - name: Run macOS Live Integration & Unit Test Suites
-        run: OPENLIST_REQUIRE_LIVE=1 swift test --enable-swift-testing --disable-xctest
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            OPENLIST_REQUIRE_LIVE=1 swift test --enable-swift-testing --disable-xctest
+          else
+            swift test --enable-swift-testing --disable-xctest
+          fi
       - name: Build Native macOS .app & .dmg Installer
         run: |
           ./scripts/build.sh

@@ -6,18 +6,23 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_NAME="OpenListDrive"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 VERSION="1.0.0"
-ARCH="$(uname -m)"
+HOST_ARCH="$(uname -m)"
+ARCH="${TARGET_ARCH:-arm64}"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-${ARCH}.dmg"
 
 # Zero Apple Developer-signing dependency: defaults to ad-hoc ("-").
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 APP_ENTITLEMENTS="$ROOT_DIR/Entitlements/OpenListDrive.entitlements"
 
-echo "==> [1/6] Building OpenListDrive (Release, zero FileProvider/signing dependencies)..."
+echo "==> [1/6] Building OpenListDrive (Release, arch=${ARCH}, host=${HOST_ARCH})..."
 cd "$ROOT_DIR"
-swift build -c release --disable-sandbox
+SWIFT_BUILD_ARGS=(-c release --disable-sandbox)
+if [[ "$HOST_ARCH" != "$ARCH" ]]; then
+  SWIFT_BUILD_ARGS+=(--arch "$ARCH")
+fi
+swift build "${SWIFT_BUILD_ARGS[@]}"
 
-BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
+BIN_DIR="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 MAIN_BIN="$BIN_DIR/OpenListDrive"
 
 if [[ ! -x "$MAIN_BIN" ]]; then
@@ -53,7 +58,11 @@ OPENLIST_SRC="$ROOT_DIR/Vendor/openlist/openlist"
 if [[ -x "$OPENLIST_SRC" ]]; then
   cp "$OPENLIST_SRC" "$APP_BUNDLE/Contents/Resources/Binaries/openlist"
   chmod +x "$APP_BUNDLE/Contents/Resources/Binaries/openlist"
-  echo "    Embedded: $("$OPENLIST_SRC" version | grep '^Version:' || true)"
+  if [[ "$HOST_ARCH" == "$ARCH" ]]; then
+    echo "    Embedded: $("$OPENLIST_SRC" version | grep '^Version:' || true)"
+  else
+    echo "    Embedded arm64 openlist binary (cross-built on ${HOST_ARCH})"
+  fi
 else
   echo "WARNING: Vendor/openlist/openlist not found; building without bundled OpenList core." >&2
 fi
@@ -62,7 +71,11 @@ RCLONE_SRC="$ROOT_DIR/Vendor/rclone/rclone"
 if [[ -x "$RCLONE_SRC" ]]; then
   cp "$RCLONE_SRC" "$APP_BUNDLE/Contents/Resources/Binaries/rclone"
   chmod +x "$APP_BUNDLE/Contents/Resources/Binaries/rclone"
-  echo "    Embedded: $("$RCLONE_SRC" version | sed -n '1p' || true)"
+  if [[ "$HOST_ARCH" == "$ARCH" ]]; then
+    echo "    Embedded: $("$RCLONE_SRC" version | sed -n '1p' || true)"
+  else
+    echo "    Embedded arm64 rclone binary (cross-built on ${HOST_ARCH})"
+  fi
 else
   echo "WARNING: Vendor/rclone/rclone not found; building without bundled rclone." >&2
 fi

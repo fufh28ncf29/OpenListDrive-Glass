@@ -17,9 +17,10 @@ public sealed class NasDeviceConfig
     public string OpenListPublicUrl { get; set; } = "";
     public string? ManualRouteKind { get; set; } // null=auto, "Lan", "Tailscale", "PublicHttps"
 
-    // DSM (independent session & encrypted credential)
+    // DSM (independent session & encrypted credential + LanStash QuickConnect ID)
     public string DsmLanUrl { get; set; } = "";
     public string DsmTailscaleUrl { get; set; } = "";
+    public string DsmQuickConnectId { get; set; } = "";
     public string DsmUsername { get; set; } = "";
     public string DsmPasswordProtected { get; set; } = "";
     public string DsmDeviceId { get; set; } = "";

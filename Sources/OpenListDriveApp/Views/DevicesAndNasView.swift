@@ -15,6 +15,7 @@ struct MacNasDeviceConfig: Identifiable, Codable, Hashable {
     var qbUsername: String = ""
     var dsmLanURL: String = ""
     var dsmTailscaleURL: String = ""
+    var dsmQuickConnectID: String = ""
     var dsmUsername: String = ""
     var dsmDeviceID: String = ""
     var tailscaleTailnet: String = "-"
@@ -80,20 +81,28 @@ struct DevicesAndNasView: View {
     @State private var pendingRemoveTorrent: QbTorrentItem?
     @State private var removeDeleteFiles = false
 
-    // DSM state
-    @State private var activeDsmBaseURL = ""
-    @State private var activeDsmSid = ""
+    // LanStash DSM state (System/Storage, Container Manager, File Station, Synology Photos)
     @State private var dsmOtpCode = ""
-    @State private var dsmStatus = "未登录 DSM（不影响 OpenList 与 qBittorrent）"
-    @State private var dsmHealth: DsmHealthSnapshot?
-    @State private var dsmContainers: [DsmContainerItem] = []
-    @State private var pendingContainerAction: (container: DsmContainerItem, method: String)?
+    @State private var dsmStatus = "未登录 DSM（支持局域网 / Tailscale / QuickConnect 自动切换）"
+    @State private var dsmOverview: LanStashSystemOverview?
+    @State private var dsmStorage: LanStashStorageSnapshot?
+    @State private var dsmContainers: [LanStashDockerContainer] = []
+    @State private var dsmDockerSubTab = 0 // 0=Containers, 1=Images, 2=Networks, 3=Projects, 4=Logs
+    @State private var dsmDockerResources: [LanStashDockerResource] = []
+    @State private var dsmDockerLogs: [LanStashDockerLog] = []
+    @State private var fsPath = ""
+    @State private var fsItems: [LanStashFileItem] = []
+    @State private var photosSharedSpace = false
+    @State private var photosItems: [LanStashPhotoItem] = []
+    @State private var photosAlbums: [LanStashPhotoAlbum] = []
+    @State private var pendingContainerAction: (container: LanStashDockerContainer, method: String)?
 
     // Tailscale state
     @State private var tailscaleDevices: [TailscaleDeviceItem] = []
     @State private var tailscaleStatus = "优先局域网 → Tailscale → 公网 HTTPS；保留系统 Tailscale 客户端"
 
     private let nasClient = NasMultiServiceClient()
+    private let dsmClient = LanStashDsmClient()
     private static let storeKey = "io.openlistdrive.glass.nas.devices.v1"
 
     private var activeDevice: MacNasDeviceConfig? {
@@ -112,10 +121,13 @@ struct DevicesAndNasView: View {
                 headerBar
 
                 Picker("", selection: $activeTab) {
-                    Text("远程 Aria2 离线下载").tag(0)
-                    Text("qBittorrent 种子").tag(1)
-                    Text("群晖 DSM 与 Docker").tag(2)
-                    Text("Tailscale 网络").tag(3)
+                    Text("远程 Aria2").tag(0)
+                    Text("qBittorrent").tag(1)
+                    Text("DSM 存储").tag(2)
+                    Text("Docker 容器").tag(3)
+                    Text("File Station").tag(4)
+                    Text("Synology Photos").tag(5)
+                    Text("Tailscale").tag(6)
                 }
                 .pickerStyle(.segmented)
 
@@ -123,6 +135,9 @@ struct DevicesAndNasView: View {
                 case 0: aria2Section
                 case 1: qbSection
                 case 2: dsmSection
+                case 3: dockerSection
+                case 4: fileStationSection
+                case 5: synoPhotosSection
                 default: tailscaleSection
                 }
             }
@@ -328,13 +343,13 @@ struct DevicesAndNasView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    // MARK: - 3. Synology DSM & Docker
+    // MARK: - 3. LanStash DSM System & Storage Manager
 
     private var dsmSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("群晖 DSM 监控与 Container Manager").font(.headline)
+                    Text("群晖 DSM 概览与存储管理（LanStash 内核 · 支持 QuickConnect）").font(.headline)
                     Text(dsmStatus).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -342,41 +357,174 @@ struct DevicesAndNasView: View {
                 Button("登录 / 刷新 DSM") { Task { await refreshDsm() } }.buttonStyle(.borderedProminent)
             }
 
-            if let h = dsmHealth {
+            if let ov = dsmOverview {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("系统负载与存储卷").font(.subheadline.weight(.semibold))
-                        Text("CPU \(Int(h.cpuPercent))% · 内存 \(Int(h.memoryPercent))%").font(.callout)
-                        ForEach(h.volumesSummary, id: \.self) { v in Text(v).font(.caption).foregroundStyle(.secondary) }
+                        Text("主机与实时负载").font(.subheadline.weight(.semibold))
+                        Text("\(ov.model) · DSM \(ov.firmwareVersion)").font(.callout)
+                        Text("CPU \(ov.cpuDisplay) (\(ov.cpuCores)核) \(ov.cpuUsagePercent)% · 内存 \(ov.memoryUsagePercent)% · \(ov.temperatureCelsius.map { "\($0)°C" } ?? "—")")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("网络 ↓ \(Formatters.byteCount(ov.networkRxBps))/s ↑ \(Formatters.byteCount(ov.networkTxBps))/s")
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("硬盘 SMART 与温度").font(.subheadline.weight(.semibold))
-                        ForEach(h.disksSummary, id: \.self) { d in Text(d).font(.caption).foregroundStyle(.secondary) }
+                    if let st = dsmStorage {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("存储池与卷 (\(st.pools.count) 池 / \(st.volumes.count) 卷)").font(.subheadline.weight(.semibold))
+                            ForEach(st.pools) { p in
+                                Text("\(p.name) [\(p.raidType)] · \(p.status) · \(Formatters.byteCount(p.usedBytes))/\(Formatters.byteCount(p.totalBytes))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            ForEach(st.volumes) { v in
+                                Text("\(v.id) (\(v.fileSystem)\(v.isEncrypted ? "·加密" : "")) · \(Formatters.byteCount(v.usedBytes))/\(Formatters.byteCount(v.totalBytes))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                 }
             }
 
-            ForEach(dsmContainers) { c in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(c.name).font(.callout.weight(.medium))
-                        Text(c.image).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            if let st = dsmStorage, !st.disks.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("硬盘 SMART 与温度").font(.subheadline.weight(.semibold))
+                    ForEach(st.disks) { d in
+                        Text("\(d.name) (\(d.model)) · \(Formatters.byteCount(d.sizeBytes)) · SMART=\(d.smartStatus) · \(d.temperatureCelsius.map { "\($0)°C" } ?? "—")\(d.isSsd ? " · SSD" : "")")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: - 4. LanStash Container Manager (Containers / Images / Networks / Projects / Logs)
+
+    private var dockerSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Docker Container Manager").font(.headline)
+                Spacer()
+                Picker("", selection: $dsmDockerSubTab) {
+                    Text("容器").tag(0); Text("镜像").tag(1); Text("网络").tag(2); Text("项目").tag(3); Text("日志").tag(4)
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 320)
+                .onChange(of: dsmDockerSubTab) { _, _ in Task { await refreshDockerSub() } }
+                Button("刷新") { Task { await refreshDockerSub() } }.buttonStyle(.borderedProminent)
+            }
+
+            if dsmDockerSubTab == 0 {
+                ForEach(dsmContainers) { c in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.name).font(.callout.weight(.medium))
+                            Text(c.image).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Text(c.status).font(.caption).foregroundStyle(c.isRunning ? .green : .secondary)
+                        Button("启动") { Task { await executeContainer(c, method: "start") } }.controlSize(.small)
+                        Button("停止") { requestContainerOp(c, method: "stop") }.controlSize(.small)
+                        Button("重启") { requestContainerOp(c, method: "restart") }.controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                }
+            } else if dsmDockerSubTab == 4 {
+                ForEach(dsmDockerLogs) { l in
+                    Text("[\(l.time)] [\(l.level)] \(l.container): \(l.message)")
+                        .font(.caption.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                ForEach(dsmDockerResources) { r in
+                    HStack {
+                        Text(r.title).font(.callout.weight(.medium))
+                        Spacer()
+                        Text(r.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: - 5. LanStash File Station
+
+    private var fileStationSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button("上级") {
+                    if let idx = fsPath.lastIndex(of: "/"), idx > fsPath.startIndex { fsPath = String(fsPath[..<idx]) }
+                    else { fsPath = "" }
+                    Task { await refreshFileStation() }
+                }
+                Text(fsPath.isEmpty ? "群晖共享文件夹根目录" : fsPath).font(.headline).lineLimit(1)
+                Spacer()
+                Button("刷新") { Task { await refreshFileStation() } }.buttonStyle(.borderedProminent)
+            }
+            ForEach(fsItems) { item in
+                HStack {
+                    Image(systemName: item.isDir ? "folder.fill" : "doc.fill").foregroundStyle(item.isDir ? Color.accentColor : .secondary)
+                    Text(item.name).lineLimit(1)
                     Spacer()
-                    Text(c.status).font(.caption).foregroundStyle(c.isRunning ? .green : .secondary)
-                    Button("启动") { Task { await executeContainer(c, method: "start") } }.controlSize(.small)
-                    Button("停止") { requestContainerOp(c, method: "stop") }.controlSize(.small)
-                    Button("重启") { requestContainerOp(c, method: "restart") }.controlSize(.small)
+                    Text(item.isDir ? "目录" : Formatters.byteCount(item.size)).font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(8)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if item.isDir { fsPath = item.path; Task { await refreshFileStation() } }
+                }
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: - 6. LanStash Synology Photos
+
+    private var synoPhotosSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Synology Photos（双空间只读浏览）").font(.headline)
+                Spacer()
+                Toggle("共享空间", isOn: $photosSharedSpace).toggleStyle(.switch).frame(width: 120)
+                    .onChange(of: photosSharedSpace) { _, _ in Task { await refreshSynoPhotos() } }
+                Button("刷新相册") { Task { await refreshSynoPhotos() } }.buttonStyle(.borderedProminent)
+            }
+            if !photosAlbums.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(photosAlbums) { a in
+                            Text("📁 \(a.name) (\(a.itemCount))")
+                                .font(.caption)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(.quaternary.opacity(0.4), in: Capsule())
+                        }
+                    }
+                }
+            }
+            ForEach(photosItems) { p in
+                HStack {
+                    Image(systemName: p.type == "video" ? "video.fill" : "photo.fill").foregroundStyle(Color.accentColor)
+                    Text(p.filename).lineLimit(1)
+                    Spacer()
+                    Text("\(p.width)×\(p.height) · \(Formatters.byteCount(p.fileSize))").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(7)
+                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .padding(16)
@@ -515,37 +663,75 @@ struct DevicesAndNasView: View {
         NSWorkspace.shared.open(url)
     }
 
-    private func refreshDsm() async {
-        guard let dev = activeDevice else { return }
-        let eps = endpoints("dsm", lan: dev.dsmLanURL, ts: dev.dsmTailscaleURL)
-        guard !eps.isEmpty else { dsmStatus = "请先在「配置 NAS」填写 DSM 地址"; return }
-        let r = await nasClient.probeBestEndpoint(endpoints: eps, probePath: "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query")
-        guard r.allowCredentials, let ep = r.endpoint else { dsmStatus = "DSM 不可达：\(r.statusMessage)"; return }
-        activeDsmBaseURL = ep.normalizedBaseURL
+    private func ensureDsmSession() async -> Bool {
+        if await dsmClient.isLoggedIn() { return true }
+        guard let dev = activeDevice else { return false }
         let pwd = MacNasSecretVault.load(account: "\(dev.id).dsm")
-        let login = await nasClient.loginDsm(baseURL: activeDsmBaseURL, username: dev.dsmUsername, password: pwd, otpCode: dsmOtpCode, deviceID: dev.dsmDeviceID)
-        dsmStatus = "\(login.message) · 线路：\(r.routeLabel)"
-        guard login.ok else { return }
-        activeDsmSid = login.sid
-        if !login.did.isEmpty, let idx = devices.firstIndex(where: { $0.id == dev.id }), devices[idx].dsmDeviceID != login.did {
-            devices[idx].dsmDeviceID = login.did
+        let login = await dsmClient.connectAndLogin(
+            lanURL: dev.dsmLanURL, tailscaleURL: dev.dsmTailscaleURL, quickConnectID: dev.dsmQuickConnectID,
+            username: dev.dsmUsername, password: pwd, otpCode: dsmOtpCode, deviceID: dev.dsmDeviceID
+        )
+        dsmStatus = login.message
+        if login.ok, !login.deviceID.isEmpty, let idx = devices.firstIndex(where: { $0.id == dev.id }), devices[idx].dsmDeviceID != login.deviceID {
+            devices[idx].dsmDeviceID = login.deviceID
             saveDevices()
         }
-        dsmHealth = await nasClient.fetchDsmHealth(baseURL: activeDsmBaseURL, sid: activeDsmSid)
-        let cont = await nasClient.fetchDsmContainers(baseURL: activeDsmBaseURL, sid: activeDsmSid)
-        dsmContainers = cont.containers
-        if let err = cont.permissionError { dsmStatus += " · \(err)" }
+        return login.ok
     }
 
-    private func requestContainerOp(_ c: DsmContainerItem, method: String) {
+    private func refreshDsm() async {
+        guard let dev = activeDevice else { return }
+        let pwd = MacNasSecretVault.load(account: "\(dev.id).dsm")
+        let login = await dsmClient.connectAndLogin(
+            lanURL: dev.dsmLanURL, tailscaleURL: dev.dsmTailscaleURL, quickConnectID: dev.dsmQuickConnectID,
+            username: dev.dsmUsername, password: pwd, otpCode: dsmOtpCode, deviceID: dev.dsmDeviceID
+        )
+        dsmStatus = login.message
+        guard login.ok else { return }
+        if !login.deviceID.isEmpty, let idx = devices.firstIndex(where: { $0.id == dev.id }), devices[idx].dsmDeviceID != login.deviceID {
+            devices[idx].dsmDeviceID = login.deviceID
+            saveDevices()
+        }
+        dsmOverview = try? await dsmClient.fetchSystemOverview()
+        dsmStorage = try? await dsmClient.fetchStorageSnapshot()
+        dsmContainers = (try? await dsmClient.listContainers()) ?? []
+    }
+
+    private func refreshDockerSub() async {
+        guard await ensureDsmSession() else { return }
+        switch dsmDockerSubTab {
+        case 0: dsmContainers = (try? await dsmClient.listContainers()) ?? []
+        case 1: dsmDockerResources = (try? await dsmClient.listDockerImages()) ?? []
+        case 2: dsmDockerResources = (try? await dsmClient.listDockerNetworks()) ?? []
+        case 3: dsmDockerResources = (try? await dsmClient.listDockerProjects()) ?? []
+        default: dsmDockerLogs = (try? await dsmClient.fetchContainerLogs()) ?? []
+        }
+    }
+
+    private func refreshFileStation() async {
+        guard await ensureDsmSession() else { return }
+        fsItems = (try? await dsmClient.listFileStation(path: fsPath)) ?? []
+    }
+
+    private func refreshSynoPhotos() async {
+        guard await ensureDsmSession() else { return }
+        photosItems = (try? await dsmClient.listPhotos(sharedSpace: photosSharedSpace)) ?? []
+        photosAlbums = (try? await dsmClient.listPhotoAlbums()) ?? []
+    }
+
+    private func requestContainerOp(_ c: LanStashDockerContainer, method: String) {
         if c.impactWarning != nil { pendingContainerAction = (c, method) }
         else { Task { await executeContainer(c, method: method) } }
     }
 
-    private func executeContainer(_ c: DsmContainerItem, method: String) async {
-        let ok = await nasClient.operateDsmContainer(baseURL: activeDsmBaseURL, sid: activeDsmSid, name: c.name, method: method)
-        coordinator.bannerInfo = ok ? "已对容器 \(c.name) 执行 \(method)" : "容器操作失败"
-        dsmContainers = (await nasClient.fetchDsmContainers(baseURL: activeDsmBaseURL, sid: activeDsmSid)).containers
+    private func executeContainer(_ c: LanStashDockerContainer, method: String) async {
+        do {
+            try await dsmClient.controlContainer(name: c.name, action: method)
+            coordinator.bannerInfo = "已对容器 \(c.name) 执行 \(method)"
+            dsmContainers = (try? await dsmClient.listContainers()) ?? []
+        } catch {
+            coordinator.bannerError = "容器操作失败：\(error.localizedDescription)"
+        }
     }
 
     private func refreshTailscale() async {
@@ -589,9 +775,10 @@ private struct NasDeviceEditorSheet: View {
                     TextField("用户名", text: $config.qbUsername)
                     SecureField("密码（Keychain 加密）", text: $qbPassword)
                 }
-                Section("群晖 DSM（独立会话，支持 OTP）") {
+                Section("群晖 DSM（独立会话，支持 QuickConnect 与 OTP）") {
                     TextField("DSM 局域网地址", text: $config.dsmLanURL)
                     TextField("DSM Tailscale 地址", text: $config.dsmTailscaleURL)
+                    TextField("QuickConnect ID（可选）", text: $config.dsmQuickConnectID)
                     TextField("用户名", text: $config.dsmUsername)
                     SecureField("密码（Keychain 加密）", text: $dsmPassword)
                 }

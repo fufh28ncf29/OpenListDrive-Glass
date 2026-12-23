@@ -1,19 +1,36 @@
 # Third-Party Open Source Notices & Trademark Disclaimer
 
-OpenListDrive-Glass's original cross-platform source code (Kotlin Multiplatform
-`shared-core/`, macOS Swift, Windows WinUI 3 / C#, iOS / LiveContainer Swift,
-Android Jetpack Compose / Kotlin, build scripts, and generated icons) is
-licensed under the **GNU Affero General Public License v3.0 or later
-(AGPL-3.0-or-later)** (see root `LICENSE` and `mobile/LICENSE`).
+OpenListDrive-Glass's original cross-platform source code is licensed under the
+**MIT License** (see root `LICENSE`, matching `fufh28ncf29/OpenListDrive` main),
+while the embedded mobile OpenList Go binding boundary retains `mobile/LICENSE`
+(GNU AGPL-3.0).
 
-Because the repository uses **GNU AGPL-3.0-or-later**, it is license-compatible
-with bundled and referenced AGPL-3.0, GPL-3.0, LGPL-2.1, MPL-2.0, Apache-2.0,
-and MIT open-source components while retaining every upstream copyright notice
-and attribution below.
+This project is built for private, personal, self-compiled use across the
+owner's own macOS, Windows, iOS/iPadOS/LiveContainer, and Android devices. All
+upstream copyright notices, license texts, and additional clauses are preserved
+verbatim under `THIRD_PARTY_LICENSES/`.
 
 ---
 
-## 0. Media Engine, Layout & Playback Reference Algorithms (Shared Core)
+## 0. LanStash (`yuangy1995/dsm-native-client`) — Direct Source Reuse & Adaptation
+
+- **Upstream Repository**: https://github.com/yuangy1995/dsm-native-client
+- **Pinned Commit**: `8f9a15cca87017a14b08fe8809e195097c491e20` (2026-12-21)
+- **Copyright**: `Copyright (c) 2026 yuangy1995`
+- **Licenses (Preserved Verbatim)**:
+  - `THIRD_PARTY_LICENSES/LanStash/LICENSE` (Apache License 2.0)
+  - `THIRD_PARTY_LICENSES/LanStash/LICENSE-MITNC` (MIT + NO CLAUDE License, `LicenseRef-MITNC-1.0` — excludes Anthropic, PBC / Claude; explicitly allows copying, modifying, merging, and use by independent non-Anthropic parties under Section 2(c))
+- **Ported / Adapted Modules** (detailed file mapping in `docs/LANSTASH-REUSE-MATRIX.md`):
+  - Synology QuickConnect resolver (`get_server_info`, regional `sites`, `request_tunnel`, `pingpong.cgi` `ezid` MD5 relay identity verification)
+  - DSM API capability discovery (`SYNO.API.Info`), `requestFormat` JSON parameter encoding, Auth v7/v6 + `SynoToken` CSRF + OTP + `did` device token
+  - NAS System Overview & Storage Manager (`SYNO.Core.System`, `SYNO.Core.System.Utilization`, `SYNO.Storage.CGI.Storage` pools/volumes/disks SMART)
+  - Container Manager (`SYNO.Docker.Container`, `SYNO.Docker.Log`, `SYNO.Docker.Image`, `SYNO.Docker.Network`, `SYNO.Docker.Project`)
+  - File Station (`SYNO.FileStation.List` v2 shares/browse, `Search`, `CreateFolder`, `Rename`, `Thumb`, `Download`)
+  - Synology Photos dual-space (`SYNO.Foto.*` Personal + `SYNO.FotoTeam.*` Shared with DSM 801 detection, timeline, albums, folders, search, thumbnails, originals)
+
+---
+
+## 0b. Media Engine, Layout & Playback Reference Algorithms (Shared Core)
 
 - **Flickr `justified-layout` (MIT License)** — https://github.com/flickr/justified-layout
   - Variable-count aspect-ratio-preserving photo row justification and orphan last-row clamping algorithm cleanly ported to Kotlin Multiplatform in `shared-core/src/commonMain/kotlin/io/openlistdrive/shared/JustifiedPhotoLayout.kt` (and C# / Swift parity bridges) for `PhotosPage` / `PhotosView`.

@@ -6,6 +6,7 @@ using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
 using OpenListDrive.Core.Models;
 using OpenListDrive.SDK;
+using OpenListDrive.SDK.LanStash;
 
 namespace OpenListDrive.App.Views;
 
@@ -28,15 +29,25 @@ public sealed record QbTorrentRowVm(QbTorrentItem Raw)
     public string SpeedRatioText => $"↓ {UiHelpers.FormatSpeed(Raw.DlSpeed)}  ↑ {UiHelpers.FormatSpeed(Raw.UpSpeed)}  分享率 {Raw.Ratio:0.00}";
 }
 
+public sealed record FsRowVm(DsmFileItem Raw)
+{
+    public string Name => Raw.Name;
+    public string Path => Raw.Path;
+    public string Glyph => Raw.IsDir ? "\uE8B7" : "\uE8A5";
+    public string SizeDisplay => Raw.IsDir ? "目录" : UiHelpers.FormatBytes(Raw.Size);
+    public Visibility DownloadBtnVisibility => Raw.IsDir ? Visibility.Collapsed : Visibility.Visible;
+}
+
 public sealed partial class DevicesPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
     private readonly NasMultiServiceClient _nasClient = new();
+    private readonly LanStashDsmClient _dsmClient = new();
     private List<NasDeviceConfig> _devices = new();
     private NasDeviceConfig? _activeDevice;
     private string _activeQbBaseUrl = "";
-    private string _activeDsmBaseUrl = "";
-    private string _activeDsmSid = "";
+    private string _fsCurrentPath = "";
+    private string _dockerSubTab = "containers";
 
     public DevicesPage()
     {
@@ -89,7 +100,14 @@ public sealed partial class DevicesPage : Page
         Aria2Panel.Visibility = tag == "aria2" ? Visibility.Visible : Visibility.Collapsed;
         QbPanel.Visibility = tag == "qb" ? Visibility.Visible : Visibility.Collapsed;
         DsmPanel.Visibility = tag == "dsm" ? Visibility.Visible : Visibility.Collapsed;
+        DockerPanel.Visibility = tag == "docker" ? Visibility.Visible : Visibility.Collapsed;
+        FileStationPanel.Visibility = tag == "filestation" ? Visibility.Visible : Visibility.Collapsed;
+        SynoPhotosPanel.Visibility = tag == "synophotos" ? Visibility.Visible : Visibility.Collapsed;
         TailscalePanel.Visibility = tag == "tailscale" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tag == "docker" && _dsmClient.Session is not null) _ = RefreshDockerAsync();
+        if (tag == "filestation" && _dsmClient.Session is not null) _ = RefreshFileStationAsync();
+        if (tag == "synophotos" && _dsmClient.Session is not null) _ = RefreshSynoPhotosAsync();
     }
 
     private async void ProbeRoutes_Click(object sender, RoutedEventArgs e) => await ProbeActiveDeviceRoutesAsync();
@@ -104,9 +122,13 @@ public sealed partial class DevicesPage : Page
             var r = await _nasClient.ProbeBestEndpointAsync(openlistEps, "/api/public/settings");
             RouteStatusBadge.Text = $"{r.RouteLabel} · {r.StatusMessage}";
         }
+        else if (!string.IsNullOrWhiteSpace(_activeDevice.DsmQuickConnectId))
+        {
+            RouteStatusBadge.Text = $"QuickConnect ID: {_activeDevice.DsmQuickConnectId}";
+        }
         else
         {
-            RouteStatusBadge.Text = "请在「配置 NAS」填写局域网 / Tailscale 地址";
+            RouteStatusBadge.Text = "请在「配置 NAS」填写地址或 QuickConnect ID";
         }
     }
 
@@ -120,16 +142,17 @@ public sealed partial class DevicesPage : Page
         var qbLan = new TextBox { Header = "qBittorrent 局域网地址", Text = cfg.QbLanUrl, PlaceholderText = "http://192.168.x.x:8080" };
         var qbTs = new TextBox { Header = "qBittorrent Tailscale 地址", Text = cfg.QbTailscaleUrl };
         var qbUser = new TextBox { Header = "qBittorrent 用户名", Text = cfg.QbUsername };
-        var qbPass = new PasswordBox { Header = "qBittorrent 密码（DPAPI 加密保存）", Password = NasDeviceStore.UnprotectSecret(cfg.QbPasswordProtected) };
+        var qbPass = new PasswordBox { Header = "qBittorrent 密码（DPAPI 加密）", Password = NasDeviceStore.UnprotectSecret(cfg.QbPasswordProtected) };
         var dsmLan = new TextBox { Header = "群晖 DSM 局域网地址", Text = cfg.DsmLanUrl, PlaceholderText = "https://192.168.x.x:5001" };
         var dsmTs = new TextBox { Header = "群晖 DSM Tailscale 地址", Text = cfg.DsmTailscaleUrl };
+        var dsmQc = new TextBox { Header = "群晖 QuickConnect ID（支持直连/中继回退）", Text = cfg.DsmQuickConnectId, PlaceholderText = "如 my-home-nas" };
         var dsmUser = new TextBox { Header = "DSM 用户名", Text = cfg.DsmUsername };
-        var dsmPass = new PasswordBox { Header = "DSM 密码（DPAPI 加密保存）", Password = NasDeviceStore.UnprotectSecret(cfg.DsmPasswordProtected) };
+        var dsmPass = new PasswordBox { Header = "DSM 密码（DPAPI 加密）", Password = NasDeviceStore.UnprotectSecret(cfg.DsmPasswordProtected) };
         var tsTailnet = new TextBox { Header = "Tailscale Tailnet（留空默认 -）", Text = cfg.TailscaleTailnet };
         var tsToken = new PasswordBox { Header = "Tailscale 只读 API Token（可选）", Password = NasDeviceStore.UnprotectSecret(cfg.TailscaleApiTokenProtected) };
 
         var stack = new StackPanel { Spacing = 8 };
-        foreach (UIElement el in new UIElement[] { nameBox, olLan, olTs, olPub, qbLan, qbTs, qbUser, qbPass, dsmLan, dsmTs, dsmUser, dsmPass, tsTailnet, tsToken })
+        foreach (UIElement el in new UIElement[] { nameBox, olLan, olTs, olPub, qbLan, qbTs, qbUser, qbPass, dsmLan, dsmTs, dsmQc, dsmUser, dsmPass, tsTailnet, tsToken })
             stack.Children.Add(el);
 
         var dlg = new ContentDialog
@@ -152,6 +175,7 @@ public sealed partial class DevicesPage : Page
         cfg.QbPasswordProtected = NasDeviceStore.ProtectSecret(qbPass.Password);
         cfg.DsmLanUrl = dsmLan.Text.Trim();
         cfg.DsmTailscaleUrl = dsmTs.Text.Trim();
+        cfg.DsmQuickConnectId = dsmQc.Text.Trim();
         cfg.DsmUsername = dsmUser.Text.Trim();
         cfg.DsmPasswordProtected = NasDeviceStore.ProtectSecret(dsmPass.Password);
         cfg.TailscaleTailnet = string.IsNullOrWhiteSpace(tsTailnet.Text) ? "-" : tsTailnet.Text.Trim();
@@ -194,16 +218,10 @@ public sealed partial class DevicesPage : Page
             Aria2ToolCombo.ItemsSource = tools.Count > 0 ? tools : new[] { "aria2" };
             Aria2ToolCombo.SelectedIndex = 0;
             UpdateAria2Preview();
-            if (tools.Count == 0)
-                Aria2StatusText.Text = "未探测到可用离线下载工具：请检查 NAS OpenList 的 Aria2 RPC 地址/密钥、临时目录权限及账号权限（不会静默改为本机下载）。";
-
             var tasks = await _nasClient.FetchOfflineTasksAsync(site.BaseUrl, token);
             Aria2TasksList.ItemsSource = tasks.Select(t => new Aria2TaskRowVm(t)).ToList();
         }
-        catch (Exception ex)
-        {
-            Aria2StatusText.Text = $"查询远程离线任务失败：{ex.Message}";
-        }
+        catch (Exception ex) { Aria2StatusText.Text = $"查询远程离线任务失败：{ex.Message}"; }
     }
 
     private async void PickAria2RemoteFolder_Click(object sender, RoutedEventArgs e)
@@ -260,7 +278,7 @@ public sealed partial class DevicesPage : Page
         await RefreshAria2ToolsAndTasksAsync();
     }
 
-    // MARK: - 2. qBittorrent Native Control & Full WebUI
+    // MARK: - 2. qBittorrent
 
     private async void RefreshQb_Click(object sender, RoutedEventArgs e) => await RefreshQbAsync();
 
@@ -269,13 +287,8 @@ public sealed partial class DevicesPage : Page
         if (_activeDevice is null) return;
         var eps = NasDeviceStore.BuildEndpoints("qb", _activeDevice.QbLanUrl, _activeDevice.QbTailscaleUrl);
         if (eps.Count == 0) { QbVersionText.Text = "请先在「配置 NAS」中填写 qBittorrent 地址"; return; }
-
         var route = await _nasClient.ProbeBestEndpointAsync(eps, "/api/v2/app/version");
-        if (!route.AllowCredentials || route.Endpoint is null)
-        {
-            QbVersionText.Text = $"qBittorrent 不可达或安全拦截：{route.StatusMessage}";
-            return;
-        }
+        if (!route.AllowCredentials || route.Endpoint is null) { QbVersionText.Text = $"不可达：{route.StatusMessage}"; return; }
         _activeQbBaseUrl = route.Endpoint.NormalizedBaseUrl;
         var pass = NasDeviceStore.UnprotectSecret(_activeDevice.QbPasswordProtected);
         var login = await _nasClient.LoginQbittorrentAsync(_activeQbBaseUrl, _activeDevice.QbUsername, pass);
@@ -289,9 +302,12 @@ public sealed partial class DevicesPage : Page
     {
         if (string.IsNullOrWhiteSpace(_activeQbBaseUrl)) await RefreshQbAsync();
         if (string.IsNullOrWhiteSpace(_activeQbBaseUrl) || string.IsNullOrWhiteSpace(QbMagnetBox.Text)) return;
-        var ok = await _nasClient.AddQbMagnetOrUrlsAsync(_activeQbBaseUrl, QbMagnetBox.Text.Trim(), QbCategoryBox.Text.Trim());
-        if (ok) { QbMagnetBox.Text = ""; _coordinator.PostInfo("已提交磁力/链接到 qBittorrent"); await RefreshQbAsync(); }
-        else _coordinator.PostError("添加种子失败，请确认 qBittorrent 已连接");
+        if (await _nasClient.AddQbMagnetOrUrlsAsync(_activeQbBaseUrl, QbMagnetBox.Text.Trim(), QbCategoryBox.Text.Trim()))
+        {
+            QbMagnetBox.Text = "";
+            _coordinator.PostInfo("已提交磁力/链接到 qBittorrent");
+            await RefreshQbAsync();
+        }
     }
 
     private async void AddQbTorrentFile_Click(object sender, RoutedEventArgs e)
@@ -310,7 +326,6 @@ public sealed partial class DevicesPage : Page
             : !string.IsNullOrWhiteSpace(_activeDevice?.QbLanUrl) ? _activeDevice!.QbLanUrl
             : _activeDevice?.QbTailscaleUrl;
         if (string.IsNullOrWhiteSpace(url)) { _coordinator.PostError("请先配置 qBittorrent 地址"); return; }
-        // Never embed credentials in URL; open verified WebUI in isolated browser session.
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
@@ -335,61 +350,139 @@ public sealed partial class DevicesPage : Page
     private async void RemoveQb_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not QbTorrentRowVm vm || string.IsNullOrWhiteSpace(_activeQbBaseUrl)) return;
-        var delDataCheck = new CheckBox { Content = "同时删除 NAS 容器磁盘上的已下载数据（谨慎勾选）", IsChecked = false };
+        var delDataCheck = new CheckBox { Content = "同时删除 NAS 磁盘上的已下载数据（谨慎勾选）", IsChecked = false };
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = $"确认从「{_activeDevice?.Name}」的 qBittorrent 移除任务：{vm.Name}？", TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(delDataCheck);
-        var dlg = new ContentDialog
-        {
-            Title = "移除 BT 任务",
-            Content = panel,
-            PrimaryButtonText = "确认移除",
-            CloseButtonText = "取消",
-            XamlRoot = XamlRoot
-        };
+        var dlg = new ContentDialog { Title = "移除 BT 任务", Content = panel, PrimaryButtonText = "确认移除", CloseButtonText = "取消", XamlRoot = XamlRoot };
         if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
         var delFiles = delDataCheck.IsChecked == true;
         await _nasClient.DeleteQbTorrentsAsync(_activeQbBaseUrl, [vm.Hash], deleteFiles: delFiles, explicitlyConfirmed: delFiles);
         await RefreshQbAsync();
     }
 
-    // MARK: - 3. Synology DSM Monitoring & Docker Container Manager
+    // MARK: - 3. LanStash DSM System Overview & Storage Manager
+
+    private async Task<bool> EnsureDsmLoggedInAsync()
+    {
+        if (_dsmClient.Session is not null) return true;
+        if (_activeDevice is null) return false;
+        var pass = NasDeviceStore.UnprotectSecret(_activeDevice.DsmPasswordProtected);
+        var res = await _dsmClient.ConnectAndLoginAsync(
+            _activeDevice.DsmLanUrl, _activeDevice.DsmTailscaleUrl, _activeDevice.DsmQuickConnectId,
+            _activeDevice.DsmUsername, pass, DsmOtpBox.Text, _activeDevice.DsmDeviceId);
+        DsmStatusText.Text = res.Message;
+        if (res.Ok && !string.IsNullOrWhiteSpace(_dsmClient.Session?.DeviceId) && _dsmClient.Session.DeviceId != _activeDevice.DsmDeviceId)
+        {
+            _activeDevice.DsmDeviceId = _dsmClient.Session.DeviceId;
+            NasDeviceStore.Shared.Upsert(_activeDevice);
+        }
+        return res.Ok;
+    }
 
     private async void RefreshDsm_Click(object sender, RoutedEventArgs e)
     {
         if (_activeDevice is null) return;
-        var eps = NasDeviceStore.BuildEndpoints("dsm", _activeDevice.DsmLanUrl, _activeDevice.DsmTailscaleUrl);
-        if (eps.Count == 0) { DsmStatusText.Text = "请先在「配置 NAS」中填写 DSM 地址"; return; }
-
-        var route = await _nasClient.ProbeBestEndpointAsync(eps, "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query");
-        if (!route.AllowCredentials || route.Endpoint is null)
-        {
-            DsmStatusText.Text = $"DSM 不可达：{route.StatusMessage}（不影响本地及 OpenList/qBittorrent）";
-            return;
-        }
-        _activeDsmBaseUrl = route.Endpoint.NormalizedBaseUrl;
         var pass = NasDeviceStore.UnprotectSecret(_activeDevice.DsmPasswordProtected);
-        var login = await _nasClient.LoginDsmAsync(_activeDsmBaseUrl, _activeDevice.DsmUsername, pass, DsmOtpBox.Text, _activeDevice.DsmDeviceId);
-        DsmStatusText.Text = $"{login.Message} · 线路：{route.RouteLabel}";
-        if (!login.Ok) return;
-
-        _activeDsmSid = login.Sid;
-        if (!string.IsNullOrWhiteSpace(login.Did) && login.Did != _activeDevice.DsmDeviceId)
+        var res = await _dsmClient.ConnectAndLoginAsync(
+            _activeDevice.DsmLanUrl, _activeDevice.DsmTailscaleUrl, _activeDevice.DsmQuickConnectId,
+            _activeDevice.DsmUsername, pass, DsmOtpBox.Text, _activeDevice.DsmDeviceId);
+        DsmStatusText.Text = res.Message;
+        if (!res.Ok) return;
+        if (!string.IsNullOrWhiteSpace(_dsmClient.Session?.DeviceId) && _dsmClient.Session.DeviceId != _activeDevice.DsmDeviceId)
         {
-            _activeDevice.DsmDeviceId = login.Did;
+            _activeDevice.DsmDeviceId = _dsmClient.Session.DeviceId;
             NasDeviceStore.Shared.Upsert(_activeDevice);
         }
 
-        var health = await _nasClient.FetchDsmHealthAsync(_activeDsmBaseUrl, _activeDsmSid);
-        if (health is not null)
+        try
         {
-            DsmHealthSummaryText.Text = $"CPU: {health.CpuPercent:0}%  •  内存: {health.MemoryPercent:0}%\n" +
-                                        (health.VolumesSummary.Count > 0 ? string.Join("\n", health.VolumesSummary) : "未读取到卷状态");
-            DsmDisksSummaryText.Text = health.DisksSummary.Count > 0 ? string.Join("\n", health.DisksSummary) : "未读取到硬盘 SMART 信息";
+            var ov = await _dsmClient.FetchSystemOverviewAsync();
+            DsmSystemInfoText.Text =
+                $"机型：{ov.Model} · DSM {ov.FirmwareVersion}\n" +
+                $"CPU：{ov.CpuDisplay} ({ov.CpuCores} 核) · 负载 {ov.CpuUsagePercent ?? 0}% · 温度 {ov.TemperatureCelsius?.ToString() ?? "—"}°C\n" +
+                $"内存：{ov.RamSizeMb / 1024.0:0.0} GB · 使用率 {ov.MemoryUsagePercent ?? 0}%\n" +
+                $"网络：↓ {UiHelpers.FormatSpeed(ov.NetworkRxBps)}  ↑ {UiHelpers.FormatSpeed(ov.NetworkTxBps)} · 磁盘 R {UiHelpers.FormatSpeed(ov.DiskReadBps)} / W {UiHelpers.FormatSpeed(ov.DiskWriteBps)}";
         }
-        var (containers, permErr) = await _nasClient.FetchDsmContainersAsync(_activeDsmBaseUrl, _activeDsmSid);
-        DsmContainersList.ItemsSource = containers;
-        if (!string.IsNullOrWhiteSpace(permErr)) DsmStatusText.Text += $" · {permErr}";
+        catch (Exception ex) { DsmSystemInfoText.Text = $"读取系统概览失败：{ex.Message}"; }
+
+        try
+        {
+            var st = await _dsmClient.FetchStorageSnapshotAsync();
+            var poolLines = st.Pools.Select(p => $"存储池 {p.Name} [{p.RaidType}] · {p.Status} · {UiHelpers.FormatBytes(p.UsedBytes)} / {UiHelpers.FormatBytes(p.TotalBytes)}");
+            var volLines = st.Volumes.Select(v => $"卷 {v.Id} ({v.FileSystem}{(v.IsEncrypted ? " · 加密" : "")}) · {v.Status} · {UiHelpers.FormatBytes(v.UsedBytes)} / {UiHelpers.FormatBytes(v.TotalBytes)}");
+            DsmStorageSummaryText.Text = string.Join("\n", poolLines.Concat(volLines));
+            DsmDisksSummaryText.Text = st.Disks.Count > 0
+                ? string.Join("\n", st.Disks.Select(d => $"{d.Name} ({d.Model}) · {UiHelpers.FormatBytes(d.SizeBytes)} · SMART={d.SmartStatus} · {d.TemperatureCelsius?.ToString() ?? "—"}°C{(d.IsSsd ? " · SSD" : "")}"))
+                : "未读取到硬盘信息";
+        }
+        catch (Exception ex) { DsmStorageSummaryText.Text = $"读取存储信息失败：{ex.Message}"; }
+    }
+
+    // MARK: - 4. LanStash Container Manager (Containers + Logs + Images + Networks + Projects)
+
+    private async void RefreshDocker_Click(object sender, RoutedEventArgs e) => await RefreshDockerAsync();
+
+    private void SwitchDockerSub_Click(object sender, RoutedEventArgs e)
+    {
+        _dockerSubTab = (sender as FrameworkElement)?.Tag as string ?? "containers";
+        DsmContainersList.Visibility = _dockerSubTab == "containers" ? Visibility.Visible : Visibility.Collapsed;
+        DsmDockerResourcesList.Visibility = _dockerSubTab == "containers" ? Visibility.Collapsed : Visibility.Visible;
+        _ = RefreshDockerAsync();
+    }
+
+    private async Task RefreshDockerAsync()
+    {
+        if (!await EnsureDsmLoggedInAsync()) { DockerStatusText.Text = DsmStatusText.Text; return; }
+        try
+        {
+            if (_dockerSubTab == "containers")
+            {
+                var items = await _dsmClient.ListContainersAsync();
+                DsmContainersList.ItemsSource = items;
+                DockerStatusText.Text = $"已加载 {items.Count} 个容器（运行中 {items.Count(c => c.IsRunning)} 个）";
+            }
+            else if (_dockerSubTab == "images")
+            {
+                var imgs = await _dsmClient.ListDockerImagesAsync();
+                DsmDockerResourcesList.ItemsSource = imgs.Select(i => $"{i.Repository} [{i.TagsDisplay}] · {UiHelpers.FormatBytes(i.SizeBytes)}{(i.Upgradable ? " · 可更新" : "")}").ToList();
+                DockerStatusText.Text = $"已加载 {imgs.Count} 个 Docker 镜像";
+            }
+            else if (_dockerSubTab == "networks")
+            {
+                var nets = await _dsmClient.ListDockerNetworksAsync();
+                DsmDockerResourcesList.ItemsSource = nets.Select(n => $"{n.Name} ({n.Driver}) · Subnet={n.Subnet} · GW={n.Gateway}").ToList();
+                DockerStatusText.Text = $"已加载 {nets.Count} 个 Docker 网络";
+            }
+            else
+            {
+                var projs = await _dsmClient.ListDockerProjectsAsync();
+                DsmDockerResourcesList.ItemsSource = projs.Select(p => $"{p.Name} · 状态：{p.Status}").ToList();
+                DockerStatusText.Text = $"已加载 {projs.Count} 个 Compose 项目";
+            }
+        }
+        catch (Exception ex) { DockerStatusText.Text = $"读取 Container Manager 失败（可能缺少权限）：{ex.Message}"; }
+    }
+
+    private async void ShowDockerLogs_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureDsmLoggedInAsync()) return;
+        try
+        {
+            var logs = await _dsmClient.FetchContainerLogsAsync(100);
+            var text = logs.Count > 0
+                ? string.Join("\n", logs.Select(l => $"[{l.Time}] [{l.Level}] {l.Container}: {l.Message}"))
+                : "暂无容器日志记录";
+            var dlg = new ContentDialog
+            {
+                Title = "Container Manager 活动日志",
+                Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 460 },
+                CloseButtonText = "关闭",
+                XamlRoot = XamlRoot
+            };
+            await dlg.ShowAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"读取容器日志失败：{ex.Message}"); }
     }
 
     private async void StartContainer_Click(object sender, RoutedEventArgs e) => await OperateContainerAsync(sender, "start");
@@ -398,26 +491,118 @@ public sealed partial class DevicesPage : Page
 
     private async Task OperateContainerAsync(object sender, string method)
     {
-        if ((sender as FrameworkElement)?.Tag is not DsmContainerItem c || string.IsNullOrWhiteSpace(_activeDsmSid)) return;
+        if ((sender as FrameworkElement)?.Tag is not DsmDockerContainer c) return;
         if (method is "stop" or "restart" && !string.IsNullOrWhiteSpace(c.ImpactWarning))
         {
-            var warn = new ContentDialog
-            {
-                Title = "关键容器操作确认",
-                Content = c.ImpactWarning,
-                PrimaryButtonText = "确认执行",
-                CloseButtonText = "取消",
-                XamlRoot = XamlRoot
-            };
+            var warn = new ContentDialog { Title = "关键容器操作确认", Content = c.ImpactWarning, PrimaryButtonText = "确认执行", CloseButtonText = "取消", XamlRoot = XamlRoot };
             if (await warn.ShowAsync() != ContentDialogResult.Primary) return;
         }
-        var ok = await _nasClient.OperateDsmContainerAsync(_activeDsmBaseUrl, _activeDsmSid, c.Name, method);
-        _coordinator.PostInfo(ok ? $"已对容器 {c.Name} 执行 {method}，正在回读状态…" : $"容器 {c.Name} 执行 {method} 失败");
-        var (containers, _) = await _nasClient.FetchDsmContainersAsync(_activeDsmBaseUrl, _activeDsmSid);
-        DsmContainersList.ItemsSource = containers;
+        try
+        {
+            await _dsmClient.ControlContainerAsync(c.Name, method);
+            _coordinator.PostInfo($"已对容器 {c.Name} 执行 {method}");
+            await RefreshDockerAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"容器操作失败：{ex.Message}"); }
     }
 
-    // MARK: - 4. Tailscale Devices & Console
+    // MARK: - 5. LanStash File Station Native Browser
+
+    private async void FsRefresh_Click(object sender, RoutedEventArgs e) => await RefreshFileStationAsync();
+
+    private async void FsUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_fsCurrentPath)) return;
+        var idx = _fsCurrentPath.LastIndexOf('/');
+        _fsCurrentPath = idx <= 0 ? "" : _fsCurrentPath[..idx];
+        await RefreshFileStationAsync();
+    }
+
+    private async Task RefreshFileStationAsync()
+    {
+        if (!await EnsureDsmLoggedInAsync()) { FsPathText.Text = DsmStatusText.Text; return; }
+        try
+        {
+            FsPathText.Text = string.IsNullOrEmpty(_fsCurrentPath) ? "群晖共享文件夹根目录" : _fsCurrentPath;
+            var items = await _dsmClient.ListFileStationAsync(_fsCurrentPath);
+            FileStationList.ItemsSource = items.Select(i => new FsRowVm(i)).ToList();
+        }
+        catch (Exception ex) { _coordinator.PostError($"读取 File Station 失败：{ex.Message}"); }
+    }
+
+    private async void FileStationList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is FsRowVm vm && vm.Raw.IsDir)
+        {
+            _fsCurrentPath = vm.Raw.Path;
+            await RefreshFileStationAsync();
+        }
+    }
+
+    private async void FsMkdir_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_fsCurrentPath)) { _coordinator.PostError("请先进入一个共享文件夹"); return; }
+        var box = new TextBox { Header = "新文件夹名称", PlaceholderText = "新建文件夹" };
+        var dlg = new ContentDialog { Title = "在群晖 File Station 创建目录", Content = box, PrimaryButtonText = "创建", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(box.Text)) return;
+        try
+        {
+            await _dsmClient.CreateFileStationFolderAsync(_fsCurrentPath, box.Text.Trim());
+            await RefreshFileStationAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"创建目录失败：{ex.Message}"); }
+    }
+
+    private void FsDownload_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmFileItem item) return;
+        try
+        {
+            var url = _dsmClient.BuildFileStationDownloadUrl(item.Path);
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex) { _coordinator.PostError($"打开下载失败：{ex.Message}"); }
+    }
+
+    // MARK: - 6. LanStash Synology Photos Dual-Space Browser
+
+    private async void RefreshSynoPhotos_Click(object sender, RoutedEventArgs e) => await RefreshSynoPhotosAsync();
+    private void SynoPhotosFilter_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && _dsmClient.Session is not null) _ = RefreshSynoPhotosAsync();
+    }
+
+    private async Task RefreshSynoPhotosAsync()
+    {
+        if (!await EnsureDsmLoggedInAsync()) { SynoPhotosStatusText.Text = DsmStatusText.Text; return; }
+        try
+        {
+            var avail = await _dsmClient.ProbePhotosAvailabilityAsync();
+            var shared = SynoPhotoSpaceCombo.SelectedIndex == 1;
+            if (shared && avail.SharedDisabledByServer)
+            {
+                SynoPhotosStatusText.Text = "群晖 NAS 未开启 Synology Photos 共享空间（DSM 801）";
+                SynoPhotosList.ItemsSource = Array.Empty<string>();
+                return;
+            }
+            if (SynoPhotoViewCombo.SelectedIndex == 1)
+            {
+                var albums = await _dsmClient.ListPhotoAlbumsAsync();
+                SynoPhotosStatusText.Text = $"已加载 {albums.Count} 个 Synology Photos 相册（账号：{avail.UserDisplayName ?? "当前用户"}）";
+                SynoPhotosList.ItemsSource = albums.Select(a => $"📁 {a.Name} · {a.ItemCount} 项{(a.Shared ? " · 已分享" : "")}").ToList();
+            }
+            else
+            {
+                var photos = await _dsmClient.ListPhotosAsync(sharedSpace: shared, limit: 100);
+                SynoPhotosStatusText.Text = $"已加载 {(shared ? "共享空间" : "个人空间")} {photos.Count} 项照片/视频";
+                SynoPhotosList.ItemsSource = photos.Select(p =>
+                    $"{(p.Type == "video" ? "🎬" : "🖼️")} {p.Filename} · {p.Width}×{p.Height} · {UiHelpers.FormatBytes(p.FileSize)}").ToList();
+            }
+        }
+        catch (Exception ex) { SynoPhotosStatusText.Text = $"读取 Synology Photos 失败：{ex.Message}"; }
+    }
+
+    // MARK: - 7. Tailscale
 
     private async void RefreshTailscale_Click(object sender, RoutedEventArgs e)
     {
@@ -425,8 +610,7 @@ public sealed partial class DevicesPage : Page
         var token = NasDeviceStore.UnprotectSecret(_activeDevice.TailscaleApiTokenProtected);
         var (devices, err) = await _nasClient.FetchTailscaleDevicesAsync(_activeDevice.TailscaleTailnet, token);
         TailscaleDevicesList.ItemsSource = devices;
-        if (!string.IsNullOrWhiteSpace(err)) TailscaleSummaryText.Text = err;
-        else TailscaleSummaryText.Text = $"已读取 {devices.Count} 台 Tailscale 组网设备（只读模式，保留系统 Tailscale 客户端）";
+        TailscaleSummaryText.Text = !string.IsNullOrWhiteSpace(err) ? err : $"已读取 {devices.Count} 台 Tailscale 设备（只读模式）";
     }
 
     private void OpenTailscaleConsole_Click(object sender, RoutedEventArgs e)

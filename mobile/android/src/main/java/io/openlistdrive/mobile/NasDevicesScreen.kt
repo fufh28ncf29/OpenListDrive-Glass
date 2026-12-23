@@ -56,6 +56,7 @@ internal data class AndroidNasConfig(
     val qbPass: String = "",
     val dsmLan: String = "",
     val dsmTs: String = "",
+    val dsmQcId: String = "",
     val dsmUser: String = "",
     val dsmPass: String = "",
     val dsmDid: String = "",
@@ -318,7 +319,7 @@ internal class AndroidNasClient {
                         }
                     }
                 }
-                Quad(true, sid, health, containers)
+                Quad(true, sid ?: "", health, containers.toList())
             }.getOrElse { Quad(false, "", "DSM 不可达：${it.message}", emptyList()) }
         }
 
@@ -343,7 +344,7 @@ internal class AndroidNasClient {
                 val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("devices") ?: JSONArray()
                 val out = (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    val addrs = o.optJSONArray("addresses")?.let { a -> (0 until a.length()).map { a.optString(it) }.joinToString(", ") } ?: ""
+                    val addrs = o.optJSONArray("addresses")?.let { a -> (0 until a.length()).map { idx -> a.optString(idx) }.joinToString(", ") } ?: ""
                     val st = TailscaleProtocol.classifyPeerStatus(
                         if (o.has("connectedToControl")) o.optBoolean("connectedToControl") else null,
                         o.optString("lastSeen").takeIf { it.isNotBlank() }
@@ -391,6 +392,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { AndroidNasClient() }
+    val dsmClient = remember { LanStashAndroidDsmClient() }
     val prefs = remember { ctx.getSharedPreferences("nas_devices_v1", Context.MODE_PRIVATE) }
 
     var cfg by remember {
@@ -406,6 +408,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
                 qbPass = AndroidNasSecretVault.unseal(prefs.getString("qbPassSealed", "") ?: ""),
                 dsmLan = prefs.getString("dsmLan", "") ?: "",
                 dsmTs = prefs.getString("dsmTs", "") ?: "",
+                dsmQcId = prefs.getString("dsmQcId", "") ?: "",
                 dsmUser = prefs.getString("dsmUser", "") ?: "",
                 dsmPass = AndroidNasSecretVault.unseal(prefs.getString("dsmPassSealed", "") ?: ""),
                 tsTailnet = prefs.getString("tsTailnet", "-") ?: "-",
@@ -434,12 +437,16 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
     var qbMagnet by remember { mutableStateOf("") }
     var qbTorrents by remember { mutableStateOf<List<AndroidQbTorrent>>(emptyList()) }
 
-    // DSM state
-    var activeDsmUrl by remember { mutableStateOf("") }
-    var activeDsmSid by remember { mutableStateOf("") }
+    // LanStash DSM state (QuickConnect, Storage, Containers/Logs, File Station, Synology Photos)
     var dsmOtp by remember { mutableStateOf("") }
-    var dsmStatus by remember { mutableStateOf("未登录 DSM（不影响本地与 OpenList）") }
+    var dsmStatus by remember { mutableStateOf("未登录 DSM（支持局域网 / Tailscale / QuickConnect）") }
+    var dsmStorage by remember { mutableStateOf<LanStashStorageView?>(null) }
     var dsmContainers by remember { mutableStateOf<List<AndroidDsmContainer>>(emptyList()) }
+    var dsmLogs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var fsPath by remember { mutableStateOf("") }
+    var fsItems by remember { mutableStateOf<List<LanStashFsEntry>>(emptyList()) }
+    var synoPhotos by remember { mutableStateOf<List<LanStashPhotoEntry>>(emptyList()) }
+    var synoPhotosShared by remember { mutableStateOf(false) }
     var confirmContainer by remember { mutableStateOf<Pair<AndroidDsmContainer, String>?>(null) }
 
     // Tailscale state
@@ -452,7 +459,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
             .putString("name", c.name).putString("olLan", c.olLan).putString("olTs", c.olTs).putString("olPub", c.olPub)
             .putString("qbLan", c.qbLan).putString("qbTs", c.qbTs).putString("qbUser", c.qbUser)
             .putString("qbPassSealed", AndroidNasSecretVault.seal(c.qbPass))
-            .putString("dsmLan", c.dsmLan).putString("dsmTs", c.dsmTs).putString("dsmUser", c.dsmUser)
+            .putString("dsmLan", c.dsmLan).putString("dsmTs", c.dsmTs).putString("dsmQcId", c.dsmQcId).putString("dsmUser", c.dsmUser)
             .putString("dsmPassSealed", AndroidNasSecretVault.seal(c.dsmPass))
             .putString("tsTailnet", c.tsTailnet)
             .putString("tsTokenSealed", AndroidNasSecretVault.seal(c.tsToken))
@@ -482,11 +489,12 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
         }
 
         item {
-            TabRow(selectedTabIndex = section) {
+            ScrollableTabRow(selectedTabIndex = section, edgePadding = 0.dp) {
                 Tab(selected = section == 0, onClick = { section = 0 }, text = { Text("Aria2") })
                 Tab(selected = section == 1, onClick = { section = 1 }, text = { Text("qB") })
-                Tab(selected = section == 2, onClick = { section = 2 }, text = { Text("DSM") })
-                Tab(selected = section == 3, onClick = { section = 3 }, text = { Text("Tailscale") })
+                Tab(selected = section == 2, onClick = { section = 2 }, text = { Text("DSM 存储/容器") })
+                Tab(selected = section == 3, onClick = { section = 3 }, text = { Text("File Station / Photos") })
+                Tab(selected = section == 4, onClick = { section = 4 }, text = { Text("Tailscale") })
             }
         }
 
@@ -587,16 +595,23 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(dsmStatus, style = MaterialTheme.typography.bodySmall)
+                            dsmStorage?.let { st ->
+                                Text(st.overviewLine, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                st.pools.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                st.volumes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                st.disks.forEach { Text(it, style = MaterialTheme.typography.labelSmall) }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(dsmOtp, { dsmOtp = it }, label = { Text("OTP 验证码（按需）") }, modifier = Modifier.weight(1f), singleLine = true)
                                 Button(onClick = {
                                     scope.launch {
-                                        val (url, routeMsg) = client.probeBest(cfg.dsmLan, cfg.dsmTs, probePath = "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query")
-                                        if (url == null) { dsmStatus = routeMsg; return@launch }
-                                        activeDsmUrl = url
-                                        val (ok, sid, msg, conts) = client.loginAndFetchDsm(url, cfg.dsmUser, cfg.dsmPass, dsmOtp, cfg.dsmDid)
-                                        dsmStatus = "$msg · $routeMsg"
-                                        if (ok) { activeDsmSid = sid; dsmContainers = conts }
+                                        val (ok, _, msg) = dsmClient.connectAndLogin(cfg.dsmLan, cfg.dsmTs, cfg.dsmQcId, cfg.dsmUser, cfg.dsmPass, dsmOtp, cfg.dsmDid)
+                                        dsmStatus = msg
+                                        if (ok) {
+                                            dsmStorage = runCatching { dsmClient.fetchStorageAndHealth() }.getOrNull()
+                                            dsmContainers = runCatching { dsmClient.listContainers() }.getOrDefault(emptyList())
+                                            dsmLogs = runCatching { dsmClient.fetchDockerLogs() }.getOrDefault(emptyList())
+                                        }
                                     }
                                 }) { Text("登录 / 刷新") }
                             }
@@ -608,12 +623,75 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(c.name, fontWeight = FontWeight.Medium)
-                                Text(c.status, style = MaterialTheme.typography.bodySmall)
+                                Text("${c.status} · ${c.image}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             TextButton(onClick = {
                                 if (c.impactWarning != null) confirmContainer = c to "restart"
-                                else scope.launch { client.operateContainer(activeDsmUrl, activeDsmSid, c.name, "restart") }
+                                else scope.launch { dsmClient.controlContainer(c.name, "restart"); dsmContainers = runCatching { dsmClient.listContainers() }.getOrDefault(emptyList()) }
                             }) { Text("重启") }
+                        }
+                    }
+                }
+                if (dsmLogs.isNotEmpty()) {
+                    item { Text("Docker 日志（最近 ${dsmLogs.size.coerceAtMost(15)} 条）", style = MaterialTheme.typography.titleSmall) }
+                    items(dsmLogs.take(15)) { line ->
+                        Text(line, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            3 -> {
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("DSM File Station：${fsPath.ifBlank { "共享根目录" }}", fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    fsPath = fsPath.substringBeforeLast('/', "")
+                                    scope.launch { fsItems = runCatching { dsmClient.listFileStation(fsPath) }.getOrDefault(emptyList()) }
+                                }) { Text("上级") }
+                                Button(onClick = {
+                                    scope.launch {
+                                        if (!dsmClient.isLoggedIn) dsmClient.connectAndLogin(cfg.dsmLan, cfg.dsmTs, cfg.dsmQcId, cfg.dsmUser, cfg.dsmPass, dsmOtp, cfg.dsmDid)
+                                        fsItems = runCatching { dsmClient.listFileStation(fsPath) }.getOrDefault(emptyList())
+                                        synoPhotos = runCatching { dsmClient.listPhotos(synoPhotosShared) }.getOrDefault(emptyList())
+                                    }
+                                }) { Text("刷新文件与相册") }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Synology Photos 共享空间", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = synoPhotosShared, onCheckedChange = { v ->
+                                    synoPhotosShared = v
+                                    scope.launch { synoPhotos = runCatching { dsmClient.listPhotos(v) }.getOrDefault(emptyList()) }
+                                })
+                            }
+                        }
+                    }
+                }
+                items(fsItems, key = { it.path }) { item ->
+                    ElevatedCard(Modifier.fillMaxWidth(), onClick = {
+                        if (item.isDir) {
+                            fsPath = item.path
+                            scope.launch { fsItems = runCatching { dsmClient.listFileStation(fsPath) }.getOrDefault(emptyList()) }
+                        }
+                    }) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (item.isDir) Icons.Default.Folder else Icons.Default.InsertDriveFile, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text(item.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (item.isDir) "目录" else "${item.size / 1024} KB", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                if (synoPhotos.isNotEmpty()) {
+                    item { Text("Synology Photos (${synoPhotos.size})", style = MaterialTheme.typography.titleSmall) }
+                    items(synoPhotos.take(30), key = { it.id }) { p ->
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (p.type == "video") Icons.Default.Videocam else Icons.Default.Photo, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(p.filename, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(p.dimensions, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -656,7 +734,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
             text = { Text(c.impactWarning ?: "确认操作容器 ${c.name}？") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { client.operateContainer(activeDsmUrl, activeDsmSid, c.name, method) }
+                    scope.launch { dsmClient.controlContainer(c.name, method); dsmContainers = runCatching { dsmClient.listContainers() }.getOrDefault(emptyList()) }
                     confirmContainer = null
                 }) { Text("确认执行") }
             },
@@ -674,6 +752,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
         var qbPass by remember { mutableStateOf(cfg.qbPass) }
         var dsmLan by remember { mutableStateOf(cfg.dsmLan) }
         var dsmTs by remember { mutableStateOf(cfg.dsmTs) }
+        var dsmQcId by remember { mutableStateOf(cfg.dsmQcId) }
         var dsmUser by remember { mutableStateOf(cfg.dsmUser) }
         var dsmPass by remember { mutableStateOf(cfg.dsmPass) }
         var tsToken by remember { mutableStateOf(cfg.tsToken) }
@@ -691,6 +770,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
                     item { OutlinedTextField(qbPass, { qbPass = it }, label = { Text("qB 密码") }, singleLine = true) }
                     item { OutlinedTextField(dsmLan, { dsmLan = it }, label = { Text("DSM 局域网地址") }, singleLine = true) }
                     item { OutlinedTextField(dsmTs, { dsmTs = it }, label = { Text("DSM Tailscale 地址") }, singleLine = true) }
+                    item { OutlinedTextField(dsmQcId, { dsmQcId = it }, label = { Text("QuickConnect ID（可选）") }, singleLine = true) }
                     item { OutlinedTextField(dsmUser, { dsmUser = it }, label = { Text("DSM 用户名") }, singleLine = true) }
                     item { OutlinedTextField(dsmPass, { dsmPass = it }, label = { Text("DSM 密码") }, singleLine = true) }
                     item { OutlinedTextField(tsToken, { tsToken = it }, label = { Text("Tailscale 只读 API Token") }, singleLine = true) }
@@ -698,7 +778,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    saveCfg(cfg.copy(name = name, olLan = olLan, olTs = olTs, qbLan = qbLan, qbTs = qbTs, qbUser = qbUser, qbPass = qbPass, dsmLan = dsmLan, dsmTs = dsmTs, dsmUser = dsmUser, dsmPass = dsmPass, tsToken = tsToken))
+                    saveCfg(cfg.copy(name = name, olLan = olLan, olTs = olTs, qbLan = qbLan, qbTs = qbTs, qbUser = qbUser, qbPass = qbPass, dsmLan = dsmLan, dsmTs = dsmTs, dsmQcId = dsmQcId, dsmUser = dsmUser, dsmPass = dsmPass, tsToken = tsToken))
                     showConfigDialog = false
                 }) { Text("保存") }
             },

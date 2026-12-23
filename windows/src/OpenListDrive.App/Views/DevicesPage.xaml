@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer Padding="22,16,22,96">
-        <StackPanel Spacing="16" MaxWidth="1180" HorizontalAlignment="Stretch">
+        <StackPanel Spacing="16" MaxWidth="1220" HorizontalAlignment="Stretch">
             <!-- Header & Device Selector -->
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -19,23 +19,28 @@
                             <TextBlock x:Name="RouteStatusBadge" Text="未配置 NAS" FontSize="12" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="本机 OpenList 始终独立运行 · 家庭 NAS OpenList（Aria2 离线下载）、qBittorrent、群晖 DSM 监控/Docker 与 Tailscale 智能选路隔离管理"
+                    <TextBlock Text="本机 OpenList 独立运行 · 融合 LanStash 群晖 DSM 原生内核（QuickConnect / 存储 / Docker / File Station / Synology Photos）+ 远程 Aria2 + qBittorrent + Tailscale"
                                Opacity="0.72" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <ComboBox x:Name="DeviceCombo" MinWidth="170" Height="38" SelectionChanged="DeviceCombo_SelectionChanged" />
-                    <Button Content="配置 NAS" Height="38" CornerRadius="19" Style="{ThemeResource AccentButtonStyle}" Click="EditDevice_Click" />
-                    <Button Content="探测线路" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ProbeRoutes_Click" />
+                    <ComboBox x:Name="DeviceCombo" MinWidth="160" Height="40" SelectionChanged="DeviceCombo_SelectionChanged" />
+                    <Button Content="配置 NAS" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="EditDevice_Click" />
+                    <Button Content="探测线路" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ProbeRoutes_Click" />
                 </StackPanel>
             </Grid>
 
-            <!-- Section Tabs (Touch-friendly 40px pills) -->
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="TabAria2Btn" Content="远程 Aria2 离线下载" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="SwitchSection_Click" Tag="aria2" />
-                <Button x:Name="TabQbBtn" Content="qBittorrent 种子" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="qb" />
-                <Button x:Name="TabDsmBtn" Content="群晖 DSM 与 Docker" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="dsm" />
-                <Button x:Name="TabTailscaleBtn" Content="Tailscale 网络" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="tailscale" />
-            </StackPanel>
+            <!-- Touch-friendly 40px Liquid Glass Module Pills (幻X 2025 & Desktop) -->
+            <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="TabAria2Btn" Content="远程 Aria2" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="SwitchSection_Click" Tag="aria2" />
+                    <Button x:Name="TabQbBtn" Content="qBittorrent" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="qb" />
+                    <Button x:Name="TabDsmBtn" Content="DSM 概览与存储" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="dsm" />
+                    <Button x:Name="TabDockerBtn" Content="Docker 容器" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="docker" />
+                    <Button x:Name="TabFileStationBtn" Content="File Station" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="filestation" />
+                    <Button x:Name="TabSynoPhotosBtn" Content="Synology Photos" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="synophotos" />
+                    <Button x:Name="TabTailscaleBtn" Content="Tailscale" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SwitchSection_Click" Tag="tailscale" />
+                </StackPanel>
+            </ScrollViewer>
 
             <!-- 1. Remote OpenList Aria2 Offline Download Panel -->
             <Border x:Name="Aria2Panel" Style="{StaticResource LiquidGlassCardStyle}">
@@ -44,20 +49,20 @@
                     <Grid ColumnSpacing="10" RowSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="220" />
-                            <ColumnDefinition Width="170" />
+                            <ColumnDefinition Width="160" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <ComboBox x:Name="Aria2SiteCombo" Header="执行站点（远程 NAS）" HorizontalAlignment="Stretch" SelectionChanged="Aria2SiteCombo_SelectionChanged" />
                         <ComboBox x:Name="Aria2ToolCombo" Grid.Column="1" Header="离线引擎" HorizontalAlignment="Stretch" />
                         <TextBox x:Name="Aria2TargetPathBox" Grid.Column="2" Header="远程云盘目标目录" Text="/" />
-                        <Button Grid.Column="3" Content="选择目录…" Height="38" VerticalAlignment="Bottom" CornerRadius="19" Click="PickAria2RemoteFolder_Click" />
+                        <Button Grid.Column="3" Content="选择目录…" Height="40" VerticalAlignment="Bottom" CornerRadius="20" Click="PickAria2RemoteFolder_Click" />
                     </Grid>
                     <TextBox x:Name="Aria2UrlsBox"
                              Header="下载链接（每行一条，支持 HTTP / HTTPS / 磁力链接）"
                              PlaceholderText="https://... 或 magnet:?xt=urn:btih:..."
                              AcceptsReturn="True"
-                             Height="86" />
+                             Height="84" />
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -87,8 +92,8 @@
                                     <TextBlock Grid.Column="1" Text="{Binding StageLabel}" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Text="{Binding ProgressText}" VerticalAlignment="Center" HorizontalAlignment="Right" />
                                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
-                                        <Button Content="重试" Height="32" CornerRadius="16" Tag="{Binding}" Click="RetryAria2Task_Click" />
-                                        <Button Content="删除" Height="32" CornerRadius="16" Tag="{Binding}" Click="DeleteAria2Task_Click" />
+                                        <Button Content="重试" Height="34" CornerRadius="17" Tag="{Binding}" Click="RetryAria2Task_Click" />
+                                        <Button Content="删除" Height="34" CornerRadius="17" Tag="{Binding}" Click="DeleteAria2Task_Click" />
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
@@ -111,9 +116,9 @@
                             <TextBlock Text="qBittorrent BT 下载与做种管理" Style="{StaticResource SubtitleTextBlockStyle}" />
                             <TextBlock x:Name="QbVersionText" Text="未连接 qBittorrent" FontSize="12" Opacity="0.72" />
                         </StackPanel>
-                        <Button Grid.Column="1" Content="连接 / 刷新" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshQb_Click" />
-                        <Button Grid.Column="2" Content="添加种子文件" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="AddQbTorrentFile_Click" />
-                        <Button Grid.Column="3" Content="打开完整 WebUI" Height="38" CornerRadius="19" Style="{ThemeResource AccentButtonStyle}" Click="OpenQbWebUi_Click" />
+                        <Button Grid.Column="1" Content="连接 / 刷新" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshQb_Click" />
+                        <Button Grid.Column="2" Content="添加种子文件" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="AddQbTorrentFile_Click" />
+                        <Button Grid.Column="3" Content="打开完整 WebUI" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="OpenQbWebUi_Click" />
                     </Grid>
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
@@ -123,7 +128,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="QbMagnetBox" PlaceholderText="粘贴磁力链接或种子直链…" />
                         <TextBox x:Name="QbCategoryBox" Grid.Column="1" PlaceholderText="分类（可选）" />
-                        <Button Grid.Column="2" Content="添加到 qBittorrent" Height="38" CornerRadius="19" Click="AddQbMagnet_Click" />
+                        <Button Grid.Column="2" Content="添加到 qB" Height="40" CornerRadius="20" Click="AddQbMagnet_Click" />
                     </Grid>
                     <ListView x:Name="QbTorrentsList" MaxHeight="360" SelectionMode="Single">
                         <ListView.ItemTemplate>
@@ -132,7 +137,7 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="120" />
-                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="180" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
@@ -142,9 +147,9 @@
                                     <TextBlock Grid.Column="1" Text="{Binding StageLabel}" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Text="{Binding SpeedRatioText}" FontSize="12" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
-                                        <Button Content="暂停" Height="32" CornerRadius="16" Tag="{Binding Hash}" Click="PauseQb_Click" />
-                                        <Button Content="继续" Height="32" CornerRadius="16" Tag="{Binding Hash}" Click="ResumeQb_Click" />
-                                        <Button Content="移除" Height="32" CornerRadius="16" Tag="{Binding}" Click="RemoveQb_Click" />
+                                        <Button Content="暂停" Height="34" CornerRadius="17" Tag="{Binding Hash}" Click="PauseQb_Click" />
+                                        <Button Content="继续" Height="34" CornerRadius="17" Tag="{Binding Hash}" Click="ResumeQb_Click" />
+                                        <Button Content="移除" Height="34" CornerRadius="17" Tag="{Binding}" Click="RemoveQb_Click" />
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
@@ -153,59 +158,133 @@
                 </StackPanel>
             </Border>
 
-            <!-- 3. Synology DSM Monitoring & Docker Container Manager Panel -->
+            <!-- 3. LanStash DSM System Overview & Storage Pools / Volumes / Disks SMART -->
             <Border x:Name="DsmPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="140" />
+                            <ColumnDefinition Width="150" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="群晖 DSM 健康监控与 Container Manager" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="DsmStatusText" Text="未登录 DSM（不影响 OpenList 与 qBittorrent 使用）" FontSize="12" Opacity="0.75" />
+                            <TextBlock Text="群晖 DSM 系统概览与存储管理（LanStash 内核 · 支持 QuickConnect）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="DsmStatusText" Text="未登录 DSM（支持局域网 / Tailscale / QuickConnect 自动切换）" FontSize="12" Opacity="0.75" />
                         </StackPanel>
                         <TextBox x:Name="DsmOtpBox" Grid.Column="1" PlaceholderText="OTP 验证码（按需）" VerticalAlignment="Center" />
-                        <Button Grid.Column="2" Content="登录 / 刷新 DSM" Height="38" CornerRadius="19" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDsm_Click" />
+                        <Button Grid.Column="2" Content="登录 / 刷新 DSM" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDsm_Click" />
                     </Grid>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border Padding="12" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="系统负载与存储卷" FontWeight="SemiBold" />
-                                <TextBlock x:Name="DsmHealthSummaryText" Text="暂无数据" TextWrapping="Wrap" Opacity="0.82" />
+                        <Border Padding="14" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="主机与实时负载" FontWeight="SemiBold" />
+                                <TextBlock x:Name="DsmSystemInfoText" Text="点击「登录 / 刷新 DSM」加载机型、DSM 版本、CPU、内存与网络吞吐" TextWrapping="Wrap" Opacity="0.86" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="1" Padding="12" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="硬盘 SMART 与温度" FontWeight="SemiBold" />
-                                <TextBlock x:Name="DsmDisksSummaryText" Text="暂无数据" TextWrapping="Wrap" Opacity="0.82" />
+                        <Border Grid.Column="1" Padding="14" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="存储池与卷容量" FontWeight="SemiBold" />
+                                <TextBlock x:Name="DsmStorageSummaryText" Text="暂无数据" TextWrapping="Wrap" Opacity="0.86" />
                             </StackPanel>
                         </Border>
                     </Grid>
-                    <ListView x:Name="DsmContainersList" MaxHeight="340" SelectionMode="None">
+                    <Border Padding="14" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="硬盘 SMART 与温度明细" FontWeight="SemiBold" />
+                            <TextBlock x:Name="DsmDisksSummaryText" Text="暂无硬盘信息" TextWrapping="Wrap" Opacity="0.86" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. LanStash Container Manager (Containers / Live Logs / Images / Networks / Projects) -->
+            <Border x:Name="DockerPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Docker Container Manager（容器 · 日志 · 镜像 · 网络 · 项目）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="DockerStatusText" Text="请先登录 DSM 或点击右侧刷新容器列表" FontSize="12" Opacity="0.75" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="查看容器日志" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ShowDockerLogs_Click" />
+                        <Button Grid.Column="2" Content="刷新容器与镜像" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDocker_Click" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="容器列表" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="containers" />
+                        <Button Content="镜像" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="images" />
+                        <Button Content="网络" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="networks" />
+                        <Button Content="Compose 项目" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="projects" />
+                    </StackPanel>
+
+                    <ListView x:Name="DsmContainersList" MaxHeight="380" SelectionMode="None">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Grid Padding="8,6" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="130" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
                                         <TextBlock Text="{Binding Image}" FontSize="11" Opacity="0.68" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-                                    <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
-                                        <Button Content="启动" Height="32" CornerRadius="16" Tag="{Binding}" Click="StartContainer_Click" />
-                                        <Button Content="停止" Height="32" CornerRadius="16" Tag="{Binding}" Click="StopContainer_Click" />
-                                        <Button Content="重启" Height="32" CornerRadius="16" Tag="{Binding}" Click="RestartContainer_Click" />
+                                        <Button Content="启动" Height="34" CornerRadius="17" Tag="{Binding}" Click="StartContainer_Click" />
+                                        <Button Content="停止" Height="34" CornerRadius="17" Tag="{Binding}" Click="StopContainer_Click" />
+                                        <Button Content="重启" Height="34" CornerRadius="17" Tag="{Binding}" Click="RestartContainer_Click" />
                                     </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <ListView x:Name="DsmDockerResourcesList" Visibility="Collapsed" MaxHeight="380" SelectionMode="None" />
+                </StackPanel>
+            </Border>
+
+            <!-- 5. LanStash File Station Native Browser -->
+            <Border x:Name="FileStationPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Content="上级目录" Height="40" CornerRadius="20" Click="FsUp_Click" />
+                        <TextBlock x:Name="FsPathText" Grid.Column="1" Text="群晖共享文件夹根目录" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="2" Content="新建文件夹" Height="40" CornerRadius="20" Click="FsMkdir_Click" />
+                        <Button Grid.Column="3" Content="刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="FsRefresh_Click" />
+                    </Grid>
+                    <ListView x:Name="FileStationList" MaxHeight="420" IsItemClickEnabled="True" ItemClick="FileStationList_ItemClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="8,6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="100" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="{Binding Glyph}" FontSize="15" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Path}" FontSize="11" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12" />
+                                    <Button Grid.Column="3" Content="下载" Height="32" CornerRadius="16" Visibility="{Binding DownloadBtnVisibility}" Tag="{Binding Raw}" Click="FsDownload_Click" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -213,7 +292,35 @@
                 </StackPanel>
             </Border>
 
-            <!-- 4. Tailscale Smart Routing & Read-Only Devices Panel -->
+            <!-- 6. LanStash Synology Photos Dual-Space Browser -->
+            <Border x:Name="SynoPhotosPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Synology Photos 双空间相册（只读浏览 · 保留 OpenList 加密相册独立）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="SynoPhotosStatusText" Text="点击刷新加载群晖个人空间与共享空间照片" FontSize="12" Opacity="0.75" />
+                        </StackPanel>
+                        <ComboBox x:Name="SynoPhotoSpaceCombo" Grid.Column="1" SelectedIndex="0" Height="40" SelectionChanged="SynoPhotosFilter_Changed">
+                            <ComboBoxItem Content="个人空间" />
+                            <ComboBoxItem Content="共享空间" />
+                        </ComboBox>
+                        <ComboBox x:Name="SynoPhotoViewCombo" Grid.Column="2" SelectedIndex="0" Height="40" SelectionChanged="SynoPhotosFilter_Changed">
+                            <ComboBoxItem Content="时间线" />
+                            <ComboBoxItem Content="相册" />
+                        </ComboBox>
+                        <Button Grid.Column="3" Content="刷新相册" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshSynoPhotos_Click" />
+                    </Grid>
+                    <ListView x:Name="SynoPhotosList" MaxHeight="420" SelectionMode="None" />
+                </StackPanel>
+            </Border>
+
+            <!-- 7. Tailscale Smart Routing & Read-Only Devices Panel -->
             <Border x:Name="TailscalePanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="10">
@@ -224,10 +331,10 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel>
                             <TextBlock Text="Tailscale 组网选路与设备只读列表" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="TailscaleSummaryText" Text="优先已验证局域网 → Tailscale → 显式启用的公网 HTTPS；保留系统 Tailscale 客户端，不篡改系统 VPN/代理" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TailscaleSummaryText" Text="优先已验证局域网 → Tailscale → 显式启用的公网 HTTPS；保留系统 Tailscale 客户端" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
                         </StackPanel>
-                        <Button Grid.Column="1" Content="刷新设备状态" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshTailscale_Click" />
-                        <Button Grid.Column="2" Content="官方控制台" Height="38" CornerRadius="19" Style="{ThemeResource AccentButtonStyle}" Click="OpenTailscaleConsole_Click" />
+                        <Button Grid.Column="1" Content="刷新设备状态" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshTailscale_Click" />
+                        <Button Grid.Column="2" Content="官方控制台" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="OpenTailscaleConsole_Click" />
                     </Grid>
                     <ListView x:Name="TailscaleDevicesList" MaxHeight="340" SelectionMode="None">
                         <ListView.ItemTemplate>

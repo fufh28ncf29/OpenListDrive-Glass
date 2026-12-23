@@ -14,6 +14,7 @@ struct MobileNasDeviceConfig: Identifiable, Codable, Hashable {
     var qbUsername: String = ""
     var dsmLanURL: String = ""
     var dsmTailscaleURL: String = ""
+    var dsmQuickConnectID: String = ""
     var dsmUsername: String = ""
     var dsmDeviceID: String = ""
     var tailscaleTailnet: String = "-"
@@ -418,13 +419,16 @@ struct MobileNasDevicesView: View {
     @State private var qbMagnet = ""
     @State private var qbTorrents: [MobileQbTorrent] = []
 
-    // DSM state
-    @State private var activeDsmURL = ""
-    @State private var activeDsmSid = ""
+    // LanStash DSM state (QuickConnect, Storage, Containers/Logs, File Station, Synology Photos)
     @State private var dsmOtp = ""
-    @State private var dsmHealth = ""
-    @State private var dsmStatus = "未登录 DSM"
+    @State private var dsmStorage: MobileLanStashStorageSummary?
+    @State private var dsmStatus = "未登录 DSM（支持局域网 / Tailscale / QuickConnect）"
     @State private var dsmContainers: [MobileDsmContainer] = []
+    @State private var dsmLogs: [MobileLanStashDockerLog] = []
+    @State private var fsPath = ""
+    @State private var fsItems: [MobileLanStashFsItem] = []
+    @State private var synoPhotos: [MobileLanStashPhoto] = []
+    @State private var synoPhotosShared = false
     @State private var pendingContainer: (MobileDsmContainer, String)?
 
     // Tailscale state
@@ -432,6 +436,7 @@ struct MobileNasDevicesView: View {
     @State private var tsStatus = "保留系统 Tailscale 客户端，优先局域网 → Tailscale"
 
     private let client = MobileNasClient()
+    private let dsmClient = MobileLanStashDsmClient()
     private static let storeKey = "mobile.nas.config.v1"
 
     private var remoteTargetSite: SiteConfig? {
@@ -457,7 +462,8 @@ struct MobileNasDevicesView: View {
                         Text("Aria2").tag(0)
                         Text("qB").tag(1)
                         Text("DSM").tag(2)
-                        Text("Tailscale").tag(3)
+                        Text("文件/相册").tag(3)
+                        Text("Tailscale").tag(4)
                     }
                     .pickerStyle(.segmented)
                 }
@@ -465,6 +471,7 @@ struct MobileNasDevicesView: View {
                 if tab == 0 { aria2Section }
                 else if tab == 1 { qbSection }
                 else if tab == 2 { dsmSection }
+                else if tab == 3 { dsmFilesAndPhotosSection }
                 else { tailscaleSection }
             }
             .navigationTitle("设备与 NAS")
@@ -497,7 +504,7 @@ struct MobileNasDevicesView: View {
                 Button("确认执行", role: .destructive) {
                     if let p = pendingContainer {
                         Task {
-                            _ = await client.operateContainer(baseURL: activeDsmURL, sid: activeDsmSid, name: p.0.name, method: p.1)
+                            try? await dsmClient.controlContainer(name: p.0.name, action: p.1)
                             await refreshDsm()
                         }
                     }
@@ -591,9 +598,14 @@ struct MobileNasDevicesView: View {
 
     @ViewBuilder
     private var dsmSection: some View {
-        Section("群晖 DSM 监控与 Docker 容器") {
+        Section("群晖 DSM 概览与存储（LanStash QuickConnect + SMART）") {
             Text(dsmStatus).font(.caption).foregroundStyle(.secondary)
-            if !dsmHealth.isEmpty { Text(dsmHealth).font(.subheadline.weight(.semibold)) }
+            if let st = dsmStorage {
+                Text(st.modelLine).font(.subheadline.weight(.semibold))
+                ForEach(st.pools, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                ForEach(st.volumes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                ForEach(st.disks, id: \.self) { Text($0).font(.caption2).foregroundStyle(.secondary) }
+            }
             HStack {
                 TextField("OTP 验证码（按需）", text: $dsmOtp)
                 Button("登录 / 刷新") { Task { await refreshDsm() } }.buttonStyle(.borderedProminent)
@@ -609,8 +621,61 @@ struct MobileNasDevicesView: View {
                     Spacer()
                     Button("重启") {
                         if c.impactWarning != nil { pendingContainer = (c, "restart") }
-                        else { Task { _ = await client.operateContainer(baseURL: activeDsmURL, sid: activeDsmSid, name: c.name, method: "restart"); await refreshDsm() } }
+                        else { Task { try? await dsmClient.controlContainer(name: c.name, action: "restart"); await refreshDsm() } }
                     }.buttonStyle(.bordered)
+                }
+            }
+        }
+        if !dsmLogs.isEmpty {
+            Section("Docker 最近日志") {
+                ForEach(dsmLogs.prefix(20)) { Text($0.line).font(.caption2.monospaced()) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dsmFilesAndPhotosSection: some View {
+        Section("DSM File Station：\(fsPath.isEmpty ? "共享根目录" : fsPath)") {
+            HStack {
+                Button("上级") {
+                    if let idx = fsPath.lastIndex(of: "/"), idx > fsPath.startIndex { fsPath = String(fsPath[..<idx]) }
+                    else { fsPath = "" }
+                    Task { fsItems = (try? await dsmClient.listFileStation(path: fsPath)) ?? [] }
+                }.buttonStyle(.bordered)
+                Spacer()
+                Button("加载文件与相册") {
+                    Task {
+                        if await dsmClient.sid.isEmpty { await refreshDsm() }
+                        fsItems = (try? await dsmClient.listFileStation(path: fsPath)) ?? []
+                        synoPhotos = (try? await dsmClient.listPhotos(shared: synoPhotosShared)) ?? []
+                    }
+                }.buttonStyle(.borderedProminent)
+            }
+            ForEach(fsItems) { item in
+                Button {
+                    if item.isDir {
+                        fsPath = item.path
+                        Task { fsItems = (try? await dsmClient.listFileStation(path: fsPath)) ?? [] }
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: item.isDir ? "folder.fill" : "doc.fill")
+                        Text(item.name).lineLimit(1)
+                        Spacer()
+                        Text(item.isDir ? "目录" : "\(item.size / 1024) KB").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        Section("Synology Photos (\(synoPhotos.count))") {
+            Toggle("共享空间", isOn: $synoPhotosShared)
+                .onChange(of: synoPhotosShared) { _, v in Task { synoPhotos = (try? await dsmClient.listPhotos(shared: v)) ?? [] } }
+            ForEach(synoPhotos.prefix(40)) { p in
+                HStack {
+                    Image(systemName: p.type == "video" ? "video.fill" : "photo.fill")
+                    Text(p.filename).lineLimit(1)
+                    Spacer()
+                    Text(p.dimensions).font(.caption2).foregroundStyle(.secondary)
                 }
             }
         }
@@ -677,17 +742,17 @@ struct MobileNasDevicesView: View {
     }
 
     private func refreshDsm() async {
-        let r = await client.probeBest(lan: config.dsmLanURL, ts: config.dsmTailscaleURL, probePath: "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query")
-        guard let u = r.url else { dsmStatus = "DSM 不可达：\(r.detail)"; return }
-        activeDsmURL = u
         let pwd = MobileNasKeychain.load(key: "\(config.id).dsm")
-        let res = await client.loginAndFetchDsm(baseURL: u, user: config.dsmUsername, pass: pwd, otp: dsmOtp, did: config.dsmDeviceID)
-        dsmStatus = "\(res.msg) · \(r.label)"
+        let res = await dsmClient.connectAndLogin(
+            lan: config.dsmLanURL, ts: config.dsmTailscaleURL, qcID: config.dsmQuickConnectID,
+            user: config.dsmUsername, pass: pwd, otp: dsmOtp, did: config.dsmDeviceID
+        )
+        dsmStatus = res.msg
         if res.ok {
-            activeDsmSid = res.sid
             if !res.did.isEmpty && res.did != config.dsmDeviceID { config.dsmDeviceID = res.did; saveConfig() }
-            dsmHealth = res.health
-            dsmContainers = res.containers
+            dsmStorage = try? await dsmClient.fetchStorageAndHealth()
+            dsmContainers = (try? await dsmClient.listContainers()) ?? []
+            dsmLogs = (try? await dsmClient.fetchLogs()) ?? []
         }
     }
 
@@ -730,9 +795,10 @@ private struct MobileNasConfigSheet: View {
                     TextField("用户名", text: $config.qbUsername).textInputAutocapitalization(.never)
                     SecureField("密码（Keychain）", text: $qbPwd)
                 }
-                Section("群晖 DSM") {
+                Section("群晖 DSM（支持 QuickConnect）") {
                     TextField("局域网地址", text: $config.dsmLanURL).textInputAutocapitalization(.never)
                     TextField("Tailscale 地址", text: $config.dsmTailscaleURL).textInputAutocapitalization(.never)
+                    TextField("QuickConnect ID（可选）", text: $config.dsmQuickConnectID).textInputAutocapitalization(.never)
                     TextField("用户名", text: $config.dsmUsername).textInputAutocapitalization(.never)
                     SecureField("密码（Keychain）", text: $dsmPwd)
                 }

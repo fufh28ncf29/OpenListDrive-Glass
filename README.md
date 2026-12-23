@@ -24,4 +24,4 @@ Every push to `main` runs `.github/workflows/build-all.yml`, building and verify
 
 ## License
 
-**GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)** — see [LICENSE](LICENSE), [mobile/LICENSE](mobile/LICENSE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Unified under AGPL-3.0-or-later to align with OpenList Core and cleanly reuse AGPL / GPL / LGPL / MPL / Apache-2.0 / MIT open-source media and layout algorithms with full upstream attribution.
+**MIT License** (root project, matching `OpenListDrive` main) — see [LICENSE](LICENSE), [mobile/LICENSE](mobile/LICENSE) (OpenList Go mobile binding boundary), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [THIRD_PARTY_LICENSES/LanStash/](THIRD_PARTY_LICENSES/LanStash/) (Apache-2.0 + MITNC-1.0 verbatim notices for ported LanStash DSM modules). Personal private build for the owner's own devices.

@@ -7,6 +7,9 @@ import WebKit
 enum AppTab: String, CaseIterable, Identifiable {
     case files = "文件"
     case photos = "时光相册"
+    case cinema = "媒体中心"
+    case music = "音乐中心"
+    case books = "图书中心"
     case devices = "设备"
     case settings = "设置"
     var id: String { rawValue }
@@ -14,6 +17,9 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .files: return "folder.fill"
         case .photos: return "photo.on.rectangle.angled"
+        case .cinema: return "film.stack.fill"
+        case .music: return "music.note.list"
+        case .books: return "books.vertical.fill"
         case .devices: return "server.rack"
         case .settings: return "gearshape.fill"
         }
@@ -227,6 +233,18 @@ private struct RootShellView: View {
                             .tabItem { Label(AppTab.photos.rawValue, systemImage: AppTab.photos.icon) }
                             .tag(AppTab.photos)
 
+                        tabContent(for: .cinema, drive: drive)
+                            .tabItem { Label(AppTab.cinema.rawValue, systemImage: AppTab.cinema.icon) }
+                            .tag(AppTab.cinema)
+
+                        tabContent(for: .music, drive: drive)
+                            .tabItem { Label(AppTab.music.rawValue, systemImage: AppTab.music.icon) }
+                            .tag(AppTab.music)
+
+                        tabContent(for: .books, drive: drive)
+                            .tabItem { Label(AppTab.books.rawValue, systemImage: AppTab.books.icon) }
+                            .tag(AppTab.books)
+
                         tabContent(for: .devices, drive: drive)
                             .tabItem { Label(AppTab.devices.rawValue, systemImage: AppTab.devices.icon) }
                             .tag(AppTab.devices)
@@ -321,6 +339,12 @@ private struct RootShellView: View {
             }
         case .photos:
             PhotosView(drive: drive, albumRoot: $albumRoot)
+        case .cinema:
+            MobileCinemaCenterView(drive: drive)
+        case .music:
+            MobileMusicCenterView(drive: drive)
+        case .books:
+            MobileBooksCenterView(drive: drive)
         case .devices:
             MobileNasDevicesView(session: session)
         case .settings:

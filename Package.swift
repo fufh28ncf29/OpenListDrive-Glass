@@ -60,7 +60,8 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AVKit"),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("QuickLookUI")
+                .linkedFramework("QuickLookUI"),
+                .linkedFramework("WebKit")
             ]
         ),
         .testTarget(

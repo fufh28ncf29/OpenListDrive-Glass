@@ -11,6 +11,9 @@ import SwiftUI
 public enum SidebarSection: Hashable, Identifiable {
     case files
     case photos
+    case cinema
+    case music
+    case books
     case favorites
     case recents
     case transfers

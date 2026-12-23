@@ -57,6 +57,64 @@ public sealed class MetadataDatabase : IDisposable
                 site_id TEXT NOT NULL, remote_path TEXT NOT NULL, details TEXT NOT NULL,
                 PRIMARY KEY(site_id, remote_path)
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS library_scopes(
+                scope_id TEXT PRIMARY KEY,
+                site_id TEXT NOT NULL,
+                root_path TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                scrape_provider TEXT NOT NULL DEFAULT 'tmdb',
+                writeback_nfo INTEGER NOT NULL DEFAULT 1,
+                label TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS media_enrichment(
+                site_id TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                original_title TEXT NOT NULL DEFAULT '',
+                year INTEGER,
+                overview TEXT NOT NULL DEFAULT '',
+                rating REAL,
+                tmdb_id INTEGER,
+                bangumi_id INTEGER,
+                season_num INTEGER,
+                episode_num INTEGER,
+                poster_url TEXT NOT NULL DEFAULT '',
+                backdrop_url TEXT NOT NULL DEFAULT '',
+                genres TEXT NOT NULL DEFAULT '',
+                cast_json TEXT NOT NULL DEFAULT '[]',
+                source TEXT NOT NULL DEFAULT 'local',
+                updated_at REAL NOT NULL,
+                PRIMARY KEY(site_id, remote_path)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS asset_tags(
+                site_id TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                artist TEXT NOT NULL DEFAULT '',
+                album TEXT NOT NULL DEFAULT '',
+                track_num INTEGER,
+                duration_sec REAL,
+                cover_ref TEXT NOT NULL DEFAULT '',
+                extra_json TEXT NOT NULL DEFAULT '{}',
+                updated_at REAL NOT NULL,
+                PRIMARY KEY(site_id, remote_path)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS playback_progress(
+                site_id TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                position_sec REAL NOT NULL DEFAULT 0,
+                duration_sec REAL NOT NULL DEFAULT 0,
+                cfi_or_page TEXT NOT NULL DEFAULT '',
+                bookmarks_json TEXT NOT NULL DEFAULT '[]',
+                subtitle_pref TEXT NOT NULL DEFAULT '',
+                audio_pref TEXT NOT NULL DEFAULT '',
+                updated_at REAL NOT NULL,
+                PRIMARY KEY(site_id, remote_path)
+            ) WITHOUT ROWID;
             """;
         cmd.ExecuteNonQuery();
     }
@@ -1157,6 +1215,303 @@ public sealed class MetadataDatabase : IDisposable
         LastError = r.IsDBNull(19) ? null : r.GetString(19),
         Generation = r.GetInt64(20)
     };
+
+    // MARK: - Unified 3-Center Extension Tables (Zero Duplicate Index — Queries Shared dir_index_entries!)
+
+    public sealed record LibraryScopeRow(
+        string ScopeId, Guid SiteId, string RootPath, string Kind,
+        string ScrapeProvider, bool WritebackNfo, string Label, double CreatedAt);
+
+    public sealed record MediaEnrichmentRow(
+        Guid SiteId, string RemotePath, string Kind, string Title, string OriginalTitle,
+        int? Year, string Overview, double? Rating, int? TmdbId, int? BangumiId,
+        int? SeasonNum, int? EpisodeNum, string PosterUrl, string BackdropUrl,
+        string Genres, string CastJson, string Source, double UpdatedAt);
+
+    public sealed record AssetTagRow(
+        Guid SiteId, string RemotePath, string Kind, string Title, string Artist,
+        string Album, int? TrackNum, double? DurationSec, string CoverRef, string ExtraJson, double UpdatedAt);
+
+    public sealed record PlaybackProgressRow(
+        Guid SiteId, string RemotePath, string Kind, double PositionSec, double DurationSec,
+        string CfiOrPage, string BookmarksJson, string SubtitlePref, string AudioPref, double UpdatedAt);
+
+    public List<LibraryScopeRow> ListLibraryScopes(string? kind = null)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = string.IsNullOrWhiteSpace(kind)
+                ? "SELECT scope_id,site_id,root_path,kind,scrape_provider,writeback_nfo,label,created_at FROM library_scopes ORDER BY created_at DESC"
+                : "SELECT scope_id,site_id,root_path,kind,scrape_provider,writeback_nfo,label,created_at FROM library_scopes WHERE kind=$k ORDER BY created_at DESC";
+            if (!string.IsNullOrWhiteSpace(kind)) cmd.Parameters.AddWithValue("$k", kind);
+            using var r = cmd.ExecuteReader();
+            var list = new List<LibraryScopeRow>();
+            while (r.Read())
+                list.Add(new LibraryScopeRow(r.GetString(0), Guid.Parse(r.GetString(1)), r.GetString(2), r.GetString(3),
+                    r.GetString(4), r.GetInt32(5) != 0, r.GetString(6), r.GetDouble(7)));
+            return list;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public void UpsertLibraryScope(LibraryScopeRow scope)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO library_scopes(scope_id,site_id,root_path,kind,scrape_provider,writeback_nfo,label,created_at)
+                VALUES($id,$sid,$rp,$kind,$prov,$wb,$lbl,$ts)
+                """;
+            cmd.Parameters.AddWithValue("$id", scope.ScopeId);
+            cmd.Parameters.AddWithValue("$sid", scope.SiteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(scope.RootPath));
+            cmd.Parameters.AddWithValue("$kind", scope.Kind);
+            cmd.Parameters.AddWithValue("$prov", scope.ScrapeProvider);
+            cmd.Parameters.AddWithValue("$wb", scope.WritebackNfo ? 1 : 0);
+            cmd.Parameters.AddWithValue("$lbl", scope.Label);
+            cmd.Parameters.AddWithValue("$ts", scope.CreatedAt);
+            cmd.ExecuteNonQuery();
+        }
+        finally { _gate.Release(); }
+    }
+
+    public void DeleteLibraryScope(string scopeId)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM library_scopes WHERE scope_id=$id";
+            cmd.Parameters.AddWithValue("$id", scopeId);
+            cmd.ExecuteNonQuery();
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// Queries files directly from the existing global `dir_index_entries` table under a given site & folder prefix — ZERO redundant cloud rescans!
+    /// </summary>
+    public List<RemoteFileItem> QueryIndexedFilesByExtensions(Guid siteId, string? pathPrefix, IReadOnlyCollection<string> extensions, int limit = 5000)
+    {
+        _gate.Wait();
+        try
+        {
+            var normPrefix = string.IsNullOrWhiteSpace(pathPrefix) ? "/" : OpenListPath.Normalize(pathPrefix);
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = normPrefix == "/"
+                ? """
+                  SELECT remote_path,name,is_dir,size,modified,created,sign,thumb,file_type,provider,can_write,parent_path
+                  FROM dir_index_entries
+                  WHERE site_id=$sid AND is_dir=0
+                  ORDER BY remote_path ASC LIMIT $lim
+                  """
+                : """
+                  SELECT remote_path,name,is_dir,size,modified,created,sign,thumb,file_type,provider,can_write,parent_path
+                  FROM dir_index_entries
+                  WHERE site_id=$sid AND is_dir=0 AND (remote_path = $p OR remote_path LIKE $plike)
+                  ORDER BY remote_path ASC LIMIT $lim
+                  """;
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$lim", limit);
+            if (normPrefix != "/")
+            {
+                cmd.Parameters.AddWithValue("$p", normPrefix);
+                cmd.Parameters.AddWithValue("$plike", normPrefix + "/%");
+            }
+            using var r = cmd.ExecuteReader();
+            var extSet = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase);
+            var outList = new List<RemoteFileItem>();
+            while (r.Read())
+            {
+                var item = ReadDirIndexEntry(r);
+                var ext = Path.GetExtension(item.Name).TrimStart('.');
+                if (extSet.Count == 0 || extSet.Contains(ext))
+                    outList.Add(item);
+            }
+            return outList;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public Dictionary<string, MediaEnrichmentRow> ReadMediaEnrichments(Guid siteId)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT site_id,remote_path,kind,title,original_title,year,overview,rating,tmdb_id,bangumi_id,
+                       season_num,episode_num,poster_url,backdrop_url,genres,cast_json,source,updated_at
+                FROM media_enrichment WHERE site_id=$sid
+                """;
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            using var r = cmd.ExecuteReader();
+            var dict = new Dictionary<string, MediaEnrichmentRow>(StringComparer.Ordinal);
+            while (r.Read())
+            {
+                var row = new MediaEnrichmentRow(
+                    Guid.Parse(r.GetString(0)), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                    r.IsDBNull(5) ? null : r.GetInt32(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetDouble(7),
+                    r.IsDBNull(8) ? null : r.GetInt32(8), r.IsDBNull(9) ? null : r.GetInt32(9),
+                    r.IsDBNull(10) ? null : r.GetInt32(10), r.IsDBNull(11) ? null : r.GetInt32(11),
+                    r.GetString(12), r.GetString(13), r.GetString(14), r.GetString(15), r.GetString(16), r.GetDouble(17));
+                dict[row.RemotePath] = row;
+            }
+            return dict;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public void UpsertMediaEnrichment(MediaEnrichmentRow row)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO media_enrichment(
+                    site_id,remote_path,kind,title,original_title,year,overview,rating,tmdb_id,bangumi_id,
+                    season_num,episode_num,poster_url,backdrop_url,genres,cast_json,source,updated_at)
+                VALUES($sid,$rp,$kind,$title,$ot,$yr,$ov,$rat,$tmdb,$bgm,$s,$e,$pos,$bd,$gen,$cast,$src,$ts)
+                """;
+            cmd.Parameters.AddWithValue("$sid", row.SiteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(row.RemotePath));
+            cmd.Parameters.AddWithValue("$kind", row.Kind);
+            cmd.Parameters.AddWithValue("$title", row.Title);
+            cmd.Parameters.AddWithValue("$ot", row.OriginalTitle);
+            cmd.Parameters.AddWithValue("$yr", (object?)row.Year ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$ov", row.Overview);
+            cmd.Parameters.AddWithValue("$rat", (object?)row.Rating ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$tmdb", (object?)row.TmdbId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$bgm", (object?)row.BangumiId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$s", (object?)row.SeasonNum ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$e", (object?)row.EpisodeNum ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$pos", row.PosterUrl);
+            cmd.Parameters.AddWithValue("$bd", row.BackdropUrl);
+            cmd.Parameters.AddWithValue("$gen", row.Genres);
+            cmd.Parameters.AddWithValue("$cast", row.CastJson);
+            cmd.Parameters.AddWithValue("$src", row.Source);
+            cmd.Parameters.AddWithValue("$ts", row.UpdatedAt);
+            cmd.ExecuteNonQuery();
+        }
+        finally { _gate.Release(); }
+    }
+
+    public Dictionary<string, AssetTagRow> ReadAssetTags(Guid siteId, string kind)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "SELECT site_id,remote_path,kind,title,artist,album,track_num,duration_sec,cover_ref,extra_json,updated_at FROM asset_tags WHERE site_id=$sid AND kind=$k";
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$k", kind);
+            using var r = cmd.ExecuteReader();
+            var dict = new Dictionary<string, AssetTagRow>(StringComparer.Ordinal);
+            while (r.Read())
+            {
+                var row = new AssetTagRow(
+                    Guid.Parse(r.GetString(0)), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
+                    r.IsDBNull(6) ? null : r.GetInt32(6), r.IsDBNull(7) ? null : r.GetDouble(7),
+                    r.GetString(8), r.GetString(9), r.GetDouble(10));
+                dict[row.RemotePath] = row;
+            }
+            return dict;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public void UpsertAssetTag(AssetTagRow row)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO asset_tags(site_id,remote_path,kind,title,artist,album,track_num,duration_sec,cover_ref,extra_json,updated_at)
+                VALUES($sid,$rp,$k,$t,$ar,$al,$tn,$dur,$cov,$ex,$ts)
+                """;
+            cmd.Parameters.AddWithValue("$sid", row.SiteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(row.RemotePath));
+            cmd.Parameters.AddWithValue("$k", row.Kind);
+            cmd.Parameters.AddWithValue("$t", row.Title);
+            cmd.Parameters.AddWithValue("$ar", row.Artist);
+            cmd.Parameters.AddWithValue("$al", row.Album);
+            cmd.Parameters.AddWithValue("$tn", (object?)row.TrackNum ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$dur", (object?)row.DurationSec ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$cov", row.CoverRef);
+            cmd.Parameters.AddWithValue("$ex", row.ExtraJson);
+            cmd.Parameters.AddWithValue("$ts", row.UpdatedAt);
+            cmd.ExecuteNonQuery();
+        }
+        finally { _gate.Release(); }
+    }
+
+    public PlaybackProgressRow? ReadPlaybackProgress(Guid siteId, string remotePath)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "SELECT site_id,remote_path,kind,position_sec,duration_sec,cfi_or_page,bookmarks_json,subtitle_pref,audio_pref,updated_at FROM playback_progress WHERE site_id=$sid AND remote_path=$rp";
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(remotePath));
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return null;
+            return new PlaybackProgressRow(Guid.Parse(r.GetString(0)), r.GetString(1), r.GetString(2), r.GetDouble(3), r.GetDouble(4),
+                r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetDouble(9));
+        }
+        finally { _gate.Release(); }
+    }
+
+    public List<PlaybackProgressRow> ListRecentProgress(Guid siteId, string kind, int limit = 30)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "SELECT site_id,remote_path,kind,position_sec,duration_sec,cfi_or_page,bookmarks_json,subtitle_pref,audio_pref,updated_at FROM playback_progress WHERE site_id=$sid AND kind=$k ORDER BY updated_at DESC LIMIT $lim";
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$k", kind);
+            cmd.Parameters.AddWithValue("$lim", limit);
+            using var r = cmd.ExecuteReader();
+            var list = new List<PlaybackProgressRow>();
+            while (r.Read())
+                list.Add(new PlaybackProgressRow(Guid.Parse(r.GetString(0)), r.GetString(1), r.GetString(2), r.GetDouble(3), r.GetDouble(4),
+                    r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetDouble(9)));
+            return list;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public void UpsertPlaybackProgress(PlaybackProgressRow row)
+    {
+        _gate.Wait();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO playback_progress(site_id,remote_path,kind,position_sec,duration_sec,cfi_or_page,bookmarks_json,subtitle_pref,audio_pref,updated_at)
+                VALUES($sid,$rp,$k,$pos,$dur,$cfi,$bm,$sp,$ap,$ts)
+                """;
+            cmd.Parameters.AddWithValue("$sid", row.SiteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(row.RemotePath));
+            cmd.Parameters.AddWithValue("$k", row.Kind);
+            cmd.Parameters.AddWithValue("$pos", row.PositionSec);
+            cmd.Parameters.AddWithValue("$dur", row.DurationSec);
+            cmd.Parameters.AddWithValue("$cfi", row.CfiOrPage);
+            cmd.Parameters.AddWithValue("$bm", row.BookmarksJson);
+            cmd.Parameters.AddWithValue("$sp", row.SubtitlePref);
+            cmd.Parameters.AddWithValue("$ap", row.AudioPref);
+            cmd.Parameters.AddWithValue("$ts", row.UpdatedAt);
+            cmd.ExecuteNonQuery();
+        }
+        finally { _gate.Release(); }
+    }
 
     private static RemoteFileItem ReadDirIndexEntry(SqliteDataReader r) => new(
         Name: r.GetString(1),

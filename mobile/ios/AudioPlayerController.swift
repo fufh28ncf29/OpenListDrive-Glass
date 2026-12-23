@@ -29,6 +29,8 @@ final class MobileAudioPlayerController: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var lyrics: [SharedCoreBridge.LyricLine] = []
     @Published private(set) var activeLyricIndex: Int = -1
+    @Published var lrclibAutoFetchEnabled: Bool = true
+    @Published private(set) var lyricSourceLabel: String = ""
     @Published var showExpandedSheet: Bool = false
 
     private var drive: Drive?
@@ -205,29 +207,55 @@ final class MobileAudioPlayerController: ObservableObject {
     }
 
     private func loadSiblingLyrics(for item: MobileAudioQueueEntry, drive: Drive, expectedGeneration: Int) {
-        let stem = (item.entry.name as NSString).deletingPathExtension.lowercased()
+        let stem = (item.entry.name as NSString).deletingPathExtension
         guard !stem.isEmpty else { return }
-        guard let lrcEntry = folderSiblings.first(where: { c in
+        let stemLower = stem.lowercased()
+        let lrcEntry = folderSiblings.first(where: { c in
             guard !c.is_dir else { return false }
             let lower = c.name.lowercased()
-            return lower == "\(stem).lrc" || (lower.hasSuffix(".lrc") && lower.hasPrefix("\(stem)."))
-        }) else { return }
+            return lower == "\(stemLower).lrc" || (lower.hasSuffix(".lrc") && lower.hasPrefix("\(stemLower)."))
+        })
+        let allowLrclib = self.lrclibAutoFetchEnabled
 
         lrcTask = Task {
-            var req = URLRequest(url: lrcEntry.proxy(drive.base))
-            if !drive.token.isEmpty {
-                req.setValue(drive.token, forHTTPHeaderField: "Authorization")
+            if let lrcEntry {
+                var req = URLRequest(url: lrcEntry.proxy(drive.base))
+                if !drive.token.isEmpty { req.setValue(drive.token, forHTTPHeaderField: "Authorization") }
+                req.timeoutInterval = 12
+                if let (data, _) = try? await Drive.session.data(for: req),
+                   data.count <= 512 * 1024, let raw = String(data: data, encoding: .utf8),
+                   !Task.isCancelled, expectedGeneration == self.generation {
+                    let parsed = SharedCoreBridge.parseLrc(raw)
+                    if !parsed.isEmpty {
+                        self.lyrics = parsed
+                        self.lyricSourceLabel = "本地 .lrc"
+                        self.activeLyricIndex = SharedCoreBridge.activeLyricIndex(lines: parsed, positionMs: Int64(self.currentTime * 1000))
+                        return
+                    }
+                }
             }
-            req.timeoutInterval = 12
-            do {
-                let (data, _) = try await Drive.session.data(for: req)
-                guard data.count <= 512 * 1024,
-                      let raw = String(data: data, encoding: .utf8),
-                      !Task.isCancelled,
-                      expectedGeneration == self.generation else { return }
-                self.lyrics = SharedCoreBridge.parseLrc(raw)
-                self.activeLyricIndex = SharedCoreBridge.activeLyricIndex(lines: self.lyrics, positionMs: Int64(self.currentTime * 1000))
-            } catch {}
+            guard allowLrclib else { return }
+            let cleaned = stem.replacingOccurrences(of: #"^\s*\d{1,3}[\s._-]+"#, with: "", options: .regularExpression)
+            guard let q = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://lrclib.net/api/search?q=\(q)") else { return }
+            var req = URLRequest(url: url)
+            req.setValue("OpenListDrive-Glass/1.0", forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                for obj in arr {
+                    if let synced = obj["syncedLyrics"] as? String, !synced.isEmpty,
+                       !Task.isCancelled, expectedGeneration == self.generation {
+                        let parsed = SharedCoreBridge.parseLrc(synced)
+                        if !parsed.isEmpty {
+                            self.lyrics = parsed
+                            self.lyricSourceLabel = "LRCLIB 同步歌词"
+                            self.activeLyricIndex = SharedCoreBridge.activeLyricIndex(lines: parsed, positionMs: Int64(self.currentTime * 1000))
+                            return
+                        }
+                    }
+                }
+            }
         }
     }
 

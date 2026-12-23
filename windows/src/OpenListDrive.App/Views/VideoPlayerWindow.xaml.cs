@@ -158,6 +158,18 @@ public sealed partial class VideoPlayerWindow : Window
                 Source = MediaSource.CreateFromUri(_streamUri)
             };
 
+            // Auto-resume from unified SQLite `playback_progress` (if > 10s and not near the end)
+            var siteId = App.Coordinator.SelectedSite?.Id;
+            if (siteId.HasValue)
+            {
+                var saved = App.Coordinator.Database.ReadPlaybackProgress(siteId.Value, _item.Path);
+                if (saved is not null && saved.PositionSec > 10 && (saved.DurationSec <= 0 || saved.PositionSec < saved.DurationSec - 15))
+                {
+                    _player.PlaybackSession.Position = TimeSpan.FromSeconds(saved.PositionSec);
+                    ShowHud("\uE768", $"已续播 {FormatClock(TimeSpan.FromSeconds(saved.PositionSec))}");
+                }
+            }
+
             _player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (_closed) return;
@@ -465,6 +477,26 @@ public sealed partial class VideoPlayerWindow : Window
         _hudTimer.Stop();
         try
         {
+            var siteId = App.Coordinator.SelectedSite?.Id;
+            if (siteId.HasValue && _player is not null)
+            {
+                var pos = _player.PlaybackSession.Position.TotalSeconds;
+                var dur = _player.PlaybackSession.NaturalDuration.TotalSeconds;
+                if (pos > 3 && double.IsFinite(pos))
+                {
+                    App.Coordinator.Database.UpsertPlaybackProgress(new OpenListDrive.Core.Storage.MetadataDatabase.PlaybackProgressRow(
+                        SiteId: siteId.Value,
+                        RemotePath: _item.Path,
+                        Kind: "video",
+                        PositionSec: pos,
+                        DurationSec: double.IsFinite(dur) ? dur : 0,
+                        CfiOrPage: "",
+                        BookmarksJson: "[]",
+                        SubtitlePref: "",
+                        AudioPref: "",
+                        UpdatedAt: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                }
+            }
             _player?.Pause();
             PlayerElement.SetMediaPlayer(null);
             _player?.Dispose();

@@ -65,6 +65,11 @@ public sealed class AudioPlaybackService : IDisposable
     public TimeSpan Duration => _player.PlaybackSession?.NaturalDuration ?? TimeSpan.Zero;
     public IReadOnlyList<SharedCoreNativeBridge.LrcLineVm> Lyrics { get; private set; } = Array.Empty<SharedCoreNativeBridge.LrcLineVm>();
     public int ActiveLyricIndex => SharedCoreNativeBridge.FindActiveLrcLineIndex(Lyrics, (long)Position.TotalMilliseconds);
+    public bool LrclibAutoFetchEnabled { get; set; } = true;
+    public string LyricSourceLabel { get; private set; } = "";
+    public string CurrentArtist { get; private set; } = "";
+    public string CurrentAlbum { get; private set; } = "";
+    public byte[]? CurrentEmbeddedCoverBytes { get; private set; }
 
     public event Action? StateChanged;
 
@@ -316,7 +321,8 @@ public sealed class AudioPlaybackService : IDisposable
             _player.Play();
             IsPlaying = true;
             UpdateSmtc(entry);
-            _ = LoadSiblingLyricsAsync(entry, expectedGen);
+            _ = LoadSiblingOrLrclibLyricsAsync(entry, expectedGen);
+            _ = LoadAtlAudioTagsAsync(entry, streamUri, expectedGen);
             StateChanged?.Invoke();
         }
         catch (Exception ex)
@@ -325,12 +331,67 @@ public sealed class AudioPlaybackService : IDisposable
         }
     }
 
-    private async Task LoadSiblingLyricsAsync(AudioQueueItem entry, long expectedGen)
+    private async Task LoadAtlAudioTagsAsync(AudioQueueItem entry, Uri streamUri, long expectedGen)
+    {
+        CurrentArtist = "";
+        CurrentAlbum = "";
+        CurrentEmbeddedCoverBytes = null;
+        try
+        {
+            // Bounded read (first 1.5 MB) for ATL.NET ID3/FLAC/M4A tag & embedded artwork extraction — never downloads whole lossless song!
+            using var req = new HttpRequestMessage(HttpMethod.Get, streamUri);
+            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1536 * 1024 - 1);
+            using var resp = await _lrcHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            if (!resp.IsSuccessStatusCode) return;
+            var chunk = await resp.Content.ReadAsByteArrayAsync();
+            if (chunk.Length < 128) return;
+            using var ms = new MemoryStream(chunk, writable: false);
+            var ext = Path.GetExtension(entry.File.Name).TrimStart('.').ToLowerInvariant();
+            var mime = ext switch
+            {
+                "flac" => "audio/flac",
+                "m4a" or "aac" or "alac" or "mp4" => "audio/mp4",
+                "ogg" or "opus" => "audio/ogg",
+                "wav" => "audio/wav",
+                "wma" => "audio/x-ms-wma",
+                _ => "audio/mpeg"
+            };
+            var track = new ATL.Track(ms, mime);
+            lock (_gate) { if (expectedGen != _generation) return; }
+            if (!string.IsNullOrWhiteSpace(track.Artist)) CurrentArtist = track.Artist.Trim();
+            if (!string.IsNullOrWhiteSpace(track.Album)) CurrentAlbum = track.Album.Trim();
+            if (track.EmbeddedPictures is { Count: > 0 })
+                CurrentEmbeddedCoverBytes = track.EmbeddedPictures[0].PictureData;
+
+            var siteId = App.Coordinator.SelectedSite?.Id;
+            if (siteId.HasValue)
+            {
+                App.Coordinator.Database.UpsertAssetTag(new OpenListDrive.Core.Storage.MetadataDatabase.AssetTagRow(
+                    SiteId: siteId.Value,
+                    RemotePath: entry.File.Path,
+                    Kind: "music",
+                    Title: string.IsNullOrWhiteSpace(track.Title) ? entry.DisplayTitle : track.Title.Trim(),
+                    Artist: CurrentArtist,
+                    Album: CurrentAlbum,
+                    TrackNum: track.TrackNumber > 0 ? track.TrackNumber : null,
+                    DurationSec: track.Duration > 0 ? track.Duration : null,
+                    CoverRef: CurrentEmbeddedCoverBytes is { Length: > 0 } ? "embedded" : "",
+                    ExtraJson: "{}",
+                    UpdatedAt: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            }
+            UpdateSmtc(entry);
+            StateChanged?.Invoke();
+        }
+        catch { }
+    }
+
+    private async Task LoadSiblingOrLrclibLyricsAsync(AudioQueueItem entry, long expectedGen)
     {
         _lrcCts?.Cancel();
         var cts = new CancellationTokenSource();
         _lrcCts = cts;
         Lyrics = Array.Empty<SharedCoreNativeBridge.LrcLineVm>();
+        LyricSourceLabel = "";
         StateChanged?.Invoke();
 
         var client = _client;
@@ -338,28 +399,67 @@ public sealed class AudioPlaybackService : IDisposable
         var stem = Path.GetFileNameWithoutExtension(entry.File.Name);
         if (string.IsNullOrWhiteSpace(stem)) return;
 
+        // 1. Prefer sibling .lrc in same OpenList folder
         var lrcItem = _folderSiblings.FirstOrDefault(i =>
             !i.IsDir
             && i.Name.EndsWith(".lrc", StringComparison.OrdinalIgnoreCase)
             && (Path.GetFileNameWithoutExtension(i.Name).Equals(stem, StringComparison.OrdinalIgnoreCase)
                 || i.Name.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase)));
-        if (lrcItem is null) return;
+        if (lrcItem is not null)
+        {
+            try
+            {
+                var proxyUri = App.Coordinator.MediaStreamProxy.RegisterPlaybackUri(client, lrcItem);
+                using var resp = await _lrcHttp.GetAsync(proxyUri, cts.Token);
+                if (resp.IsSuccessStatusCode)
+                {
+                    var rawBytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
+                    if (rawBytes.Length > 0 && rawBytes.Length <= 512 * 1024)
+                    {
+                        var parsed = SharedCoreNativeBridge.ParseLrc(Encoding.UTF8.GetString(rawBytes));
+                        if (parsed.Count > 0)
+                        {
+                            lock (_gate) { if (expectedGen != _generation) return; }
+                            Lyrics = parsed;
+                            LyricSourceLabel = "同目录 .lrc";
+                            StateChanged?.Invoke();
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
 
+        // 2. Auto-fetch free LRCLIB synced lyrics when enabled (default ON, toggleable)
+        if (!LrclibAutoFetchEnabled) return;
         try
         {
-            var proxyUri = App.Coordinator.MediaStreamProxy.RegisterPlaybackUri(client, lrcItem);
-            using var resp = await _lrcHttp.GetAsync(proxyUri, cts.Token);
+            var cleanStem = System.Text.RegularExpressions.Regex.Replace(stem, @"^\s*\d{1,3}[\s._-]+", "").Trim();
+            var query = !string.IsNullOrWhiteSpace(CurrentArtist) ? $"{CurrentArtist} {cleanStem}" : cleanStem;
+            if (string.IsNullOrWhiteSpace(query)) return;
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://lrclib.net/api/search?q={Uri.EscapeDataString(query)}");
+            req.Headers.TryAddWithoutValidation("User-Agent", "OpenListDrive-Glass/1.0");
+            using var resp = await _lrcHttp.SendAsync(req, cts.Token);
             if (!resp.IsSuccessStatusCode) return;
-            var rawBytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
-            if (rawBytes.Length == 0 || rawBytes.Length > 512 * 1024) return;
-            var text = Encoding.UTF8.GetString(rawBytes);
-            var parsed = SharedCoreNativeBridge.ParseLrc(text);
-            lock (_gate)
+            var json = await resp.Content.ReadAsStringAsync(cts.Token);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+            foreach (var el in doc.RootElement.EnumerateArray())
             {
-                if (expectedGen != _generation) return;
+                if (el.TryGetProperty("syncedLyrics", out var sl) && sl.GetString() is { Length: > 0 } synced)
+                {
+                    var parsed = SharedCoreNativeBridge.ParseLrc(synced);
+                    if (parsed.Count > 0)
+                    {
+                        lock (_gate) { if (expectedGen != _generation) return; }
+                        Lyrics = parsed;
+                        LyricSourceLabel = "LRCLIB 同步歌词";
+                        StateChanged?.Invoke();
+                        return;
+                    }
+                }
             }
-            Lyrics = parsed;
-            StateChanged?.Invoke();
         }
         catch { }
     }

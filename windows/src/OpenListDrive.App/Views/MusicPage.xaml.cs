@@ -1,0 +1,240 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using OpenListDrive.App.Services;
+using OpenListDrive.App.State;
+using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Models;
+using OpenListDrive.Core.Paths;
+using OpenListDrive.Core.Storage;
+
+namespace OpenListDrive.App.Views;
+
+public sealed record MusicSongRowVm(RemoteFileItem File, string Title, string Artist, string Album, string FolderName)
+{
+    public string SizeDisplay => UiHelpers.FormatBytes(File.Size);
+}
+
+public sealed record MusicGroupVm(string Name, string FilterKind, List<MusicSongRowVm> Songs)
+{
+    public string CountText => $"{Songs.Count} 首歌曲";
+}
+
+public sealed partial class MusicPage : Page
+{
+    private readonly AppCoordinator _coordinator = App.Coordinator;
+    private readonly AudioPlaybackService _audio = AudioPlaybackService.Shared;
+    private List<MusicSongRowVm> _allSongs = new();
+    private string _activeTab = "immersive";
+    private int _lastRenderedLyricCount = -1;
+    private int _lastActiveLyricIdx = -2;
+    private byte[]? _lastCoverBytes;
+
+    public MusicPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            LrclibToggle.IsChecked = _audio.LrclibAutoFetchEnabled;
+            _audio.StateChanged += OnAudioStateChanged;
+            LoadMusicIndex();
+            SyncNowPlayingUi();
+        };
+        Unloaded += (_, _) => _audio.StateChanged -= OnAudioStateChanged;
+    }
+
+    private void LoadMusicIndex()
+    {
+        var site = _coordinator.SelectedSite;
+        if (site is null) return;
+
+        var db = _coordinator.Database;
+        var audioExts = new[] { "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac" };
+        var scopes = db.ListLibraryScopes("music").Where(s => s.SiteId == site.Id).ToList();
+        var tags = db.ReadAssetTags(site.Id, "music");
+
+        var files = scopes.Count > 0
+            ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, audioExts, 5000)).DistinctBy(f => f.Path).ToList()
+            : db.QueryIndexedFilesByExtensions(site.Id, "/", audioExts, 5000);
+
+        _allSongs = files.Select(f =>
+        {
+            tags.TryGetValue(f.Path, out var tag);
+            var stem = Path.GetFileNameWithoutExtension(f.Name);
+            var guessedParts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
+            var title = !string.IsNullOrWhiteSpace(tag?.Title) ? tag.Title : (guessedParts.Length == 2 ? guessedParts[1] : stem);
+            var artist = !string.IsNullOrWhiteSpace(tag?.Artist) ? tag.Artist : (guessedParts.Length == 2 ? guessedParts[0] : "未知歌手");
+            var album = !string.IsNullOrWhiteSpace(tag?.Album) ? tag.Album : (OpenListPath.Parent(f.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "默认专辑");
+            var folder = OpenListPath.Parent(f.Path);
+            return new MusicSongRowVm(f, title, artist, album, folder);
+        }).ToList();
+
+        MusicCountBadge.Text = $"{_allSongs.Count} 首歌曲";
+        if (!_audio.HasActiveTrack && _allSongs.Count > 0 && _activeTab == "immersive")
+            SwitchTab("songs");
+        else
+            RefreshCurrentView();
+    }
+
+    private void MusicTab_Click(object sender, RoutedEventArgs e)
+        => SwitchTab((sender as FrameworkElement)?.Tag as string ?? "songs");
+
+    private void SwitchTab(string tab)
+    {
+        _activeTab = tab;
+        ImmersiveStage.Visibility = tab == "immersive" ? Visibility.Visible : Visibility.Collapsed;
+        SongsPanel.Visibility = tab == "songs" ? Visibility.Visible : Visibility.Collapsed;
+        GroupsPanel.Visibility = tab is "albums" or "artists" or "folders" ? Visibility.Visible : Visibility.Collapsed;
+        RefreshCurrentView();
+    }
+
+    private void MusicSearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshCurrentView();
+
+    private void RefreshCurrentView()
+    {
+        var q = MusicSearchBox.Text.Trim();
+        var filtered = string.IsNullOrWhiteSpace(q)
+            ? _allSongs
+            : _allSongs.Where(s =>
+                s.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                s.Artist.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                s.Album.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (_activeTab == "songs")
+        {
+            SongsList.ItemsSource = filtered;
+        }
+        else if (_activeTab == "albums")
+        {
+            MusicGroupsGrid.ItemsSource = filtered.GroupBy(s => s.Album).Select(g => new MusicGroupVm(g.Key, "album", g.ToList())).OrderByDescending(g => g.Songs.Count).ToList();
+        }
+        else if (_activeTab == "artists")
+        {
+            MusicGroupsGrid.ItemsSource = filtered.GroupBy(s => s.Artist).Select(g => new MusicGroupVm(g.Key, "artist", g.ToList())).OrderByDescending(g => g.Songs.Count).ToList();
+        }
+        else if (_activeTab == "folders")
+        {
+            MusicGroupsGrid.ItemsSource = filtered.GroupBy(s => s.FolderName).Select(g => new MusicGroupVm(g.Key, "folder", g.ToList())).OrderBy(g => g.Name).ToList();
+        }
+    }
+
+    private void SongItem_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not MusicSongRowVm song) return;
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (client is null) return;
+
+        var visible = (SongsList.ItemsSource as IEnumerable<MusicSongRowVm>)?.Select(s => s.File).ToList() ?? _allSongs.Select(s => s.File).ToList();
+        _audio.PlayFromFolder(client, song.FolderName, visible, song.File);
+        SwitchTab("immersive");
+        SyncNowPlayingUi();
+    }
+
+    private void MusicGroup_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not MusicGroupVm group) return;
+        SongsList.ItemsSource = group.Songs;
+        _activeTab = "songs";
+        ImmersiveStage.Visibility = Visibility.Collapsed;
+        GroupsPanel.Visibility = Visibility.Collapsed;
+        SongsPanel.Visibility = Visibility.Visible;
+    }
+
+    private void OnAudioStateChanged() => DispatcherQueue.TryEnqueue(SyncNowPlayingUi);
+
+    private async void SyncNowPlayingUi()
+    {
+        var track = _audio.CurrentTrack;
+        if (track is null) return;
+        NowPlayingTitle.Text = track.DisplayTitle;
+        var sub = string.Join(" · ", new[] { _audio.CurrentArtist, _audio.CurrentAlbum }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        NowPlayingArtistAlbum.Text = string.IsNullOrWhiteSpace(sub) ? track.FolderSubtitle : sub;
+        NowPlayingLyricSource.Text = _audio.LyricSourceLabel;
+        CenterPlayIcon.Glyph = _audio.IsPlaying ? "\uE769" : "\uE768";
+
+        if (!ReferenceEquals(_lastCoverBytes, _audio.CurrentEmbeddedCoverBytes))
+        {
+            _lastCoverBytes = _audio.CurrentEmbeddedCoverBytes;
+            if (_lastCoverBytes is { Length: > 0 })
+            {
+                try
+                {
+                    var bmp = await UiHelpers.CreateBitmapFromBytesAsync(_lastCoverBytes, decodePixelWidth: 512);
+                    NowPlayingCover.Source = bmp;
+                    LuminousBackdrop.Source = bmp;
+                }
+                catch { }
+            }
+            else
+            {
+                NowPlayingCover.Source = null;
+                LuminousBackdrop.Source = null;
+            }
+        }
+
+        var lyrics = _audio.Lyrics;
+        var activeIdx = _audio.ActiveLyricIndex;
+        if (lyrics.Count != _lastRenderedLyricCount || activeIdx != _lastActiveLyricIdx)
+        {
+            _lastRenderedLyricCount = lyrics.Count;
+            _lastActiveLyricIdx = activeIdx;
+            ImmersiveLyricsPanel.Children.Clear();
+            if (lyrics.Count == 0)
+            {
+                ImmersiveLyricsPanel.Children.Add(new TextBlock
+                {
+                    Text = "正在匹配同步歌词（本地 .lrc / LRCLIB）…",
+                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(140, 255, 255, 255)),
+                    FontSize = 18
+                });
+            }
+            else
+            {
+                for (int i = 0; i < lyrics.Count; i++)
+                {
+                    var line = lyrics[i];
+                    bool active = i == activeIdx;
+                    var btn = new Button
+                    {
+                        Content = string.IsNullOrWhiteSpace(line.Translation) ? line.Text : $"{line.Text}\n{line.Translation}",
+                        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        BorderThickness = new Thickness(0),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        FontSize = active ? 26 : 18,
+                        FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
+                        Foreground = new SolidColorBrush(active ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(120, 255, 255, 255)),
+                        Tag = line.TimeMs
+                    };
+                    btn.Click += (s, _) => { if ((s as Button)?.Tag is long ms) _audio.SeekTo(TimeSpan.FromMilliseconds(ms)); };
+                    ImmersiveLyricsPanel.Children.Add(btn);
+                }
+            }
+        }
+    }
+
+    private void PrevTrack_Click(object sender, RoutedEventArgs e) => _audio.Previous();
+    private void PlayPause_Click(object sender, RoutedEventArgs e) => _audio.TogglePlayPause();
+    private void NextTrack_Click(object sender, RoutedEventArgs e) => _audio.Next(userInitiated: true);
+
+    private void LrclibToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _audio.LrclibAutoFetchEnabled = LrclibToggle.IsChecked == true;
+        _coordinator.PostInfo(_audio.LrclibAutoFetchEnabled ? "已开启 LRCLIB 在线同步歌词自动补齐" : "已关闭 LRCLIB 在线歌词");
+    }
+
+    private async void AddMusicScope_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null) { _coordinator.PostError("请先连接 OpenList 站点"); return; }
+        var picker = new RemoteFolderPickerDialog(client, "/") { XamlRoot = XamlRoot };
+        if (await picker.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(picker.SelectedPath)) return;
+        _coordinator.Database.UpsertLibraryScope(new MetadataDatabase.LibraryScopeRow(
+            Guid.NewGuid().ToString("N"), site.Id, picker.SelectedPath, "music", "local", false,
+            picker.SelectedPath.TrimEnd('/').Split('/').LastOrDefault() ?? "音乐库",
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        _coordinator.PostInfo($"已将「{picker.SelectedPath}」添加到音乐中心");
+        LoadMusicIndex();
+    }
+}

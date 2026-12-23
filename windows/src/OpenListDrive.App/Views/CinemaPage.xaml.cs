@@ -1,0 +1,377 @@
+using System.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using OpenListDrive.App.Services;
+using OpenListDrive.App.State;
+using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Media;
+using OpenListDrive.Core.Models;
+using OpenListDrive.Core.Paths;
+using OpenListDrive.Core.Storage;
+
+namespace OpenListDrive.App.Views;
+
+public sealed class CinemaTileVm : INotifyPropertyChanged
+{
+    public RemoteFileItem File { get; }
+    public MetadataDatabase.MediaEnrichmentRow? Enrichment { get; }
+    public MetadataDatabase.PlaybackProgressRow? Progress { get; }
+    public string Kind { get; }
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Enrichment?.Title)
+        ? Enrichment.Title
+        : MediaScraperService.ParseFileName(File.Name).CleanTitle;
+
+    public string Subtitle
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (Enrichment?.Year is > 0) parts.Add(Enrichment.Year.Value.ToString());
+            if (Enrichment?.SeasonNum is > 0 && Enrichment?.EpisodeNum is > 0) parts.Add($"S{Enrichment.SeasonNum:00}E{Enrichment.EpisodeNum:00}");
+            else if (Enrichment?.EpisodeNum is > 0) parts.Add($"第{Enrichment.EpisodeNum}集");
+            parts.Add(UiHelpers.FormatBytes(File.Size));
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public string TopBadge => Enrichment?.Rating is > 0
+        ? $"★ {Enrichment.Rating.Value:0.0}"
+        : Kind switch { "movie" => "电影", "tv" => "剧集", "anime" => "番剧", _ => "自摄" };
+
+    public double ProgressPercent => Progress is { DurationSec: > 1 }
+        ? Math.Clamp(Progress.PositionSec * 100.0 / Progress.DurationSec, 0, 100)
+        : 0;
+
+    public string ProgressLabel => Progress is not null
+        ? $"已观看 {TimeSpan.FromSeconds(Progress.PositionSec):hh\\:mm\\:ss}"
+        : Subtitle;
+
+    private BitmapImage? _posterImage;
+    public BitmapImage? PosterImage
+    {
+        get => _posterImage;
+        set { _posterImage = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterImage))); }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public CinemaTileVm(RemoteFileItem file, MetadataDatabase.MediaEnrichmentRow? enrichment, MetadataDatabase.PlaybackProgressRow? progress, string kind)
+    {
+        File = file;
+        Enrichment = enrichment;
+        Progress = progress;
+        Kind = kind;
+    }
+}
+
+public sealed partial class CinemaPage : Page
+{
+    private readonly AppCoordinator _coordinator = App.Coordinator;
+    private static readonly HttpClient PosterHttp = new() { Timeout = TimeSpan.FromSeconds(12) };
+    private List<CinemaTileVm> _allTiles = new();
+    private CinemaTileVm? _heroTile;
+    private string _filter = "all";
+    private CancellationTokenSource? _thumbCts;
+
+    public CinemaPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => _ = LoadCinemaAsync();
+        Unloaded += (_, _) => _thumbCts?.Cancel();
+    }
+
+    private async Task LoadCinemaAsync()
+    {
+        var site = _coordinator.SelectedSite;
+        if (site is null) return;
+        _thumbCts?.Cancel();
+        _thumbCts = new CancellationTokenSource();
+        var ct = _thumbCts.Token;
+
+        var db = _coordinator.Database;
+        var scopes = db.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
+        var enrichments = db.ReadMediaEnrichments(site.Id);
+        var recents = db.ListRecentProgress(site.Id, "video", 20).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
+        var videoExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv" };
+
+        // Zero duplicate DB: query existing global `dir_index_entries`!
+        var files = db.QueryIndexedFilesByExtensions(site.Id, "/", videoExts, limit: 3000);
+
+        var tiles = new List<CinemaTileVm>();
+        foreach (var file in files)
+        {
+            enrichments.TryGetValue(file.Path, out var enr);
+            recents.TryGetValue(file.Path, out var prog);
+            var matchedScope = scopes.FirstOrDefault(s => file.Path.StartsWith(s.RootPath, StringComparison.OrdinalIgnoreCase));
+            var kind = enr?.Kind ?? matchedScope?.Kind ?? "video_personal";
+            tiles.Add(new CinemaTileVm(file, enr, prog, kind));
+        }
+
+        _allTiles = tiles;
+        CinemaCountBadge.Text = $"{tiles.Count} 部影片";
+
+        // Continue watching strip
+        var watching = tiles.Where(t => t.Progress is { PositionSec: > 10 }).OrderByDescending(t => t.Progress!.UpdatedAt).Take(12).ToList();
+        ContinueSection.Visibility = watching.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ContinueList.ItemsSource = watching;
+
+        // Hero Spotlight (prefer enriched movie/anime with poster/backdrop)
+        _heroTile = tiles.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Enrichment?.BackdropUrl) || !string.IsNullOrWhiteSpace(t.Enrichment?.PosterUrl))
+                    ?? tiles.FirstOrDefault();
+        if (_heroTile is not null)
+        {
+            HeroBanner.Visibility = Visibility.Visible;
+            HeroTitleText.Text = _heroTile.DisplayTitle;
+            HeroBadgeText.Text = _heroTile.TopBadge;
+            HeroMetaText.Text = _heroTile.Subtitle;
+            HeroOverviewText.Text = string.IsNullOrWhiteSpace(_heroTile.Enrichment?.Overview)
+                ? $"路径：{_heroTile.File.Path}（如需自动刮削简介与海报，请点击「+ 添加媒体目录」选中影视文件夹）"
+                : _heroTile.Enrichment.Overview;
+            _ = LoadHeroBackdropAsync(_heroTile, ct);
+        }
+        else
+        {
+            HeroBanner.Visibility = Visibility.Collapsed;
+        }
+
+        ApplyFilter();
+        await LoadPostersAsync(tiles, ct);
+    }
+
+    private void ApplyFilter()
+    {
+        var q = SearchBox.Text.Trim();
+        var filtered = _allTiles.Where(t =>
+            (_filter == "all" || t.Kind == _filter) &&
+            (string.IsNullOrWhiteSpace(q) || t.DisplayTitle.Contains(q, StringComparison.OrdinalIgnoreCase) || t.File.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+        CinemaGrid.ItemsSource = filtered;
+    }
+
+    private void Filter_Click(object sender, RoutedEventArgs e)
+    {
+        _filter = (sender as FrameworkElement)?.Tag as string ?? "all";
+        ApplyFilter();
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+
+    private async Task LoadHeroBackdropAsync(CinemaTileVm tile, CancellationToken ct)
+    {
+        var url = !string.IsNullOrWhiteSpace(tile.Enrichment?.BackdropUrl) ? tile.Enrichment.BackdropUrl : tile.Enrichment?.PosterUrl;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            var bytes = await PosterHttp.GetByteArrayAsync(url, ct);
+            if (ct.IsCancellationRequested) return;
+            HeroBackdropImage.Source = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 1200, ct: ct);
+        }
+        catch { }
+    }
+
+    private async Task LoadPostersAsync(List<CinemaTileVm> tiles, CancellationToken ct)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null) return;
+
+        using var sem = new SemaphoreSlim(5, 5);
+        var tasks = tiles.Take(100).Select(async tile =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                byte[]? bytes = null;
+                if (!string.IsNullOrWhiteSpace(tile.Enrichment?.PosterUrl))
+                {
+                    bytes = await PosterHttp.GetByteArrayAsync(tile.Enrichment.PosterUrl, ct);
+                }
+                else
+                {
+                    // Non-movie/TV or already-paired local media: reuse existing ThumbnailLoaderService / FFmpeg snapshot!
+                    bytes = (await ThumbnailLoaderService.Shared.LoadVideoSnapshotAsync(site.Id, client, tile.File, ct))?.ImageBytes;
+                }
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try { tile.PosterImage = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 320, ct: ct); }
+                    catch { }
+                });
+            }
+            catch { }
+            finally { sem.Release(); }
+        });
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private void HeroPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_heroTile is not null) LaunchPlayback(_heroTile);
+    }
+
+    private async void HeroDetail_Click(object sender, RoutedEventArgs e)
+    {
+        if (_heroTile is not null) await ShowDetailDialogAsync(_heroTile);
+    }
+
+    private async void MediaTile_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is CinemaTileVm tile)
+            await ShowDetailDialogAsync(tile);
+    }
+
+    private async Task ShowDetailDialogAsync(CinemaTileVm tile)
+    {
+        var enr = tile.Enrichment;
+        var panel = new StackPanel { Spacing = 10, MinWidth = 440 };
+        panel.Children.Add(new TextBlock { Text = tile.Subtitle + (string.IsNullOrWhiteSpace(enr?.Genres) ? "" : $" · {enr.Genres}"), Opacity = 0.78 });
+        if (!string.IsNullOrWhiteSpace(enr?.Overview))
+            panel.Children.Add(new TextBlock { Text = enr.Overview, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = $"云端文件：{tile.File.Path}", FontSize = 11, Opacity = 0.65, TextWrapping = TextWrapping.Wrap });
+        if (enr?.TmdbId is > 0 || enr?.BangumiId is > 0)
+            panel.Children.Add(new TextBlock { Text = $"数据源：{enr.Source}  TMDB={enr.TmdbId?.ToString() ?? "—"}  Bangumi={enr.BangumiId?.ToString() ?? "—"}", FontSize = 11, Opacity = 0.65 });
+
+        var dlg = new ContentDialog
+        {
+            Title = tile.DisplayTitle,
+            Content = new ScrollViewer { Content = panel, MaxHeight = 420 },
+            PrimaryButtonText = "▶ 立即播放 (mpv / 内置影院)",
+            CloseButtonText = "关闭",
+            XamlRoot = XamlRoot
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+            LaunchPlayback(tile);
+    }
+
+    private void LaunchPlayback(CinemaTileVm tile)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (client is null) return;
+        if (CinemaPlayerLauncher.ShouldPreferMpv(tile.File.Name) && CinemaPlayerLauncher.IsBundledMpvAvailable)
+        {
+            var uri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, tile.File);
+            if (CinemaPlayerLauncher.TryLaunchMpv(uri, tile.DisplayTitle)) return;
+        }
+        new VideoPlayerWindow(client, tile.File).ShowForOwner();
+    }
+
+    private async void AddScope_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null) { _coordinator.PostError("请先连接 OpenList 站点"); return; }
+
+        var picker = new RemoteFolderPickerDialog(client, "/") { XamlRoot = XamlRoot };
+        if (await picker.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(picker.SelectedPath)) return;
+
+        var kindCombo = new ComboBox { Header = "目录媒体类型", HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🎬 电影目录（TMDB 自动刮削）", Tag = "movie" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "📺 电视剧目录（TMDB 自动刮削分季分集）", Tag = "tv" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🌸 番剧动漫目录（Bangumi + TMDB 刮削）", Tag = "anime" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🎥 自摄 / 个人视频目录（不联网刮削，直接复用缩略图与 NFO）", Tag = "video_personal" });
+        var writebackCheck = new CheckBox { Content = "刮削后默认直接将标准 .nfo 与海报写回云端同目录", IsChecked = MediaScraperService.Shared.Settings.DefaultWritebackToCloud };
+
+        var p = new StackPanel { Spacing = 10 };
+        p.Children.Add(new TextBlock { Text = $"选中目录：{picker.SelectedPath}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        p.Children.Add(kindCombo);
+        p.Children.Add(writebackCheck);
+
+        var dlg = new ContentDialog { Title = "添加到媒体中心", Content = p, PrimaryButtonText = "保存并开始刮削", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var kind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "movie";
+        var scope = new MetadataDatabase.LibraryScopeRow(
+            Guid.NewGuid().ToString("N"), site.Id, picker.SelectedPath, kind,
+            kind == "anime" ? "bangumi" : "tmdb",
+            writebackCheck.IsChecked == true,
+            picker.SelectedPath.TrimEnd('/').Split('/').LastOrDefault() ?? "媒体库",
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        _coordinator.Database.UpsertLibraryScope(scope);
+        await RunScrapeScopesAsync(new[] { scope });
+    }
+
+    private async void ManageScopes_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        if (site is null) return;
+        var scopes = _coordinator.Database.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
+        var list = new ListView
+        {
+            ItemsSource = scopes.Select(s => $"[{s.Kind}] {s.RootPath}  ({(s.WritebackNfo ? "写回 NFO/海报" : "仅本地入库")})").ToList(),
+            MaxHeight = 320
+        };
+        var dlg = new ContentDialog
+        {
+            Title = $"已选媒体目录 ({scopes.Count})",
+            Content = scopes.Count > 0 ? list : new TextBlock { Text = "尚未添加媒体目录，请点击「+ 添加媒体目录」选择需要刮削的电影/剧集/番剧文件夹。" },
+            PrimaryButtonText = scopes.Count > 0 ? "移除选中目录" : "",
+            CloseButtonText = "关闭",
+            XamlRoot = XamlRoot
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary && list.SelectedIndex >= 0 && list.SelectedIndex < scopes.Count)
+        {
+            _coordinator.Database.DeleteLibraryScope(scopes[list.SelectedIndex].ScopeId);
+            await LoadCinemaAsync();
+        }
+    }
+
+    private async void ScrapeAll_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        if (site is null) return;
+        var scopes = _coordinator.Database.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
+        if (scopes.Count == 0) { _coordinator.PostInfo("请先点击「+ 添加媒体目录」选中要刮削的电影/电视剧/番剧目录"); return; }
+        await RunScrapeScopesAsync(scopes);
+    }
+
+    private async Task RunScrapeScopesAsync(IEnumerable<MetadataDatabase.LibraryScopeRow> scopes)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null) return;
+
+        ScrapeProgressText.Visibility = Visibility.Visible;
+        int total = 0;
+        var progress = new Progress<string>(msg => ScrapeProgressText.Text = msg);
+        try
+        {
+            foreach (var s in scopes)
+                total += await MediaScraperService.Shared.ScrapeScopeAsync(_coordinator.Database, site.Id, client, s, progress);
+            _coordinator.PostInfo($"媒体刮削完成，共更新 {total} 部条目（已复用现有索引与 NFO）");
+        }
+        catch (Exception ex) { _coordinator.PostError($"刮削失败：{ex.Message}"); }
+        finally
+        {
+            ScrapeProgressText.Visibility = Visibility.Collapsed;
+            await LoadCinemaAsync();
+        }
+    }
+
+    private async void ScraperSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var cur = MediaScraperService.Shared.Settings;
+        var keyBox = new TextBox { Header = "TMDB API Key（免费申请；番剧 Bangumi 无需 Key）", Text = cur.TmdbApiKey };
+        var apiBox = new TextBox { Header = "TMDB API 地址（可填反代）", Text = cur.TmdbApiBaseUrl };
+        var imgBox = new TextBox { Header = "TMDB 海报图片地址（可填反代）", Text = cur.TmdbImageBaseUrl };
+        var bgmBox = new TextBox { Header = "Bangumi API 地址", Text = cur.BangumiApiBaseUrl };
+        var wbCheck = new CheckBox { Content = "默认刮削后直接写回 .nfo 与海报到网盘同目录", IsChecked = cur.DefaultWritebackToCloud };
+        var p = new StackPanel { Spacing = 8 };
+        foreach (UIElement el in new UIElement[] { keyBox, apiBox, imgBox, bgmBox, wbCheck }) p.Children.Add(el);
+        var dlg = new ContentDialog { Title = "TMDB / Bangumi 刮削设置", Content = p, PrimaryButtonText = "保存", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            MediaScraperService.Shared.SaveSettings(new MediaScraperSettings
+            {
+                TmdbApiKey = keyBox.Text.Trim(),
+                TmdbApiBaseUrl = string.IsNullOrWhiteSpace(apiBox.Text) ? "https://api.themoviedb.org/3" : apiBox.Text.Trim(),
+                TmdbImageBaseUrl = string.IsNullOrWhiteSpace(imgBox.Text) ? "https://image.tmdb.org/t/p/w500" : imgBox.Text.Trim(),
+                BangumiApiBaseUrl = string.IsNullOrWhiteSpace(bgmBox.Text) ? "https://api.bgm.tv" : bgmBox.Text.Trim(),
+                DefaultWritebackToCloud = wbCheck.IsChecked == true
+            });
+            _coordinator.PostInfo("已保存 TMDB / Bangumi 刮削设置");
+        }
+    }
+}

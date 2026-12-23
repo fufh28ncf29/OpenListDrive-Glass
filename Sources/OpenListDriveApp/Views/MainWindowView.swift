@@ -97,6 +97,12 @@ struct MainWindowView: View {
                     }
                 }
                 .tag(SidebarSection.photos)
+                Label("媒体中心", systemImage: "film.stack.fill")
+                    .tag(SidebarSection.cinema)
+                Label("音乐中心", systemImage: "music.note.list")
+                    .tag(SidebarSection.music)
+                Label("图书中心", systemImage: "books.vertical.fill")
+                    .tag(SidebarSection.books)
                 Label("收藏夹", systemImage: "star.fill")
                     .tag(SidebarSection.favorites)
                 Label("最近使用", systemImage: "clock.fill")
@@ -474,6 +480,12 @@ struct MainWindowView: View {
         switch coordinator.selectedSection {
         case .photos:
             PhotosView(coordinator: coordinator)
+        case .cinema:
+            MacCinemaCenterView(coordinator: coordinator)
+        case .music:
+            MacMusicCenterView(coordinator: coordinator)
+        case .books:
+            MacBooksCenterView(coordinator: coordinator)
         case .files:
             FileBrowserView(coordinator: coordinator)
         case .favorites:

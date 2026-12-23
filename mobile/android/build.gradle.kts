@@ -37,6 +37,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-session:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
     implementation(files("../../core/openlist.aar"))
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))

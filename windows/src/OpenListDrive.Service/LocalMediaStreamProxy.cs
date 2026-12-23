@@ -102,6 +102,8 @@ public sealed class LocalMediaStreamProxy : IDisposable
                 ctx.Response.StatusCode = (int)upstream.StatusCode;
                 ctx.Response.ContentType = GuessMimeType(fullItem.Name);
                 ctx.Response.AddHeader("Accept-Ranges", "bytes");
+                ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
+                ctx.Response.AddHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
 
                 if (upstream.Content.Headers.ContentRange is { } cr)
                     ctx.Response.AddHeader("Content-Range", cr.ToString());

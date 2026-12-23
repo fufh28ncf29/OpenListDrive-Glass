@@ -19,8 +19,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -31,8 +34,12 @@ import io.openlistdrive.shared.AudioQueueReducer
 import io.openlistdrive.shared.AudioQueueState
 import io.openlistdrive.shared.LrcLine
 import io.openlistdrive.shared.LrcParser
+import io.openlistdrive.shared.LrclibProtocol
 import io.openlistdrive.shared.MediaRef
 import io.openlistdrive.shared.RepeatMode
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +68,9 @@ internal class AndroidAudioController(private val appContext: Context) {
     var lyrics by mutableStateOf<List<LrcLine>>(emptyList())
         private set
     var activeLyricIndex by mutableIntStateOf(-1)
+        private set
+    var lrclibEnabled by mutableStateOf(true)
+    var lyricSourceLabel by mutableStateOf("")
         private set
 
     private var drive: Drive? = null
@@ -179,40 +189,48 @@ internal class AndroidAudioController(private val appContext: Context) {
         durationMs = 0L
         lyrics = emptyList()
         activeLyricIndex = -1
+        lyricSourceLabel = ""
 
-        exo.setMediaItem(MediaItem.fromUri(d.link(entry).toString()))
+        val guess = LrclibProtocol.guessArtistAndTitle(entry.name)
+        val mediaItem = MediaItem.Builder()
+            .setUri(d.link(entry).toString())
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(guess.title.ifBlank { entry.name })
+                    .setArtist(guess.artist.ifBlank { "OpenList Drive" })
+                    .build()
+            )
+            .build()
+        exo.setMediaItem(mediaItem)
         exo.prepare()
         exo.play()
         isPlaying = true
+        runCatching {
+            ContextCompat.startForegroundService(appContext, Intent(appContext, OpenListMediaSessionService::class.java))
+        }
         startProgressLoop()
-        loadSiblingLyrics(d, entry, expectedGen)
+        loadSiblingOrLrclibLyrics(d, entry, expectedGen)
     }
 
     private fun ensurePlayer(d: Drive): ExoPlayer {
         player?.let { return it }
-        val source = OkHttpDataSource.Factory(d.videoClient)
-        return ExoPlayer.Builder(appContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(source))
-            .setRenderersFactory(DefaultRenderersFactory(appContext).setEnableDecoderFallback(true))
-            .build().apply {
-                setAudioAttributes(AudioAttributes.DEFAULT, true)
-                setHandleAudioBecomingNoisy(true)
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) {
-                            next(userInitiated = false)
-                        }
-                    }
-                    override fun onIsPlayingChanged(playing: Boolean) {
-                        this@AndroidAudioController.isPlaying = playing
-                    }
-                    override fun onPlayerError(error: PlaybackException) {
-                        Diagnostics.warn("Audio", "Playback failed: ${error.errorCodeName}")
-                        next(userInitiated = false)
-                    }
-                })
-                player = this
+        val shared = SharedAudioPlayerHolder.getOrCreate(appContext, d.videoClient)
+        shared.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    next(userInitiated = false)
+                }
             }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                this@AndroidAudioController.isPlaying = playing
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                Diagnostics.warn("Audio", "Playback failed: ${error.errorCodeName}")
+                next(userInitiated = false)
+            }
+        })
+        player = shared
+        return shared
     }
 
     private fun startProgressLoop() {
@@ -232,26 +250,55 @@ internal class AndroidAudioController(private val appContext: Context) {
         }
     }
 
-    private fun loadSiblingLyrics(d: Drive, entry: Entry, expectedGen: Long) {
+    private fun loadSiblingOrLrclibLyrics(d: Drive, entry: Entry, expectedGen: Long) {
         lrcJob?.cancel()
-        val lrcName = LrcParser.findSiblingLrcName(entry.name, folderSiblings.filter { !it.dir }.map { it.name })
-            ?: return
-        val lrcEntry = folderSiblings.firstOrNull { !it.dir && it.name == lrcName } ?: return
         lrcJob = scope.launch {
-            val parsed = withContext(Dispatchers.IO) {
+            val result: Pair<List<LrcLine>, String>? = withContext(Dispatchers.IO) {
+                // 1. Prefer sibling .lrc file in same OpenList directory
+                val lrcName = LrcParser.findSiblingLrcName(entry.name, folderSiblings.filter { !it.dir }.map { it.name })
+                val lrcEntry = if (lrcName != null) folderSiblings.firstOrNull { !it.dir && it.name == lrcName } else null
+                if (lrcEntry != null) {
+                    val sibling = runCatching {
+                        val req = Request.Builder().url(d.link(lrcEntry)).build()
+                        d.videoClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use null
+                            val bytes = resp.body?.bytes() ?: return@use null
+                            if (bytes.size > 512 * 1024) return@use null
+                            LrcParser.parse(bytes.toString(Charsets.UTF_8)).lines
+                        }
+                    }.getOrNull()
+                    if (!sibling.isNullOrEmpty()) return@withContext sibling to "本地 .lrc"
+                }
+
+                // 2. Fallback: LRCLIB online synced lyrics (enabled by default, toggleable)
+                if (!lrclibEnabled) return@withContext null
+                val guess = LrclibProtocol.guessArtistAndTitle(entry.name)
+                if (guess.title.isBlank()) return@withContext null
                 runCatching {
-                    val req = Request.Builder().url(d.link(lrcEntry)).build()
+                    val q = URLEncoder.encode(if (guess.artist.isNotBlank()) "${guess.artist} ${guess.title}" else guess.title, "UTF-8")
+                    val req = Request.Builder()
+                        .url("${LrclibProtocol.BASE_URL}/api/search?q=$q")
+                        .header("User-Agent", "OpenListDrive-Glass/1.0")
+                        .build()
                     d.videoClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
-                        val bytes = resp.body?.bytes() ?: return@use null
-                        if (bytes.size > 512 * 1024) return@use null
-                        LrcParser.parse(bytes.toString(Charsets.UTF_8)).lines
+                        val arr = JSONArray(resp.body?.string() ?: "[]")
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val synced = obj.optString("syncedLyrics")
+                            if (synced.isNotBlank()) {
+                                val lines = LrcParser.parse(synced).lines
+                                if (lines.isNotEmpty()) return@use lines to "LRCLIB 同步歌词"
+                            }
+                        }
+                        null
                     }
                 }.getOrNull()
             }
-            if (parsed != null && AudioQueueReducer.acceptPlayerEvent(queueState, expectedGen)) {
-                lyrics = parsed
-                activeLyricIndex = LrcParser.activeLineIndex(parsed, positionMs)
+            if (result != null && AudioQueueReducer.acceptPlayerEvent(queueState, expectedGen)) {
+                lyrics = result.first
+                lyricSourceLabel = result.second
+                activeLyricIndex = LrcParser.activeLineIndex(result.first, positionMs)
             }
         }
     }

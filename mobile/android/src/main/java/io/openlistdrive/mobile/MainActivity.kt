@@ -343,92 +343,108 @@ private fun HomeScaffold(
         currentPath = currentPath.substringBeforeLast('/').ifEmpty { "/" }
     }
 
-    Scaffold(
-        bottomBar = {
-            Column {
-                AndroidLiquidGlassMiniPlayer(controller = audioController)
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = { Icon(if (tab == 0) Icons.Filled.Folder else Icons.Outlined.Folder, "文件") },
-                    label = { Text("文件") }
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = { Icon(if (tab == 1) Icons.Filled.PhotoLibrary else Icons.Outlined.PhotoLibrary, "时光") },
-                    label = { Text("时光") }
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = { Icon(if (tab == 2) Icons.Filled.Dns else Icons.Outlined.Dns, "设备") },
-                    label = { Text("设备") }
-                )
-                NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
-                    icon = { Icon(if (tab == 3) Icons.Filled.Settings else Icons.Outlined.Settings, "设置") },
-                    label = { Text("设置") }
-                )
-            }
+    val isWideScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    val navTabs = listOf(
+        Triple(0, "文件", Icons.Filled.Folder),
+        Triple(1, "时光", Icons.Filled.PhotoLibrary),
+        Triple(2, "媒体", Icons.Filled.Movie),
+        Triple(3, "音乐", Icons.Filled.MusicNote),
+        Triple(4, "图书", Icons.Filled.MenuBook),
+        Triple(5, "设备", Icons.Filled.Dns),
+        Triple(6, "设置", Icons.Filled.Settings)
+    )
+
+    Row(Modifier.fillMaxSize()) {
+        if (isWideScreen) {
+            NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                navTabs.forEach { (idx, title, icon) ->
+                    NavigationRailItem(
+                        selected = tab == idx,
+                        onClick = { tab = idx },
+                        icon = { Icon(icon, title) },
+                        label = { Text(title, maxLines = 1) }
+                    )
+                }
             }
         }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
-                0 -> key(drive, currentPath) { FileBrowserScreen(
-                    drive = drive,
-                    path = currentPath,
-                    albumRoot = albumRoot,
-                    allowFull = allowFullThumb,
-                    budgetMB = thumbBudgetMB,
-                    onNavigate = { currentPath = it },
-                    onSetAlbum = { dir ->
-                        albumRoot = dir
-                        prefs.edit().putString("source", dir).apply()
-                    },
-                    onPlayVideo = { PlaybackActivity.video(ctx, drive, it) },
-                    onPlayAudio = { dir, list, entry -> audioController.playFromFolder(drive, dir, list, entry) },
-                    onOpenPhotos = { gallery, idx -> PlaybackActivity.gallery(ctx, drive, gallery, idx, allowFullThumb, thumbBudgetMB) }
-                ) }
-                1 -> galleryState.SaveableStateProvider("album") { PhotosScreen(
-                    drive = drive,
-                    albumRoot = albumRoot,
-                    allowFull = allowFullThumb,
-                    budgetMB = thumbBudgetMB,
-                    onGoFiles = { tab = 0 },
-                    onOpenViewer = { list, idx -> PlaybackActivity.gallery(ctx, drive, list, idx, allowFullThumb, thumbBudgetMB) }
-                ) }
-                2 -> NasDevicesScreen(sites = sites)
-                3 -> SettingsScreen(
-                    drive = drive,
-                    sites = sites,
-                    activeSiteId = activeSiteId,
-                    albumRoot = albumRoot,
-                    thumbBudgetMB = thumbBudgetMB,
-                    allowFullThumb = allowFullThumb,
-                    onSelectSite = onSelectSite,
-                    onAddSite = onAddSite,
-                    onRemoveSite = onRemoveSite,
-                    onOpenAdmin = { showAdmin = true },
-                    onChangeBudget = { thumbBudgetMB = it; prefs.edit().putInt("thumbBudgetMB", it).apply() },
-                    onToggleFull = { allowFullThumb = it; prefs.edit().putBoolean("fill", it).apply() }
-                )
-            }
 
-            shareUploadStatus?.let { status ->
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    tonalElevation = 6.dp,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
-                ) {
-                    Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(status, style = MaterialTheme.typography.labelMedium)
+        Scaffold(
+            modifier = Modifier.weight(1f),
+            bottomBar = {
+                Column {
+                    AndroidLiquidGlassMiniPlayer(controller = audioController)
+                    if (!isWideScreen) {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            navTabs.forEach { (idx, title, icon) ->
+                                NavigationBarItem(
+                                    selected = tab == idx,
+                                    onClick = { tab = idx },
+                                    icon = { Icon(icon, title) },
+                                    label = { Text(title, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (tab) {
+                    0 -> key(drive, currentPath) { FileBrowserScreen(
+                        drive = drive,
+                        path = currentPath,
+                        albumRoot = albumRoot,
+                        allowFull = allowFullThumb,
+                        budgetMB = thumbBudgetMB,
+                        onNavigate = { currentPath = it },
+                        onSetAlbum = { dir ->
+                            albumRoot = dir
+                            prefs.edit().putString("source", dir).apply()
+                        },
+                        onPlayVideo = { PlaybackActivity.video(ctx, drive, it) },
+                        onPlayAudio = { dir, list, entry -> audioController.playFromFolder(drive, dir, list, entry) },
+                        onOpenPhotos = { gallery, idx -> PlaybackActivity.gallery(ctx, drive, gallery, idx, allowFullThumb, thumbBudgetMB) }
+                    ) }
+                    1 -> galleryState.SaveableStateProvider("album") { PhotosScreen(
+                        drive = drive,
+                        albumRoot = albumRoot,
+                        allowFull = allowFullThumb,
+                        budgetMB = thumbBudgetMB,
+                        onGoFiles = { tab = 0 },
+                        onOpenViewer = { list, idx -> PlaybackActivity.gallery(ctx, drive, list, idx, allowFullThumb, thumbBudgetMB) }
+                    ) }
+                    2 -> AndroidCinemaScreen(drive = drive)
+                    3 -> AndroidMusicScreen(drive = drive, audioController = audioController)
+                    4 -> AndroidBooksScreen(drive = drive)
+                    5 -> NasDevicesScreen(sites = sites)
+                    6 -> SettingsScreen(
+                        drive = drive,
+                        sites = sites,
+                        activeSiteId = activeSiteId,
+                        albumRoot = albumRoot,
+                        thumbBudgetMB = thumbBudgetMB,
+                        allowFullThumb = allowFullThumb,
+                        onSelectSite = onSelectSite,
+                        onAddSite = onAddSite,
+                        onRemoveSite = onRemoveSite,
+                        onOpenAdmin = { showAdmin = true },
+                        onChangeBudget = { thumbBudgetMB = it; prefs.edit().putInt("thumbBudgetMB", it).apply() },
+                        onToggleFull = { allowFullThumb = it; prefs.edit().putBoolean("fill", it).apply() }
+                    )
+                }
+
+                shareUploadStatus?.let { status ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+                    ) {
+                        Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(status, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

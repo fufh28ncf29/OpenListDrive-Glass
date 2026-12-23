@@ -63,6 +63,9 @@ public sealed partial class MainWindow : Window
         {
             "files" => typeof(FileBrowserPage),
             "photos" => typeof(PhotosPage),
+            "cinema" => typeof(CinemaPage),
+            "music" => typeof(MusicPage),
+            "books" => typeof(BooksPage),
             "clouddrives" => typeof(CloudDrivesPage),
             "sync" => typeof(SyncManagerPage),
             "transfers" => typeof(TransferCenterPage),

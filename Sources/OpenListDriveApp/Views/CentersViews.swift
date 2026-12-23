@@ -1,0 +1,508 @@
+import AppKit
+import OpenListCore
+import OpenListSDK
+import SwiftUI
+import WebKit
+
+// MARK: - Shared macOS 3-Center Store (Reuses coordinator.database global index — ZERO duplicate DB!)
+
+struct MacLibraryScope: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var siteID: String
+    var rootPath: String
+    var kind: String // movie | tv | anime | video_personal | music | books
+    var writebackNfo: Bool = true
+}
+
+struct MacMediaEnrichment: Codable, Hashable {
+    var remotePath: String
+    var kind: String
+    var title: String
+    var originalTitle: String
+    var year: Int?
+    var overview: String
+    var rating: Double?
+    var tmdbId: Int?
+    var bangumiId: Int?
+    var posterURL: String
+    var backdropURL: String
+    var source: String
+}
+
+struct MacScraperConfig: Codable {
+    var tmdbApiKey: String = ""
+    var tmdbApiBase: String = "https://api.themoviedb.org/3"
+    var tmdbImageBase: String = "https://image.tmdb.org/t/p/w500"
+    var bangumiApiBase: String = "https://api.bgm.tv"
+    var defaultWriteback: Bool = true
+}
+
+@MainActor
+@Observable
+final class MacCentersStore {
+    static let shared = MacCentersStore()
+
+    var scopes: [MacLibraryScope] = []
+    var enrichments: [String: MacMediaEnrichment] = [:]
+    var bookProgress: [String: Double] = [:]
+    var scraperConfig = MacScraperConfig()
+    var statusText: String = ""
+
+    private let scopesKey = "openlist.glass.mac.scopes.v1"
+    private let enrichKey = "openlist.glass.mac.enrichment.v1"
+    private let bookProgKey = "openlist.glass.mac.bookprog.v1"
+    private let scraperKey = "openlist.glass.mac.scraper.v1"
+
+    private init() {
+        if let d = UserDefaults.standard.data(forKey: scopesKey), let s = try? JSONDecoder().decode([MacLibraryScope].self, from: d) { scopes = s }
+        if let d = UserDefaults.standard.data(forKey: enrichKey), let e = try? JSONDecoder().decode([String: MacMediaEnrichment].self, from: d) { enrichments = e }
+        if let d = UserDefaults.standard.data(forKey: bookProgKey), let p = try? JSONDecoder().decode([String: Double].self, from: d) { bookProgress = p }
+        if let d = UserDefaults.standard.data(forKey: scraperKey), let c = try? JSONDecoder().decode(MacScraperConfig.self, from: d) { scraperConfig = c }
+    }
+
+    func save() {
+        if let d = try? JSONEncoder().encode(scopes) { UserDefaults.standard.set(d, forKey: scopesKey) }
+        if let d = try? JSONEncoder().encode(enrichments) { UserDefaults.standard.set(d, forKey: enrichKey) }
+        if let d = try? JSONEncoder().encode(bookProgress) { UserDefaults.standard.set(d, forKey: bookProgKey) }
+        if let d = try? JSONEncoder().encode(scraperConfig) { UserDefaults.standard.set(d, forKey: scraperKey) }
+    }
+
+    func cleanTitle(_ fileName: String) -> String {
+        var s = (fileName as NSString).deletingPathExtension
+        s = s.replacingOccurrences(of: #"(?i)\bS\d{1,2}E\d{1,3}\b.*$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\[[^\]]*\]|【[^】]*】|\([^\)]*\)"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)\b(2160p|4k|1080p|720p|remux|bluray|web-dl|hevc|x265|x264|hdr10|10bit)\b"#, with: " ", options: .regularExpression)
+        return s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func scrapeScope(_ scope: MacLibraryScope, files: [RemoteFileItem], client: OpenListClient) async -> Int {
+        let allowOnline = ["movie", "tv", "anime"].contains(scope.kind)
+        var count = 0
+        for file in files {
+            let key = "\(scope.siteID)|\(file.path)"
+            if let existing = enrichments[key], existing.source != "local" { continue }
+            let title = cleanTitle(file.name)
+            if !allowOnline {
+                enrichments[key] = MacMediaEnrichment(remotePath: file.path, kind: "video_personal", title: title, originalTitle: "", year: nil, overview: "", rating: nil, tmdbId: nil, bangumiId: nil, posterURL: "", backdropURL: "", source: "local_index")
+                count += 1
+                continue
+            }
+            var result: MacMediaEnrichment?
+            if scope.kind == "anime" {
+                result = await fetchBangumi(remotePath: file.path, query: title)
+            }
+            if result == nil, !scraperConfig.tmdbApiKey.isEmpty {
+                result = await fetchTmdb(remotePath: file.path, kind: scope.kind, query: title)
+            }
+            if let r = result {
+                enrichments[key] = r
+                count += 1
+                if scope.writebackNfo {
+                    await writebackNfoAndPoster(file: file, meta: r, client: client)
+                }
+            }
+        }
+        save()
+        return count
+    }
+
+    private func fetchBangumi(remotePath: String, query: String) async -> MacMediaEnrichment? {
+        guard let url = URL(string: "\(scraperConfig.bangumiApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/v0/search/subjects?limit=2") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("OpenListDrive-Glass/1.0", forHTTPHeaderField: "User-Agent")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["keyword": query, "filter": ["type": [2]]])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let first = (root["data"] as? [[String: Any]])?.first else { return nil }
+        let cn = first["name_cn"] as? String ?? ""
+        let orig = first["name"] as? String ?? ""
+        let poster = ((first["images"] as? [String: Any])?["large"] as? String) ?? ""
+        let score = (first["rating"] as? [String: Any])?["score"] as? Double
+        let date = first["date"] as? String ?? ""
+        let year = date.count >= 4 ? Int(date.prefix(4)) : nil
+        return MacMediaEnrichment(remotePath: remotePath, kind: "anime", title: cn.isEmpty ? orig : cn, originalTitle: orig, year: year, overview: first["summary"] as? String ?? "", rating: score, tmdbId: nil, bangumiId: first["id"] as? Int, posterURL: poster, backdropURL: poster, source: "bangumi")
+    }
+
+    private func fetchTmdb(remotePath: String, kind: String, query: String) async -> MacMediaEnrichment? {
+        let media = kind == "movie" ? "movie" : "tv"
+        guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let k = scraperConfig.tmdbApiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(scraperConfig.tmdbApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/search/\(media)?api_key=\(k)&language=zh-CN&query=\(q)"),
+              let (data, resp) = try? await URLSession.shared.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let first = (root["results"] as? [[String: Any]])?.first else { return nil }
+        let title = (media == "tv" ? first["name"] : first["title"]) as? String ?? query
+        let orig = (media == "tv" ? first["original_name"] : first["original_title"]) as? String ?? ""
+        let date = (media == "tv" ? first["first_air_date"] : first["release_date"]) as? String ?? ""
+        let pp = first["poster_path"] as? String ?? ""
+        let bp = first["backdrop_path"] as? String ?? pp
+        let imgBase = scraperConfig.tmdbImageBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return MacMediaEnrichment(remotePath: remotePath, kind: kind, title: title, originalTitle: orig, year: date.count >= 4 ? Int(date.prefix(4)) : nil, overview: first["overview"] as? String ?? "", rating: first["vote_average"] as? Double, tmdbId: first["id"] as? Int, bangumiId: nil, posterURL: pp.isEmpty ? "" : imgBase + pp, backdropURL: bp.isEmpty ? "" : imgBase.replacingOccurrences(of: "/w500", with: "/w1280") + bp, source: "tmdb")
+    }
+
+    private func writebackNfoAndPoster(file: RemoteFileItem, meta: MacMediaEnrichment, client: OpenListClient) async {
+        let parent = (file.path as NSString).deletingLastPathComponent
+        let stem = (file.name as NSString).deletingPathExtension
+        let tag = meta.kind == "movie" ? "movie" : "episodedetails"
+        let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<\(tag)>\n  <title>\(meta.title)</title>\n  <plot>\(meta.overview)</plot>\n</\(tag)>\n"
+        let tmpNfo = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).nfo")
+        try? xml.write(to: tmpNfo, atomically: true, encoding: .utf8)
+        let nfoRemote = parent == "/" ? "/\(stem).nfo" : "\(parent)/\(stem).nfo"
+        _ = try? await client.uploadFileStream(localFileURL: tmpNfo, remotePath: nfoRemote, asTask: false, verifyChecksum: false)
+        try? FileManager.default.removeItem(at: tmpNfo)
+
+        if let pu = URL(string: meta.posterURL), let (img, _) = try? await URLSession.shared.data(from: pu), img.count > 1024 {
+            let tmpImg = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
+            try? img.write(to: tmpImg)
+            let imgRemote = parent == "/" ? "/\(stem)-poster.jpg" : "\(parent)/\(stem)-poster.jpg"
+            _ = try? await client.uploadFileStream(localFileURL: tmpImg, remotePath: imgRemote, asTask: false, verifyChecksum: false)
+            try? FileManager.default.removeItem(at: tmpImg)
+        }
+    }
+}
+
+// MARK: - 1. macOS Cinema Center (Swiftfin / Apple TV Liquid Glass Style)
+
+struct MacCinemaCenterView: View {
+    @Bindable var coordinator: AppCoordinator
+    private let store = MacCentersStore.shared
+
+    @State private var items: [RemoteFileItem] = []
+    @State private var filter = "all"
+    @State private var search = ""
+    @State private var showAddScope = false
+    @State private var showSettings = false
+    @State private var newScopePath = "/"
+    @State private var newScopeKind = "movie"
+    @State private var newScopeWriteback = true
+    @State private var isScraping = false
+
+    private let videoExts: Set<String> = ["mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts"]
+
+    private var siteIDStr: String { coordinator.selectedSite?.id.uuidString ?? "" }
+
+    private var filteredItems: [RemoteFileItem] {
+        items.filter { item in
+            let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+            let kind = enr?.kind ?? "video_personal"
+            let matchFilter = filter == "all" || kind == filter
+            let title = enr?.title ?? item.name
+            let matchSearch = search.isEmpty || title.localizedCaseInsensitiveContains(search) || item.name.localizedCaseInsensitiveContains(search)
+            return matchFilter && matchSearch
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "film.stack.fill").font(.title2).foregroundStyle(Color.accentColor)
+                            Text("媒体中心").font(.title2.weight(.bold))
+                            Text("\(filteredItems.count) 部影片").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
+                        }
+                        Text("复用全局目录索引与 NFO · 自摄/个人视频免刮削直出 · 选定影视目录自动 TMDB + Bangumi 刮削并默认写回云端 NFO 与海报")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("+ 添加媒体目录") { showAddScope = true }.buttonStyle(.borderedProminent)
+                    Button(isScraping ? "刮削中…" : "扫描刮削") { Task { await scrapeAll() } }.disabled(isScraping)
+                    Button("刮削设置") { showSettings = true }
+                }
+
+                HStack {
+                    Picker("", selection: $filter) {
+                        Text("全部").tag("all"); Text("🎬 电影").tag("movie"); Text("📺 剧集").tag("tv"); Text("🌸 番剧").tag("anime"); Text("🎥 自摄").tag("video_personal")
+                    }.pickerStyle(.segmented).frame(maxWidth: 480)
+                    Spacer()
+                    TextField("搜索片名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 210)
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 200), spacing: 14)], spacing: 14) {
+                    ForEach(filteredItems) { item in
+                        let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+                        Button { openVideo(item) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ZStack(alignment: .topTrailing) {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.4)).frame(height: 224)
+                                    if let pu = enr?.posterURL, let url = URL(string: pu) {
+                                        AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) }
+                                            .frame(height: 224).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    } else {
+                                        Image(systemName: "film.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: 224)
+                                    }
+                                    Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? (enr?.kind == "anime" ? "番剧" : "自摄"))
+                                        .font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(.ultraThinMaterial, in: Capsule()).padding(8)
+                                }
+                                Text(enr?.title ?? store.cleanTitle(item.name)).font(.callout.weight(.semibold)).lineLimit(1)
+                                Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(20).padding(.bottom, 90)
+        }
+        .task { await loadFromSharedIndex() }
+        .sheet(isPresented: $showAddScope) {
+            VStack(spacing: 14) {
+                Text("添加媒体目录到媒体中心").font(.headline)
+                TextField("云盘目录路径（如 /Movies 或 /Anime）", text: $newScopePath).textFieldStyle(.roundedBorder)
+                Picker("类型", selection: $newScopeKind) {
+                    Text("🎬 电影（TMDB）").tag("movie")
+                    Text("📺 电视剧（TMDB）").tag("tv")
+                    Text("🌸 番剧（Bangumi + TMDB）").tag("anime")
+                    Text("🎥 自摄/个人视频（不刮削）").tag("video_personal")
+                }
+                Toggle("刮削后默认直接写回 .nfo 与海报到网盘同目录", isOn: $newScopeWriteback)
+                HStack {
+                    Spacer()
+                    Button("取消") { showAddScope = false }
+                    Button("添加并刮削") {
+                        let sc = MacLibraryScope(siteID: siteIDStr, rootPath: newScopePath, kind: newScopeKind, writebackNfo: newScopeWriteback)
+                        store.scopes.append(sc); store.save(); showAddScope = false
+                        Task { await scrapeAll() }
+                    }.buttonStyle(.borderedProminent)
+                }
+            }.padding(20).frame(width: 440)
+        }
+        .sheet(isPresented: $showSettings) {
+            VStack(spacing: 12) {
+                Text("TMDB / Bangumi 刮削设置").font(.headline)
+                TextField("TMDB API Key（Bangumi 无需 Key）", text: Binding(get: { store.scraperConfig.tmdbApiKey }, set: { store.scraperConfig.tmdbApiKey = $0 })).textFieldStyle(.roundedBorder)
+                TextField("TMDB API 地址（可填反代）", text: Binding(get: { store.scraperConfig.tmdbApiBase }, set: { store.scraperConfig.tmdbApiBase = $0 })).textFieldStyle(.roundedBorder)
+                Toggle("默认写回 NFO 与海报到网盘同目录", isOn: Binding(get: { store.scraperConfig.defaultWriteback }, set: { store.scraperConfig.defaultWriteback = $0 }))
+                HStack { Spacer(); Button("保存") { store.save(); showSettings = false }.buttonStyle(.borderedProminent) }
+            }.padding(20).frame(width: 440)
+        }
+    }
+
+    private func loadFromSharedIndex() async {
+        guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
+        if let hits = try? await db.searchLocalIndex(siteID: site.id, parentPath: "/", keywords: "") {
+            items = hits.filter { !$0.isDir && videoExts.contains(($0.name as NSString).pathExtension.lowercased()) }
+        }
+    }
+
+    private func scrapeAll() async {
+        guard let site = coordinator.selectedSite, let client = coordinator.clients[site.id] else { return }
+        isScraping = true
+        defer { isScraping = false }
+        let siteScopes = store.scopes.filter { $0.siteID == siteIDStr }
+        var total = 0
+        for sc in siteScopes {
+            let scopedFiles = items.filter { $0.path.hasPrefix(sc.rootPath) }
+            total += await store.scrapeScope(sc, files: scopedFiles, client: client)
+        }
+        coordinator.bannerInfo = "刮削完成，共更新 \(total) 条媒体信息"
+    }
+
+    private func openVideo(_ item: RemoteFileItem) {
+        guard let site = coordinator.selectedSite, let client = coordinator.clients[site.id] else { return }
+        Task {
+            if let proxy = client.proxyStreamURL(for: item.path, sign: item.sign) {
+                NSWorkspace.shared.open(proxy)
+            } else if let full = try? await client.getItem(path: item.path),
+                      let proxy = client.proxyStreamURL(for: full.path, sign: full.sign) {
+                NSWorkspace.shared.open(proxy)
+            }
+        }
+    }
+}
+
+// MARK: - 2. macOS Music Center (Apple Music Luminous Lyrics + LRCLIB)
+
+struct MacMusicCenterView: View {
+    @Bindable var coordinator: AppCoordinator
+    private let audio = AudioPlaybackController.shared
+    @State private var songs: [RemoteFileItem] = []
+    @State private var tab = 0
+    @State private var search = ""
+    private let audioExts: Set<String> = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "alac"]
+
+    private var filtered: [RemoteFileItem] {
+        search.isEmpty ? songs : songs.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Image(systemName: "music.note.list").font(.title2).foregroundStyle(Color.accentColor)
+                Text("音乐中心").font(.title2.weight(.bold))
+                Text("\(songs.count) 首歌曲").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
+                Spacer()
+                Toggle("LRCLIB 在线同步歌词", isOn: Binding(get: { audio.lrclibAutoFetchEnabled }, set: { audio.lrclibAutoFetchEnabled = $0 })).toggleStyle(.switch)
+                Picker("", selection: $tab) {
+                    Text("✨ 沉浸歌词").tag(0); Text("全部歌曲").tag(1); Text("📁 文件夹").tag(2)
+                }.pickerStyle(.segmented).frame(width: 270)
+                TextField("搜索歌曲…", text: $search).textFieldStyle(.roundedBorder).frame(width: 180)
+            }
+
+            if tab == 0 {
+                HStack(spacing: 28) {
+                    VStack(spacing: 14) {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(LinearGradient(colors: [.accentColor.opacity(0.6), .purple.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 240, height: 240)
+                            .overlay(Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.85)))
+                        Text(audio.currentEntry?.title ?? "从「全部歌曲」点选一首开始播放").font(.title3.weight(.bold)).lineLimit(2)
+                        Text(audio.lyricSourceLabel.isEmpty ? "支持本地 .lrc + LRCLIB 自动匹配" : audio.lyricSourceLabel).font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 16) {
+                            Button { audio.previous() } label: { Image(systemName: "backward.fill").font(.title3) }.buttonStyle(.bordered)
+                            Button { audio.togglePlayPause() } label: { Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill").font(.title2) }.buttonStyle(.borderedProminent)
+                            Button { audio.next(userInitiated: true) } label: { Image(systemName: "forward.fill").font(.title3) }.buttonStyle(.bordered)
+                        }
+                    }.frame(width: 300)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if audio.lyrics.isEmpty {
+                                Text("暂无同步歌词（播放歌曲后自动读取同目录 .lrc 或请求 LRCLIB）").foregroundStyle(.secondary).padding(.top, 40)
+                            } else {
+                                ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
+                                    Button { audio.seek(to: Double(line.timeMs) / 1000.0) } label: {
+                                        Text(line.text)
+                                            .font(idx == audio.activeLyricIndex ? .title2.weight(.bold) : .title3)
+                                            .foregroundStyle(idx == audio.activeLyricIndex ? .primary : .secondary.opacity(0.65))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }.padding(16)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            } else {
+                List(filtered) { item in
+                    HStack {
+                        Image(systemName: "music.note").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.medium))
+                            Text((item.path as NSString).deletingLastPathComponent).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(Formatters.byteCount(item.size)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        audio.playFromFolder(coordinator: coordinator, items: filtered, startItem: item)
+                        tab = 0
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+        .padding(20).padding(.bottom, 86)
+        .task {
+            guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
+            if let hits = try? await db.searchLocalIndex(siteID: site.id, parentPath: "/", keywords: "") {
+                songs = hits.filter { !$0.isDir && audioExts.contains(($0.name as NSString).pathExtension.lowercased()) }
+                if !audio.hasActiveTrack && !songs.isEmpty { tab = 1 }
+            }
+        }
+    }
+}
+
+// MARK: - 3. macOS Books & Comics Center (Apple Books Liquid Glass + WKWebView Reader)
+
+private struct MacBookWebView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> WKWebView {
+        let wv = WKWebView()
+        wv.load(URLRequest(url: url))
+        return wv
+    }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
+
+struct MacBooksCenterView: View {
+    @Bindable var coordinator: AppCoordinator
+    @State private var books: [RemoteFileItem] = []
+    @State private var search = ""
+    @State private var readerURL: URL?
+    @State private var readerTitle = ""
+    private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "cbz", "cbr"]
+
+    private var filtered: [RemoteFileItem] {
+        search.isEmpty ? books : books.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        ZStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Image(systemName: "books.vertical.fill").font(.title2).foregroundStyle(Color.accentColor)
+                        Text("图书与漫画中心").font(.title2.weight(.bold))
+                        Text("\(filtered.count) 本").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
+                        Spacer()
+                        TextField("搜索书名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
+                    }
+                    Text("共享全局目录索引 · 支持 EPUB / MOBI / AZW3 / PDF / TXT / CBZ 漫画阅读").font(.caption).foregroundStyle(.secondary)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 156, maximum: 190), spacing: 14)], spacing: 14) {
+                        ForEach(filtered) { item in
+                            let ext = (item.name as NSString).pathExtension.uppercased()
+                            Button { openBook(item) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(LinearGradient(colors: [Color.accentColor.opacity(0.65), Color.indigo.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        .frame(height: 180)
+                                        .overlay(VStack(alignment: .leading, spacing: 6) {
+                                            Text(ext).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.black.opacity(0.35), in: Capsule()).foregroundStyle(.white)
+                                            Spacer()
+                                            Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.bold)).foregroundStyle(.white).lineLimit(3)
+                                        }.padding(12), alignment: .leading)
+                                    Text((item.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
+                                    Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(8)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.padding(20).padding(.bottom, 86)
+            }
+
+            if let u = readerURL {
+                VStack(spacing: 0) {
+                    HStack {
+                        Button("← 返回书架") { readerURL = nil }.buttonStyle(.borderedProminent)
+                        Text(readerTitle).font(.headline).lineLimit(1)
+                        Spacer()
+                    }.padding(12).background(.ultraThinMaterial)
+                    MacBookWebView(url: u)
+                }.background(Color(nsColor: .windowBackgroundColor))
+            }
+        }
+        .task {
+            guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
+            if let hits = try? await db.searchLocalIndex(siteID: site.id, parentPath: "/", keywords: "") {
+                books = hits.filter { !$0.isDir && bookExts.contains(($0.name as NSString).pathExtension.lowercased()) }
+            }
+        }
+    }
+
+    private func openBook(_ item: RemoteFileItem) {
+        guard let site = coordinator.selectedSite, let client = coordinator.clients[site.id] else { return }
+        Task {
+            if let proxy = client.proxyStreamURL(for: item.path, sign: item.sign) {
+                readerTitle = (item.name as NSString).deletingPathExtension
+                readerURL = proxy
+            } else if let full = try? await client.getItem(path: item.path), let proxy = client.proxyStreamURL(for: full.path, sign: full.sign) {
+                readerTitle = (item.name as NSString).deletingPathExtension
+                readerURL = proxy
+            }
+        }
+    }
+}

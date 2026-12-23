@@ -286,13 +286,13 @@ struct MacCinemaCenterView: View {
 
     private func loadFromSharedIndex() async {
         guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-        if let hits = try? await db.searchLocalIndex(siteID: site.id, parentPath: "/", keywords: "") {
-            items = hits.filter { !$0.isDir && videoExts.contains(($0.name as NSString).pathExtension.lowercased()) }
+        if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: videoExts) {
+            items = hits
         }
     }
 
     private func scrapeAll() async {
-        guard let site = coordinator.selectedSite, let client = coordinator.clients[site.id] else { return }
+        guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
         isScraping = true
         defer { isScraping = false }
         let siteScopes = store.scopes.filter { $0.siteID == siteIDStr }
@@ -305,7 +305,7 @@ struct MacCinemaCenterView: View {
     }
 
     private func openVideo(_ item: RemoteFileItem) {
-        guard let site = coordinator.selectedSite, let client = coordinator.clients[site.id] else { return }
+        guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
         Task {
             if let proxy = client.proxyStreamURL(for: item.path, sign: item.sign) {
                 NSWorkspace.shared.open(proxy)
@@ -405,8 +405,8 @@ struct MacMusicCenterView: View {
         .padding(20).padding(.bottom, 86)
         .task {
             guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-            if let hits = try? await db.searchLocalIndex(siteID: site.id, parentPath: "/", keywords: "") {
-                songs = hits.filter { !$0.isDir && audioExts.contains(($0.name as NSString).pathExtension.lowercased()) }
+            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: audioExts) {
+                songs = hits
                 if !audio.hasActiveTrack && !songs.isEmpty { tab = 1 }
             }
         }
@@ -487,14 +487,14 @@ struct MacBooksCenterView: View {
         }
         .task {
             guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-            if let hits = try? await db.searchLocalIndex(siteID: site.id, parentPath: "/", keywords: "") {
-                books = hits.filter { !$0.isDir && bookExts.contains(($0.name as NSString).pathExtension.lowercased()) }
+            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: bookExts) {
+                books = hits
             }
         }
     }
 
     private func openBook(_ item: RemoteFileItem) {
-        guard let site = coordinator.selectedSite, let client = coordinator.clients[site.id] else { return }
+        guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
         Task {
             if let proxy = client.proxyStreamURL(for: item.path, sign: item.sign) {
                 readerTitle = (item.name as NSString).deletingPathExtension

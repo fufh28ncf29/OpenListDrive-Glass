@@ -900,6 +900,55 @@ public actor MetadataDatabase {
         return results
     }
 
+    /// Queries the existing global `dir_index_entries` table by lowercase file extensions — zero duplicate database.
+    public func queryIndexedFilesByExtensions(
+        siteID: UUID,
+        parentPath: String = "/",
+        extensions: Set<String>,
+        limit: Int = 5000
+    ) throws -> [RemoteFileItem] {
+        guard !extensions.isEmpty else { return [] }
+        let normParent = OpenListPath.normalize(parentPath)
+        let stmt: OpaquePointer
+        if normParent == "/" {
+            stmt = try prepare("""
+                SELECT remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, dir_path
+                FROM dir_index_entries
+                WHERE site_id = ?1 AND is_dir = 0
+                ORDER BY modified DESC, name COLLATE NOCASE ASC
+                LIMIT ?2;
+            """)
+            bindText(stmt, 1, siteID.uuidString)
+            sqlite3_bind_int(stmt, 2, Int32(limit * 4))
+        } else {
+            stmt = try prepare("""
+                SELECT remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, dir_path
+                FROM dir_index_entries
+                WHERE site_id = ?1 AND is_dir = 0 AND (dir_path = ?2 OR dir_path LIKE ?3)
+                ORDER BY modified DESC, name COLLATE NOCASE ASC
+                LIMIT ?4;
+            """)
+            bindText(stmt, 1, siteID.uuidString)
+            bindText(stmt, 2, normParent)
+            bindText(stmt, 3, normParent + "/%")
+            sqlite3_bind_int(stmt, 4, Int32(limit * 4))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var results: [RemoteFileItem] = []
+        results.reserveCapacity(min(limit, 256))
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let item = readDirIndexEntry(stmt) {
+                let ext = (item.name as NSString).pathExtension.lowercased()
+                if extensions.contains(ext) {
+                    results.append(item)
+                    if results.count >= limit { break }
+                }
+            }
+        }
+        return results
+    }
+
     /// Zero-network-call lookup of a folder's poster/cover image from the local SQLite directory index.
     /// Avoids turning top-level cloud drive root folders (e.g. `/夸克`, `/tianyi2`) into unrelated promo banners
     /// unless an explicit `poster`/`folder`/`cover` image exists.

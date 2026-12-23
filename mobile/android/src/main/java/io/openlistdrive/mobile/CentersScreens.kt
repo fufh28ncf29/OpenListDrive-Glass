@@ -238,7 +238,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(cur?.displayTitle ?: "从「全部歌曲」点选一首歌开始播放", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(cur?.title ?: "从「全部歌曲」点选一首歌开始播放", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (audioController.lyricSourceLabel.isNotBlank()) {
                     Text(audioController.lyricSourceLabel, color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
                 }

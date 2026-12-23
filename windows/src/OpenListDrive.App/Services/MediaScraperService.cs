@@ -216,7 +216,7 @@ public sealed class MediaScraperService
     {
         try
         {
-            var item = await client.GetItemAsync(nfoPath, ct);
+            var item = await client.GetItemAsync(nfoPath, ct: ct);
             var proxyUri = App.Coordinator.MediaStreamProxy.RegisterPlaybackUri(client, item);
             var xml = await _http.GetStringAsync(proxyUri, ct);
             if (string.IsNullOrWhiteSpace(xml) || !xml.Contains('<')) return null;

@@ -126,7 +126,7 @@ public sealed partial class MusicPage : Page
         if (client is null) return;
 
         var visible = (SongsList.ItemsSource as IEnumerable<MusicSongRowVm>)?.Select(s => s.File).ToList() ?? _allSongs.Select(s => s.File).ToList();
-        _audio.PlayFromFolder(client, song.FolderName, visible, song.File);
+        _audio.PlayFromFolder(site!.Id, client, visible, song.File);
         SwitchTab("immersive");
         SyncNowPlayingUi();
     }
@@ -206,7 +206,7 @@ public sealed partial class MusicPage : Page
                         Foreground = new SolidColorBrush(active ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(120, 255, 255, 255)),
                         Tag = line.TimeMs
                     };
-                    btn.Click += (s, _) => { if ((s as Button)?.Tag is long ms) _audio.SeekTo(TimeSpan.FromMilliseconds(ms)); };
+                    btn.Click += (s, _) => { if ((s as Button)?.Tag is long ms) _audio.Seek(TimeSpan.FromMilliseconds(ms)); };
                     ImmersiveLyricsPanel.Children.Add(btn);
                 }
             }

@@ -605,18 +605,18 @@ struct DevicesAndNasView: View {
     private func refreshAria2() async {
         guard let site = selectedSite else { return }
         let tok = try? coordinator.credentialStore.load(for: site.id)?.token
-        if let tools = try? await nasClient.fetchOfflineDownloadTools(baseURL: site.baseURL, token: tok, targetPath: targetPath), !tools.isEmpty {
+        if let tools = try? await nasClient.fetchOfflineDownloadTools(baseURL: site.baseURLString, token: tok, targetPath: targetPath), !tools.isEmpty {
             availableTools = tools
             if !tools.contains(selectedTool) { selectedTool = tools[0] }
         }
-        aria2Tasks = await nasClient.fetchOfflineTasks(baseURL: site.baseURL, token: tok)
+        aria2Tasks = await nasClient.fetchOfflineTasks(baseURL: site.baseURLString, token: tok)
     }
 
     private func submitAria2() async {
         guard let site = selectedSite else { return }
         let tok = try? coordinator.credentialStore.load(for: site.id)?.token
         let lines = urlsInput.components(separatedBy: .newlines)
-        let res = await nasClient.submitOfflineDownload(serviceInstanceID: site.id.uuidString, baseURL: site.baseURL, token: tok, targetPath: targetPath, urls: lines, tool: selectedTool)
+        let res = await nasClient.submitOfflineDownload(serviceInstanceID: site.id.uuidString, baseURL: site.baseURLString, token: tok, targetPath: targetPath, urls: lines, tool: selectedTool)
         aria2Status = res.message
         if res.accepted {
             urlsInput = ""
@@ -630,7 +630,7 @@ struct DevicesAndNasView: View {
     private func operateAria2(_ task: OpenListOfflineTaskItem, action: String) async {
         guard let site = selectedSite else { return }
         let tok = try? coordinator.credentialStore.load(for: site.id)?.token
-        _ = await nasClient.operateOfflineTask(baseURL: site.baseURL, token: tok, isTransfer: task.isTransferStage, action: action, tid: task.id)
+        _ = await nasClient.operateOfflineTask(baseURL: site.baseURLString, token: tok, isTransfer: task.isTransferStage, action: action, tid: task.id)
         await refreshAria2()
     }
 

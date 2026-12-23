@@ -14,11 +14,7 @@
                      Message="1) 资源管理器云盘同步根目录（Cloud Files API）：已升级单连接流 + 2 MB 双缓冲水合流水线，支持在线占位符与按需下载；2) 独立虚拟磁盘盘符（O:/P:/Q:/R:/X:）：集成自动调优 rclone VFS + 官方 WinFsp 驱动，支持多线程流式读取、预读缓存、视频极速拖动与后台异步写回。系统会自动阻止同一目录被多套机制同时接管。" />
 
             <!-- Section 1: Cloud Files API Sync Roots -->
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="18">
+            <Border Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <StackPanel Spacing="8">
                         <StackPanel>
@@ -58,11 +54,7 @@
             </Border>
 
             <!-- Section 2: WinFsp Virtual Disk Mounts -->
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="18">
+            <Border Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <StackPanel Spacing="8">
                         <StackPanel>

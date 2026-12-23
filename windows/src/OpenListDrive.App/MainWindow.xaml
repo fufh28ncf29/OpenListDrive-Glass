@@ -6,14 +6,18 @@
     Title="OpenList Drive">
 
     <Window.SystemBackdrop>
-        <MicaBackdrop Kind="BaseAlt" />
+        <DesktopAcrylicBackdrop />
     </Window.SystemBackdrop>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+        <!-- Apple Liquid Glass subtle luminous ambient glow behind translucent panes -->
+        <Border Background="{ThemeResource LiquidGlassAmbientGlowBrush}" IsHitTestVisible="False" />
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
         <!-- Custom Fluent Title Bar -->
         <Grid x:Name="AppTitleBar" Height="44" Padding="16,0">
@@ -106,7 +110,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Button Content="在资源管理器中打开云盘" HorizontalAlignment="Stretch" Click="OpenInExplorer_Click" />
+                    <Button Content="在资源管理器中打开云盘" Style="{StaticResource LiquidGlassPillButtonStyle}" HorizontalAlignment="Stretch" Click="OpenInExplorer_Click" />
                 </StackPanel>
             </NavigationView.PaneFooter>
 
@@ -124,5 +128,6 @@
                     IsClosable="True" />
             </Grid>
         </NavigationView>
+        </Grid>
     </Grid>
 </Window>

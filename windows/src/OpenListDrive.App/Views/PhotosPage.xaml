@@ -188,8 +188,8 @@
                     </ListView>
                     <Grid x:Name="DateRail" Width="42" HorizontalAlignment="Right" Margin="0,12,10,12"
                           Visibility="Collapsed" SizeChanged="DateRailResized">
-                        <Border x:Name="DateHandle" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        <Border x:Name="DateHandle" Background="{ThemeResource LiquidGlassCapsuleBrush}"
+                                BorderBrush="{ThemeResource LiquidGlassSpecularBorderBrush}" BorderThickness="1"
                                 CornerRadius="20" Width="36" Height="44" VerticalAlignment="Top" ManipulationMode="TranslateY"
                                 ManipulationStarted="DateDragStart" ManipulationDelta="DateDrag" ManipulationCompleted="DateDragEnd"
                                 ToolTipService.ToolTip="上下拖动浏览时间轴">
@@ -200,7 +200,7 @@
                         </Border>
                     </Grid>
                     <Border x:Name="DatePill" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="14,8" CornerRadius="18"
+                            Style="{StaticResource LiquidGlassCapsuleStyle}" Padding="14,8" CornerRadius="18"
                             IsHitTestVisible="False">
                         <TextBlock x:Name="DateLabel" FontWeight="SemiBold" />
                     </Border>
@@ -208,8 +208,8 @@
             </Border>
         </Grid>
 
-        <!-- Full-Window Dark Theater Lightbox Overlay (Continuous Zoom + EXIF/GPS Inspector + Video Playback) -->
-        <Grid x:Name="LightboxOverlay" Visibility="Collapsed" Background="#F20A0A0C">
+        <!-- Full-Window Apple Liquid Glass Dark Theater Lightbox Overlay (Dead-Center Zoom + EXIF Inspector + Video Playback) -->
+        <Grid x:Name="LightboxOverlay" Visibility="Collapsed" Background="#EB090B10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -220,76 +220,86 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Grid.ColumnSpan="2" Padding="12,8" ColumnSpacing="8" Background="#CC141418">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Border Background="#2EFFFFFF" CornerRadius="13" Padding="9,4" VerticalAlignment="Center">
-                    <TextBlock x:Name="LightboxCounterText" Foreground="White" FontSize="12" FontWeight="SemiBold" />
-                </Border>
-                <TextBlock Grid.Column="1" x:Name="LightboxTitleText" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" x:Name="ZoomOutBtn" Click="ZoomOut_Click" Background="#2BFFFFFF" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="缩小 (-)">
-                        <FontIcon Glyph="&#xE71F;" FontSize="13" />
+            <!-- Floating Liquid Glass Capsule Toolbar -->
+            <Border Grid.Row="0" Grid.ColumnSpan="2" Margin="16,12,16,8" Padding="14,8"
+                    CornerRadius="22" Background="#BF161C28"
+                    BorderBrush="{StaticResource LiquidGlassDarkSpecularBorderBrush}" BorderThickness="1">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Background="#2BFFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="14" Padding="10,4" VerticalAlignment="Center">
+                        <TextBlock x:Name="LightboxCounterText" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                    </Border>
+                    <TextBlock Grid.Column="1" x:Name="LightboxTitleText" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Height="34" MinHeight="34" Padding="10,0" CornerRadius="17" VerticalContentAlignment="Center" x:Name="ZoomOutBtn" Click="ZoomOut_Click" Background="#24FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1" ToolTipService.ToolTip="缩小 (-)">
+                            <FontIcon Glyph="&#xE71F;" FontSize="13" />
+                        </Button>
+                        <Button Height="34" MinHeight="34" Padding="12,0" CornerRadius="17" VerticalContentAlignment="Center" x:Name="ZoomResetBtn" Click="ZoomReset_Click" Content="适应" Background="#24FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1" MinWidth="56" ToolTipService.ToolTip="重置缩放 (0)" />
+                        <Button Height="34" MinHeight="34" Padding="10,0" CornerRadius="17" VerticalContentAlignment="Center" x:Name="ZoomInBtn" Click="ZoomIn_Click" Background="#24FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1" ToolTipService.ToolTip="放大 (+)">
+                            <FontIcon Glyph="&#xE8A3;" FontSize="13" />
+                        </Button>
+                        <Button Height="34" MinHeight="34" Padding="10,0" CornerRadius="17" VerticalContentAlignment="Center" x:Name="PlayVideoBtn" Visibility="Collapsed" Click="LightboxPlayVideo_Click" Style="{ThemeResource AccentButtonStyle}" ToolTipService.ToolTip="立即播放视频" AutomationProperties.Name="立即播放视频">
+                            <FontIcon Glyph="&#xE768;" FontSize="13" />
+                        </Button>
+                        <Button Height="34" MinHeight="34" Padding="10,0" CornerRadius="17" VerticalContentAlignment="Center" x:Name="FavBtn" Click="LightboxFav_Click" Background="#24FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1" ToolTipService.ToolTip="收藏">
+                            <FontIcon x:Name="FavIcon" Glyph="&#xEB51;" FontSize="13" />
+                        </Button>
+                        <Button Height="34" MinHeight="34" Padding="10,0" CornerRadius="17" VerticalContentAlignment="Center" Click="LightboxDownload_Click" Background="#24FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1" ToolTipService.ToolTip="下载原文件" AutomationProperties.Name="下载原文件">
+                            <FontIcon Glyph="&#xE896;" FontSize="13" />
+                        </Button>
+                        <Button Height="34" MinHeight="34" Padding="10,0" CornerRadius="17" VerticalContentAlignment="Center" Click="ToggleInspector_Click" Background="#24FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1" ToolTipService.ToolTip="EXIF 信息">
+                            <FontIcon Glyph="&#xE946;" FontSize="13" />
+                        </Button>
+                    </StackPanel>
+                    <Button Grid.Column="3" Click="CloseLightbox_Click" Width="34" Height="34" CornerRadius="17" Padding="0" VerticalAlignment="Center"
+                            Background="#2EFFFFFF" Foreground="White" BorderBrush="#38FFFFFF" BorderThickness="1" ToolTipService.ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭">
+                        <FontIcon Glyph="&#xE711;" FontSize="13" />
                     </Button>
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" x:Name="ZoomResetBtn" Click="ZoomReset_Click" Content="适应" Background="#2BFFFFFF" Foreground="White" BorderThickness="0" MinWidth="54" ToolTipService.ToolTip="重置缩放 (0)" />
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" x:Name="ZoomInBtn" Click="ZoomIn_Click" Background="#2BFFFFFF" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="放大 (+)">
-                        <FontIcon Glyph="&#xE8A3;" FontSize="13" />
-                    </Button>
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" x:Name="PlayVideoBtn" Visibility="Collapsed" Click="LightboxPlayVideo_Click" Style="{ThemeResource AccentButtonStyle}" ToolTipService.ToolTip="立即播放视频" AutomationProperties.Name="立即播放视频">
-                        <FontIcon Glyph="&#xE768;" FontSize="13" />
-                    </Button>
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" x:Name="FavBtn" Click="LightboxFav_Click" Background="#2BFFFFFF" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="收藏">
-                        <FontIcon x:Name="FavIcon" Glyph="&#xEB51;" FontSize="13" />
-                    </Button>
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" Click="LightboxDownload_Click" Background="#2BFFFFFF" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="下载原文件" AutomationProperties.Name="下载原文件">
-                        <FontIcon Glyph="&#xE896;" FontSize="13" />
-                    </Button>
-                    <Button Height="34" MinHeight="34" Padding="10,0" VerticalContentAlignment="Center" Click="ToggleInspector_Click" Background="#2BFFFFFF" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="EXIF 信息">
-                        <FontIcon Glyph="&#xE946;" FontSize="13" />
-                    </Button>
-                </StackPanel>
-                <Button Grid.Column="3" Click="CloseLightbox_Click" Width="36" Height="34" Padding="0" VerticalAlignment="Center"
-                        Background="#2BFFFFFF" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭">
-                    <FontIcon Glyph="&#xE711;" FontSize="14" />
-                </Button>
-            </Grid>
+                </Grid>
+            </Border>
 
-            <!-- Zoomable Image Stage -->
+            <!-- Dead-Center Zoomable Image Stage -->
             <Grid Grid.Row="1">
                 <ScrollViewer x:Name="LightboxZoomViewer" SizeChanged="FitPhoto"
                               ZoomMode="Enabled"
                               MinZoomFactor="1.0"
                               MaxZoomFactor="6.0"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center"
                               HorizontalScrollMode="Enabled"
                               VerticalScrollMode="Enabled"
                               HorizontalScrollBarVisibility="Auto"
                               VerticalScrollBarVisibility="Auto"
                               ViewChanged="LightboxZoomViewer_ViewChanged"
                               DoubleTapped="LightboxZoomViewer_DoubleTapped">
-                    <Image x:Name="LightboxImage" Width="1" Height="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Grid x:Name="LightboxStage" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Image x:Name="LightboxImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                 </ScrollViewer>
 
                 <ProgressRing x:Name="LightboxLoadingRing" IsActive="False" Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center" />
 
-                <Button x:Name="LightboxPrevBtn" Click="LightboxPrev_Click" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,0,0"
-                        Width="42" Height="42" CornerRadius="21" Background="#80000000" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="上一张 (←)">
+                <Button x:Name="LightboxPrevBtn" Click="LightboxPrev_Click" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="18,0,0,0"
+                        Width="44" Height="44" CornerRadius="22" Background="#99181E2B" Foreground="White" BorderBrush="#40FFFFFF" BorderThickness="1" ToolTipService.ToolTip="上一张 (←)">
                     <FontIcon Glyph="&#xE76B;" FontSize="16" />
                 </Button>
-                <Button x:Name="LightboxNextBtn" Click="LightboxNext_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"
-                        Width="42" Height="42" CornerRadius="21" Background="#80000000" Foreground="White" BorderThickness="0" ToolTipService.ToolTip="下一张 (→)">
+                <Button x:Name="LightboxNextBtn" Click="LightboxNext_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0"
+                        Width="44" Height="44" CornerRadius="22" Background="#99181E2B" Foreground="White" BorderBrush="#40FFFFFF" BorderThickness="1" ToolTipService.ToolTip="下一张 (→)">
                     <FontIcon Glyph="&#xE76C;" FontSize="16" />
                 </Button>
             </Grid>
 
-            <!-- Right-hand EXIF & GPS Inspector -->
-            <Border x:Name="InspectorPane" Visibility="Collapsed" Grid.Row="1" Grid.Column="1" Width="290"
-                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1,0,0,0"
+            <!-- Right-hand Frosted Glass EXIF & GPS Inspector -->
+            <Border x:Name="InspectorPane" Visibility="Collapsed" Grid.Row="1" Grid.Column="1" Width="290" Margin="0,0,14,14"
+                    CornerRadius="18"
+                    Background="{ThemeResource LiquidGlassCardBrush}"
+                    BorderBrush="{ThemeResource LiquidGlassSpecularBorderBrush}"
+                    BorderThickness="1"
                     Padding="16">
                 <ScrollViewer>
                     <StackPanel Spacing="12">

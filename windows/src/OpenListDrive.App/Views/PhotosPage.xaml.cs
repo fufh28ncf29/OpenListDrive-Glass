@@ -210,10 +210,15 @@ public sealed partial class PhotosPage : Page
     }
 
     private void FitPhoto(object sender, SizeChangedEventArgs e)
+        => FitLightboxStageToViewport(e.NewSize.Width, e.NewSize.Height);
+
+    private void FitLightboxStageToViewport(double width, double height)
     {
-        if (LightboxImage == null || e.NewSize.Width <= 0 || e.NewSize.Height <= 0) return;
-        LightboxImage.Width = e.NewSize.Width;
-        LightboxImage.Height = e.NewSize.Height;
+        if (LightboxStage == null || LightboxImage == null || width <= 0 || height <= 0) return;
+        LightboxStage.Width = width;
+        LightboxStage.Height = height;
+        LightboxImage.MaxWidth = Math.Max(1, width - 32);
+        LightboxImage.MaxHeight = Math.Max(1, height - 24);
         LightboxZoomViewer.ChangeView(0, 0, 1f, true);
     }
 
@@ -528,6 +533,8 @@ public sealed partial class PhotosPage : Page
         }
 
         LightboxOverlay.Visibility = Visibility.Visible;
+        if (LightboxZoomViewer.ActualWidth > 0 && LightboxZoomViewer.ActualHeight > 0)
+            FitLightboxStageToViewport(LightboxZoomViewer.ActualWidth, LightboxZoomViewer.ActualHeight);
         _ = LoadLightboxCurrentAsync();
     }
 

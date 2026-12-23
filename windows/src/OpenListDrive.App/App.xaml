@@ -9,31 +9,52 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Apple Liquid Glass Design Tokens for WinUI 3 -->
+            <!-- Apple Liquid Glass Design System for WinUI 3 (aligned with macOS 26 / iOS 26 Liquid Glass tokens) -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="LiquidGlassCardBrush" Color="#B0161E2B" />
-                    <SolidColorBrush x:Key="LiquidGlassCapsuleBrush" Color="#BF1B2536" />
+                    <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#8C121722" />
+                    <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#8C121722" />
+                    <SolidColorBrush x:Key="LiquidGlassCardBrush" Color="#9E161E2B" />
+                    <SolidColorBrush x:Key="LiquidGlassCapsuleBrush" Color="#B81B2536" />
+                    <SolidColorBrush x:Key="LiquidGlassSurfaceSubtleBrush" Color="#70131926" />
                     <LinearGradientBrush x:Key="LiquidGlassSpecularBorderBrush" StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#47FFFFFF" Offset="0.0" />
-                        <GradientStop Color="#12FFFFFF" Offset="1.0" />
+                        <GradientStop Color="#4DFFFFFF" Offset="0.0" />
+                        <GradientStop Color="#14FFFFFF" Offset="1.0" />
+                    </LinearGradientBrush>
+                    <LinearGradientBrush x:Key="LiquidGlassAmbientGlowBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#220A84FF" Offset="0.0" />
+                        <GradientStop Color="#1238BDF8" Offset="0.5" />
+                        <GradientStop Color="#1A5E5CE6" Offset="1.0" />
                     </LinearGradientBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="LiquidGlassCardBrush" Color="#CCFFFFFF" />
+                    <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#A6F6F9FF" />
+                    <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#A6F6F9FF" />
+                    <SolidColorBrush x:Key="LiquidGlassCardBrush" Color="#C8FFFFFF" />
                     <SolidColorBrush x:Key="LiquidGlassCapsuleBrush" Color="#D9FFFFFF" />
+                    <SolidColorBrush x:Key="LiquidGlassSurfaceSubtleBrush" Color="#88FFFFFF" />
                     <LinearGradientBrush x:Key="LiquidGlassSpecularBorderBrush" StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#88FFFFFF" Offset="0.0" />
-                        <GradientStop Color="#24FFFFFF" Offset="1.0" />
+                        <GradientStop Color="#99FFFFFF" Offset="0.0" />
+                        <GradientStop Color="#2EFFFFFF" Offset="1.0" />
+                    </LinearGradientBrush>
+                    <LinearGradientBrush x:Key="LiquidGlassAmbientGlowBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#1C0A84FF" Offset="0.0" />
+                        <GradientStop Color="#1438BDF8" Offset="0.5" />
+                        <GradientStop Color="#165E5CE6" Offset="1.0" />
                     </LinearGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+
+            <LinearGradientBrush x:Key="LiquidGlassDarkSpecularBorderBrush" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#52FFFFFF" Offset="0.0" />
+                <GradientStop Color="#14FFFFFF" Offset="1.0" />
+            </LinearGradientBrush>
 
             <Style x:Key="LiquidGlassCardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource LiquidGlassCardBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource LiquidGlassSpecularBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="CornerRadius" Value="18" />
                 <Setter Property="Padding" Value="18" />
             </Style>
 
@@ -41,8 +62,16 @@
                 <Setter Property="Background" Value="{ThemeResource LiquidGlassCapsuleBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource LiquidGlassSpecularBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Padding" Value="10,3" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="Padding" Value="10,4" />
+            </Style>
+
+            <Style x:Key="LiquidGlassPillButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource LiquidGlassCapsuleBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource LiquidGlassSpecularBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="18" />
+                <Setter Property="Padding" Value="14,7" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

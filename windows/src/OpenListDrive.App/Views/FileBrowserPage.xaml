@@ -40,11 +40,7 @@
             </StackPanel>
 
             <Border Grid.Column="1"
-                    Background="{ThemeResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10,4"
+                    Style="{StaticResource LiquidGlassCapsuleStyle}"
                     VerticalAlignment="Center">
                 <TextBlock x:Name="CurrentPathText" Text="/" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             </Border>

@@ -102,12 +102,24 @@ public sealed class NasDeviceStore
         catch { return ""; }
     }
 
+    public static string NormalizeUrl(string raw, bool preferHttps = false)
+    {
+        var s = (raw ?? "").Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(s)) return "";
+        if (!s.Contains("://", StringComparison.Ordinal))
+            s = (preferHttps ? "https://" : "http://") + s;
+        return s;
+    }
+
     public static List<NasEndpointConfig> BuildEndpoints(string prefix, string lan, string ts, string pub = "")
     {
         var list = new List<NasEndpointConfig>();
-        if (!string.IsNullOrWhiteSpace(lan)) list.Add(new NasEndpointConfig($"{prefix}-lan", NasEndpointKind.Lan, lan.Trim()));
-        if (!string.IsNullOrWhiteSpace(ts)) list.Add(new NasEndpointConfig($"{prefix}-ts", NasEndpointKind.Tailscale, ts.Trim()));
-        if (!string.IsNullOrWhiteSpace(pub)) list.Add(new NasEndpointConfig($"{prefix}-pub", NasEndpointKind.PublicHttps, pub.Trim()));
+        var nLan = NormalizeUrl(lan);
+        var nTs = NormalizeUrl(ts);
+        var nPub = NormalizeUrl(pub, preferHttps: true);
+        if (!string.IsNullOrWhiteSpace(nLan)) list.Add(new NasEndpointConfig($"{prefix}-lan", NasEndpointKind.Lan, nLan));
+        if (!string.IsNullOrWhiteSpace(nTs)) list.Add(new NasEndpointConfig($"{prefix}-ts", NasEndpointKind.Tailscale, nTs));
+        if (!string.IsNullOrWhiteSpace(nPub)) list.Add(new NasEndpointConfig($"{prefix}-pub", NasEndpointKind.PublicHttps, nPub));
         return list;
     }
 

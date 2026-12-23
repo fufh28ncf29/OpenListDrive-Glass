@@ -388,32 +388,58 @@ public sealed class NasMultiServiceClient : IDisposable
     public static string QbPausePath(string webApiVersion) => QbUsesV5Actions(webApiVersion) ? "/api/v2/torrents/stop" : "/api/v2/torrents/pause";
     public static string QbResumePath(string webApiVersion) => QbUsesV5Actions(webApiVersion) ? "/api/v2/torrents/start" : "/api/v2/torrents/resume";
 
-    private HttpClient CreateQbClient(CookieContainer cookies)
+    private HttpClient CreateQbClient(CookieContainer cookies, string? normBase = null)
     {
         var handler = new HttpClientHandler
         {
             CookieContainer = cookies,
             UseCookies = true,
-            AllowAutoRedirect = false
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
         };
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        if (!string.IsNullOrWhiteSpace(normBase))
+        {
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", normBase + "/");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Origin", normBase);
+        }
+        return client;
     }
 
     public async Task<(bool Ok, string AppVersion, string WebApiVersion, string Message)> LoginQbittorrentAsync(
         string baseUrl, string username, string password, CancellationToken ct = default)
     {
-        var normBase = baseUrl.TrimEnd('/');
+        var normBase = baseUrl.Trim().TrimEnd('/');
+        if (!normBase.Contains("://", StringComparison.Ordinal)) normBase = "http://" + normBase;
         var cookies = new CookieContainer();
-        using var client = CreateQbClient(cookies);
+        using var client = CreateQbClient(cookies, normBase);
         try
         {
+            // Step 1: Support LAN subnet auth bypass (no password required, e.g. http://192.168.0.2:8080)!
+            using (var directResp = await client.GetAsync($"{normBase}/api/v2/app/webapiVersion", ct))
+            {
+                if (directResp.IsSuccessStatusCode)
+                {
+                    var directApiVer = (await directResp.Content.ReadAsStringAsync(ct)).Trim();
+                    if (!string.IsNullOrWhiteSpace(directApiVer) && !directApiVer.Contains('<') && directApiVer.Length <= 24)
+                    {
+                        var directAppVer = "";
+                        try { directAppVer = (await client.GetStringAsync($"{normBase}/api/v2/app/version", ct)).Trim(); } catch { }
+                        _qbSessions[normBase] = (cookies, directApiVer);
+                        return (true, directAppVer, directApiVer, $"已免密直连 qBittorrent {directAppVer} (WebAPI {directApiVer})");
+                    }
+                }
+            }
+
+            // Step 2: Auth required -> login with credentials + Referer/Origin headers
             var form = new FormUrlEncodedContent(new Dictionary<string, string>
             {
-                ["username"] = username,
-                ["password"] = password
+                ["username"] = username ?? "",
+                ["password"] = password ?? ""
             });
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{normBase}/api/v2/auth/login") { Content = form };
             req.Headers.TryAddWithoutValidation("Referer", normBase + "/");
+            req.Headers.TryAddWithoutValidation("Origin", normBase);
             using var resp = await client.SendAsync(req, ct);
             var txt = (await resp.Content.ReadAsStringAsync(ct)).Trim();
             if (!resp.IsSuccessStatusCode || !txt.Equals("Ok.", StringComparison.OrdinalIgnoreCase))
@@ -432,9 +458,10 @@ public sealed class NasMultiServiceClient : IDisposable
 
     public async Task<IReadOnlyList<QbTorrentItem>> FetchQbTorrentsAsync(string baseUrl, string? category = null, CancellationToken ct = default)
     {
-        var normBase = baseUrl.TrimEnd('/');
-        if (!_qbSessions.TryGetValue(normBase, out var sess)) return Array.Empty<QbTorrentItem>();
-        using var client = CreateQbClient(sess.Cookies);
+        var normBase = baseUrl.Trim().TrimEnd('/');
+        if (!normBase.Contains("://", StringComparison.Ordinal)) normBase = "http://" + normBase;
+        var cookies = _qbSessions.TryGetValue(normBase, out var sess) ? sess.Cookies : new CookieContainer();
+        using var client = CreateQbClient(cookies, normBase);
         var url = $"{normBase}/api/v2/torrents/info" + (string.IsNullOrWhiteSpace(category) ? "" : $"?category={Uri.EscapeDataString(category)}");
         var json = await client.GetStringAsync(url, ct);
         using var doc = JsonDocument.Parse(json);
@@ -459,11 +486,18 @@ public sealed class NasMultiServiceClient : IDisposable
         return list;
     }
 
+    private static string NormalizeQbBase(string baseUrl)
+    {
+        var s = (baseUrl ?? "").Trim().TrimEnd('/');
+        if (!s.Contains("://", StringComparison.Ordinal)) s = "http://" + s;
+        return s;
+    }
+
     public async Task<bool> AddQbMagnetOrUrlsAsync(string baseUrl, string urlsNewlineSeparated, string? category = null, string? savePath = null, CancellationToken ct = default)
     {
-        var normBase = baseUrl.TrimEnd('/');
-        if (!_qbSessions.TryGetValue(normBase, out var sess)) return false;
-        using var client = CreateQbClient(sess.Cookies);
+        var normBase = NormalizeQbBase(baseUrl);
+        var cookies = _qbSessions.TryGetValue(normBase, out var sess) ? sess.Cookies : new CookieContainer();
+        using var client = CreateQbClient(cookies, normBase);
         using var content = new MultipartFormDataContent();
         content.Add(new StringContent(urlsNewlineSeparated), "urls");
         if (!string.IsNullOrWhiteSpace(category)) content.Add(new StringContent(category), "category");
@@ -474,9 +508,10 @@ public sealed class NasMultiServiceClient : IDisposable
 
     public async Task<bool> AddQbTorrentFileAsync(string baseUrl, string localTorrentPath, string? category = null, CancellationToken ct = default)
     {
-        var normBase = baseUrl.TrimEnd('/');
-        if (!_qbSessions.TryGetValue(normBase, out var sess) || !File.Exists(localTorrentPath)) return false;
-        using var client = CreateQbClient(sess.Cookies);
+        var normBase = NormalizeQbBase(baseUrl);
+        if (!File.Exists(localTorrentPath)) return false;
+        var cookies = _qbSessions.TryGetValue(normBase, out var sess) ? sess.Cookies : new CookieContainer();
+        using var client = CreateQbClient(cookies, normBase);
         using var content = new MultipartFormDataContent();
         var bytes = await File.ReadAllBytesAsync(localTorrentPath, ct);
         var fileContent = new ByteArrayContent(bytes);
@@ -497,9 +532,10 @@ public sealed class NasMultiServiceClient : IDisposable
     {
         if (deleteFiles && !explicitlyConfirmed)
             throw new InvalidOperationException("删除本地数据必须经过用户单独勾选并二次确认");
-        var normBase = baseUrl.TrimEnd('/');
-        if (!_qbSessions.TryGetValue(normBase, out var sess) || hashes.Count == 0) return false;
-        using var client = CreateQbClient(sess.Cookies);
+        var normBase = NormalizeQbBase(baseUrl);
+        if (hashes.Count == 0) return false;
+        var cookies = _qbSessions.TryGetValue(normBase, out var sess) ? sess.Cookies : new CookieContainer();
+        using var client = CreateQbClient(cookies, normBase);
         var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["hashes"] = string.Join('|', hashes),
@@ -511,11 +547,12 @@ public sealed class NasMultiServiceClient : IDisposable
 
     private async Task<bool> PostQbHashActionAsync(string baseUrl, IReadOnlyList<string> hashes, Func<string, string> pathResolver, CancellationToken ct)
     {
-        var normBase = baseUrl.TrimEnd('/');
-        if (!_qbSessions.TryGetValue(normBase, out var sess) || hashes.Count == 0) return false;
-        using var client = CreateQbClient(sess.Cookies);
+        var normBase = NormalizeQbBase(baseUrl);
+        if (hashes.Count == 0) return false;
+        var (cookies, apiVer) = _qbSessions.TryGetValue(normBase, out var sess) ? sess : (new CookieContainer(), "2.11.0");
+        using var client = CreateQbClient(cookies, normBase);
         var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["hashes"] = string.Join('|', hashes) });
-        using var resp = await client.PostAsync(normBase + pathResolver(sess.WebApiVersion), form, ct);
+        using var resp = await client.PostAsync(normBase + pathResolver(apiVer), form, ct);
         return resp.IsSuccessStatusCode;
     }
 

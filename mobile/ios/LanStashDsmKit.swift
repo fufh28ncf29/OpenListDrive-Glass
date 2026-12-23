@@ -41,6 +41,8 @@ struct MobileLanStashPhoto: Identifiable, Hashable {
 }
 
 actor MobileLanStashDsmClient {
+    static let shared = MobileLanStashDsmClient()
+
     private let session: URLSession
     private var caps: [String: (path: String, minV: Int, maxV: Int, jsonFmt: Bool)] = [:]
     private(set) var baseURL: String = ""
@@ -253,9 +255,12 @@ actor MobileLanStashDsmClient {
     }
 
     func fetchLogs() async throws -> [MobileLanStashDockerLog] {
-        let d = try await call("SYNO.Docker.Log", method: "list", ver: 1, params: [
-            "action": "load", "offset": "0", "limit": "80", "sort_by": "time", "sort_dir": "DESC",
-            "loglevel": "", "filter_content": "", "datefrom": "0", "dateto": "0"
+        let api = "SYNO.Docker.Log"
+        let d = try await call(api, method: "list", ver: 1, params: [
+            "action": enc(api, "load"), "offset": "0", "limit": "80",
+            "sort_by": enc(api, "time"), "sort_dir": enc(api, "DESC"),
+            "loglevel": enc(api, ""), "filter_content": enc(api, ""),
+            "datefrom": "0", "dateto": "0"
         ])
         let arr = (d["logs"] ?? d["events"] ?? d["data"] ?? d["list"]) as? [[String: Any]] ?? []
         return arr.enumerated().map { i, o in

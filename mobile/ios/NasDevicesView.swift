@@ -226,12 +226,27 @@ actor MobileNasClient {
     }
 
     func loginQb(baseURL: String, user: String, pass: String) async -> (ok: Bool, msg: String) {
-        let base = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let base = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+        // Support qBittorrent LAN no-password auth bypass first!
+        if let vu = URL(string: "\(base)/api/v2/app/webapiVersion") {
+            var vr = URLRequest(url: vu)
+            vr.setValue("\(base)/", forHTTPHeaderField: "Referer")
+            vr.setValue(base, forHTTPHeaderField: "Origin")
+            if let (vd, resp) = try? await session.data(for: vr),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let apiVer = String(data: vd, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !apiVer.isEmpty, !apiVer.contains("<"), apiVer.count <= 24 {
+                qbApiVersionByBase[base] = apiVer
+                return (true, "已免密直连 qBittorrent (WebAPI \(apiVer))")
+            }
+        }
         guard let u = URL(string: "\(base)/api/v2/auth/login") else { return (false, "无效地址") }
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("\(base)/", forHTTPHeaderField: "Referer")
+        req.setValue(base, forHTTPHeaderField: "Origin")
         let uE = user.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? user
         let pE = pass.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? pass
         req.httpBody = "username=\(uE)&password=\(pE)".data(using: .utf8)
@@ -436,7 +451,7 @@ struct MobileNasDevicesView: View {
     @State private var tsStatus = "保留系统 Tailscale 客户端，优先局域网 → Tailscale"
 
     private let client = MobileNasClient()
-    private let dsmClient = MobileLanStashDsmClient()
+    private let dsmClient = MobileLanStashDsmClient.shared
     private static let storeKey = "mobile.nas.config.v1"
 
     private var remoteTargetSite: SiteConfig? {
@@ -488,6 +503,18 @@ struct MobileNasDevicesView: View {
                 Task {
                     await probeRoute()
                     await refreshAria2()
+                    await refreshDsm()
+                }
+            }
+            .onChange(of: tab) { _, next in
+                Task {
+                    if next == 1 { await refreshQb() }
+                    else if next == 2 { await refreshDsm() }
+                    else if next == 3 {
+                        if await dsmClient.sid.isEmpty { await refreshDsm() }
+                        fsItems = (try? await dsmClient.listFileStation(path: fsPath)) ?? []
+                        synoPhotos = (try? await dsmClient.listPhotos(shared: synoPhotosShared)) ?? []
+                    } else if next == 4 { await refreshTailscale() }
                 }
             }
             .sheet(isPresented: $showConfigSheet) {

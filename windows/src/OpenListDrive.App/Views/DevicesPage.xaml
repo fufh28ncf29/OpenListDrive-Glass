@@ -3,8 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <ScrollViewer Padding="22,16,22,96">
-        <StackPanel Spacing="16" MaxWidth="1220" HorizontalAlignment="Stretch">
+    <ScrollViewer x:Name="RootScroller" Padding="22,16,22,96" ViewChanged="RootScroller_ViewChanged">
+        <StackPanel Spacing="16" MaxWidth="1360" HorizontalAlignment="Stretch">
             <!-- Header & Device Selector -->
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -16,20 +16,23 @@
                         <FontIcon Glyph="&#xE977;" FontSize="22" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                         <TextBlock Text="设备与 NAS 多服务中心" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                         <Border Style="{StaticResource LiquidGlassCapsuleStyle}" VerticalAlignment="Center">
-                            <TextBlock x:Name="RouteStatusBadge" Text="未配置 NAS" FontSize="12" />
+                            <TextBlock x:Name="RouteStatusBadge" Text="自动连接中…" FontSize="12" />
+                        </Border>
+                        <Border Style="{StaticResource LiquidGlassCapsuleStyle}" VerticalAlignment="Center">
+                            <TextBlock x:Name="DsmLiveBadge" Text="DSM 待机" FontSize="12" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="本机 OpenList 独立运行 · 融合 LanStash 群晖 DSM 原生内核（QuickConnect / 存储 / Docker / File Station / Synology Photos）+ 远程 Aria2 + qBittorrent + Tailscale"
+                    <TextBlock Text="常态保持 NAS 长连接 · 融合 LanStash 群晖原生能力（QuickConnect / 存储 SMART / Docker 全操作 / File Station 媒体海报与 NFO 自动隐藏 / Synology Photos AI 人物与瀑布流）+ 远程 Aria2 + 免密 qBittorrent + Tailscale"
                                Opacity="0.72" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <ComboBox x:Name="DeviceCombo" MinWidth="160" Height="40" SelectionChanged="DeviceCombo_SelectionChanged" />
+                    <ComboBox x:Name="DeviceCombo" MinWidth="150" Height="40" SelectionChanged="DeviceCombo_SelectionChanged" />
                     <Button Content="配置 NAS" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="EditDevice_Click" />
-                    <Button Content="探测线路" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ProbeRoutes_Click" />
+                    <Button Content="重新探测" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ProbeRoutes_Click" />
                 </StackPanel>
             </Grid>
 
-            <!-- Touch-friendly 40px Liquid Glass Module Pills (幻X 2025 & Desktop) -->
+            <!-- Touch-friendly 40px Liquid Glass Module Pills -->
             <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button x:Name="TabAria2Btn" Content="远程 Aria2" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="SwitchSection_Click" Tag="aria2" />
@@ -75,7 +78,7 @@
                         <Button Grid.Column="2" Content="提交到 NAS 执行" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="SubmitAria2_Click" />
                     </Grid>
                     <TextBlock x:Name="Aria2StatusText" Opacity="0.8" TextWrapping="Wrap" />
-                    <ListView x:Name="Aria2TasksList" MaxHeight="320" SelectionMode="None">
+                    <ListView x:Name="Aria2TasksList" MaxHeight="340" SelectionMode="None">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Grid Padding="8,6" ColumnSpacing="10">
@@ -102,7 +105,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- 2. qBittorrent Native Control & Full WebUI Panel -->
+            <!-- 2. qBittorrent Native Control & Full WebUI Panel (Supports LAN No-Password Bypass!) -->
             <Border x:Name="QbPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="10">
@@ -113,10 +116,10 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="qBittorrent BT 下载与做种管理" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="QbVersionText" Text="未连接 qBittorrent" FontSize="12" Opacity="0.72" />
+                            <TextBlock Text="qBittorrent BT 下载与做种管理（支持局域网免密直连）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="QbVersionText" Text="自动连接 qBittorrent 中…" FontSize="12" Opacity="0.72" />
                         </StackPanel>
-                        <Button Grid.Column="1" Content="连接 / 刷新" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshQb_Click" />
+                        <Button Grid.Column="1" Content="刷新" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshQb_Click" />
                         <Button Grid.Column="2" Content="添加种子文件" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="AddQbTorrentFile_Click" />
                         <Button Grid.Column="3" Content="打开完整 WebUI" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="OpenQbWebUi_Click" />
                     </Grid>
@@ -130,14 +133,14 @@
                         <TextBox x:Name="QbCategoryBox" Grid.Column="1" PlaceholderText="分类（可选）" />
                         <Button Grid.Column="2" Content="添加到 qB" Height="40" CornerRadius="20" Click="AddQbMagnet_Click" />
                     </Grid>
-                    <ListView x:Name="QbTorrentsList" MaxHeight="360" SelectionMode="Single">
+                    <ListView x:Name="QbTorrentsList" MaxHeight="440" SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Grid Padding="8,6" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="120" />
-                                        <ColumnDefinition Width="180" />
+                                        <ColumnDefinition Width="190" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
@@ -168,11 +171,11 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="群晖 DSM 系统概览与存储管理（LanStash 内核 · 支持 QuickConnect）" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="DsmStatusText" Text="未登录 DSM（支持局域网 / Tailscale / QuickConnect 自动切换）" FontSize="12" Opacity="0.75" />
+                            <TextBlock Text="群晖 DSM 系统概览与存储管理（常态保活 · 支持 QuickConnect）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="DsmStatusText" Text="自动连接 DSM 中…" FontSize="12" Opacity="0.75" />
                         </StackPanel>
                         <TextBox x:Name="DsmOtpBox" Grid.Column="1" PlaceholderText="OTP 验证码（按需）" VerticalAlignment="Center" />
-                        <Button Grid.Column="2" Content="登录 / 刷新 DSM" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDsm_Click" />
+                        <Button Grid.Column="2" Content="强制刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDsm_Click" />
                     </Grid>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -182,7 +185,7 @@
                         <Border Padding="14" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
                             <StackPanel Spacing="6">
                                 <TextBlock Text="主机与实时负载" FontWeight="SemiBold" />
-                                <TextBlock x:Name="DsmSystemInfoText" Text="点击「登录 / 刷新 DSM」加载机型、DSM 版本、CPU、内存与网络吞吐" TextWrapping="Wrap" Opacity="0.86" />
+                                <TextBlock x:Name="DsmSystemInfoText" Text="正在读取群晖主机、CPU、内存与网络吞吐…" TextWrapping="Wrap" Opacity="0.86" />
                             </StackPanel>
                         </Border>
                         <Border Grid.Column="1" Padding="14" CornerRadius="14" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}">
@@ -201,7 +204,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- 4. LanStash Container Manager (Containers / Live Logs / Images / Networks / Projects) -->
+            <!-- 4. LanStash Full Interactive Container Manager -->
             <Border x:Name="DockerPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="10">
@@ -211,21 +214,42 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="Docker Container Manager（容器 · 日志 · 镜像 · 网络 · 项目）" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="DockerStatusText" Text="请先登录 DSM 或点击右侧刷新容器列表" FontSize="12" Opacity="0.75" />
+                            <TextBlock Text="Docker Container Manager（容器 / 镜像拉取与删除 / 网络增删 / Compose 控制 / 实时日志）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="DockerStatusText" Text="自动连接 Container Manager…" FontSize="12" Opacity="0.75" />
                         </StackPanel>
-                        <Button Grid.Column="1" Content="查看容器日志" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ShowDockerLogs_Click" />
-                        <Button Grid.Column="2" Content="刷新容器与镜像" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDocker_Click" />
+                        <Button Grid.Column="1" Content="全部日志" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ShowDockerLogs_Click" />
+                        <Button Grid.Column="2" Content="刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshDocker_Click" />
                     </Grid>
 
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Content="容器列表" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="containers" />
-                        <Button Content="镜像" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="images" />
-                        <Button Content="网络" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="networks" />
+                        <Button Content="镜像管理" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="images" />
+                        <Button Content="网络管理" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="networks" />
                         <Button Content="Compose 项目" Height="36" CornerRadius="18" Click="SwitchDockerSub_Click" Tag="projects" />
                     </StackPanel>
 
-                    <ListView x:Name="DsmContainersList" MaxHeight="380" SelectionMode="None">
+                    <!-- Image Pull / Registry Search Toolbar (visible on images sub-tab) -->
+                    <Grid x:Name="DockerImageToolbar" Visibility="Collapsed" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="120" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="DockerPullRepoBox" PlaceholderText="输入仓库名（如 linuxserver/qbittorrent 或 nginx）…" />
+                        <TextBox x:Name="DockerPullTagBox" Grid.Column="1" Text="latest" PlaceholderText="Tag" />
+                        <Button Grid.Column="2" Content="搜索仓库" Height="40" CornerRadius="20" Click="SearchDockerRegistry_Click" />
+                        <Button Grid.Column="3" Content="拉取镜像" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="PullDockerImage_Click" />
+                    </Grid>
+                    <ProgressBar x:Name="DockerPullProgress" Visibility="Collapsed" Maximum="100" Value="0" />
+
+                    <!-- Network Create Toolbar (visible on networks sub-tab) -->
+                    <StackPanel x:Name="DockerNetworkToolbar" Visibility="Collapsed" Orientation="Horizontal" Spacing="8">
+                        <Button Content="+ 创建 Bridge 网络" Height="38" CornerRadius="19" Style="{ThemeResource AccentButtonStyle}" Click="CreateDockerNetwork_Click" />
+                    </StackPanel>
+
+                    <!-- Containers List -->
+                    <ListView x:Name="DsmContainersList" MaxHeight="440" SelectionMode="None">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Grid Padding="8,6" ColumnSpacing="10">
@@ -243,17 +267,83 @@
                                         <Button Content="启动" Height="34" CornerRadius="17" Tag="{Binding}" Click="StartContainer_Click" />
                                         <Button Content="停止" Height="34" CornerRadius="17" Tag="{Binding}" Click="StopContainer_Click" />
                                         <Button Content="重启" Height="34" CornerRadius="17" Tag="{Binding}" Click="RestartContainer_Click" />
+                                        <Button Content="日志" Height="34" CornerRadius="17" Tag="{Binding}" Click="ContainerLogs_Click" />
+                                        <Button Content="删除" Height="34" CornerRadius="17" Tag="{Binding}" Click="DeleteContainer_Click" />
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
 
-                    <ListView x:Name="DsmDockerResourcesList" Visibility="Collapsed" MaxHeight="380" SelectionMode="None" />
+                    <!-- Interactive Images List -->
+                    <ListView x:Name="DsmImagesList" Visibility="Collapsed" MaxHeight="440" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="8,6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.7" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding SizeDisplay}" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                        <Button Content="更新/重拉" Height="34" CornerRadius="17" Tag="{Binding Raw}" Click="RepullImage_Click" />
+                                        <Button Content="删除" Height="34" CornerRadius="17" Tag="{Binding Raw}" Click="DeleteImage_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- Interactive Networks List -->
+                    <ListView x:Name="DsmNetworksList" Visibility="Collapsed" MaxHeight="440" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="8,6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.7" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="删除网络" Height="34" CornerRadius="17" Tag="{Binding Raw}" Click="DeleteNetwork_Click" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- Interactive Compose Projects List -->
+                    <ListView x:Name="DsmProjectsList" Visibility="Collapsed" MaxHeight="440" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="8,6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center" Opacity="0.78" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                        <Button Content="启动" Height="34" CornerRadius="17" Tag="{Binding}" Click="StartProject_Click" />
+                                        <Button Content="停止" Height="34" CornerRadius="17" Tag="{Binding}" Click="StopProject_Click" />
+                                        <Button Content="重启" Height="34" CornerRadius="17" Tag="{Binding}" Click="RestartProject_Click" />
+                                        <Button Content="构建" Height="34" CornerRadius="17" Tag="{Binding}" Click="BuildProject_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
                 </StackPanel>
             </Border>
 
-            <!-- 5. LanStash File Station Native Browser -->
+            <!-- 5. LanStash File Station (Reuses MediaSidecarMatcher NFO/Poster Auto-Hide + Grid/List + MediaGalleryDialog + mpv!) -->
             <Border x:Name="FileStationPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="8">
@@ -262,29 +352,79 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button Content="上级目录" Height="40" CornerRadius="20" Click="FsUp_Click" />
-                        <TextBlock x:Name="FsPathText" Grid.Column="1" Text="群晖共享文件夹根目录" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <Button Grid.Column="2" Content="新建文件夹" Height="40" CornerRadius="20" Click="FsMkdir_Click" />
-                        <Button Grid.Column="3" Content="刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="FsRefresh_Click" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="FsPathText" Text="群晖共享文件夹根目录" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="FsStatsText" Text="自动隐藏同名 .nfo / 海报 / 字幕，点击图片进全屏画廊、点击视频直连 mpv 播放" FontSize="11" Opacity="0.7" />
+                        </StackPanel>
+                        <ToggleButton x:Name="FsHideSidecarsToggle" Grid.Column="2" Content="隐藏 NFO/海报" IsChecked="True" Height="40" CornerRadius="20" Click="FsFilterChanged_Click" />
+                        <ToggleButton x:Name="FsGridToggle" Grid.Column="3" Content="海报网格" IsChecked="True" Height="40" CornerRadius="20" Click="FsViewMode_Click" />
+                        <Button Grid.Column="4" Content="新建文件夹" Height="40" CornerRadius="20" Click="FsMkdir_Click" />
+                        <Button Grid.Column="5" Content="刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="FsRefresh_Click" />
                     </Grid>
-                    <ListView x:Name="FileStationList" MaxHeight="420" IsItemClickEnabled="True" ItemClick="FileStationList_ItemClick">
+
+                    <!-- Poster / Thumbnail Grid View (Default!) -->
+                    <GridView x:Name="FileStationGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="FileStationItem_Click">
+                        <GridView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="178" Height="218" Margin="6" CornerRadius="14"
+                                        Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}"
+                                        BorderBrush="#22FFFFFF" BorderThickness="1">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="142" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border CornerRadius="14,14,0,0" Background="#16000000">
+                                            <Grid>
+                                                <FontIcon Glyph="{Binding Glyph}" FontSize="42" Opacity="0.65" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding FallbackIconVisibility}" />
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Border Visibility="{Binding BadgeVisibility}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
+                                                        Padding="6,2" CornerRadius="8" Background="#B0151A24">
+                                                    <TextBlock Text="{Binding TypeBadge}" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Row="1" Padding="10,6" Spacing="2">
+                                            <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.68" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+
+                    <!-- Detailed List View (with Rename / Delete / Download actions) -->
+                    <ListView x:Name="FileStationList" Visibility="Collapsed" MaxHeight="520" IsItemClickEnabled="True" ItemClick="FileStationItem_Click">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Grid Padding="8,6" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="100" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="{Binding Glyph}" FontSize="15" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Path}" FontSize="11" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                                    <Border Width="34" Height="34" CornerRadius="8" Background="#18FFFFFF">
+                                        <Grid>
+                                            <FontIcon Glyph="{Binding Glyph}" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding FallbackIconVisibility}" />
+                                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Path}" FontSize="11" Opacity="0.62" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12" />
-                                    <Button Grid.Column="3" Content="下载" Height="32" CornerRadius="16" Visibility="{Binding DownloadBtnVisibility}" Tag="{Binding Raw}" Click="FsDownload_Click" />
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
+                                        <Button Content="重命名" Height="32" CornerRadius="16" Visibility="{Binding FileActionVisibility}" Tag="{Binding Raw}" Click="FsRename_Click" />
+                                        <Button Content="下载" Height="32" CornerRadius="16" Visibility="{Binding DownloadBtnVisibility}" Tag="{Binding Raw}" Click="FsDownload_Click" />
+                                        <Button Content="删除" Height="32" CornerRadius="16" Visibility="{Binding FileActionVisibility}" Tag="{Binding Raw}" Click="FsDelete_Click" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -292,31 +432,111 @@
                 </StackPanel>
             </Border>
 
-            <!-- 6. LanStash Synology Photos Dual-Space Browser -->
+            <!-- 6. LanStash Synology Photos (Real Thumbnails + AI People/Face Recognition + Places + Concepts + Albums + Infinite Pagination + MediaGalleryDialog!) -->
             <Border x:Name="SynoPhotosPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="190" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="Synology Photos 双空间相册（只读浏览 · 保留 OpenList 加密相册独立）" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="SynoPhotosStatusText" Text="点击刷新加载群晖个人空间与共享空间照片" FontSize="12" Opacity="0.75" />
+                            <TextBlock Text="Synology Photos（AI 人物识别 · 地点 · 主题 · 相册 · 无限滚动缩略图瀑布流）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="SynoPhotosStatusText" Text="自动连接 Synology Photos…" FontSize="12" Opacity="0.75" />
                         </StackPanel>
-                        <ComboBox x:Name="SynoPhotoSpaceCombo" Grid.Column="1" SelectedIndex="0" Height="40" SelectionChanged="SynoPhotosFilter_Changed">
+                        <TextBox x:Name="SynoPhotoSearchBox" Grid.Column="1" PlaceholderText="搜索照片/人物/地点…" VerticalAlignment="Center" KeyDown="SynoPhotoSearchBox_KeyDown" />
+                        <ComboBox x:Name="SynoPhotoSpaceCombo" Grid.Column="2" SelectedIndex="0" Height="40" SelectionChanged="SynoPhotosSpace_Changed">
                             <ComboBoxItem Content="个人空间" />
                             <ComboBoxItem Content="共享空间" />
                         </ComboBox>
-                        <ComboBox x:Name="SynoPhotoViewCombo" Grid.Column="2" SelectedIndex="0" Height="40" SelectionChanged="SynoPhotosFilter_Changed">
-                            <ComboBoxItem Content="时间线" />
-                            <ComboBoxItem Content="相册" />
-                        </ComboBox>
-                        <Button Grid.Column="3" Content="刷新相册" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshSynoPhotos_Click" />
+                        <Button Grid.Column="3" Content="刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshSynoPhotos_Click" />
                     </Grid>
-                    <ListView x:Name="SynoPhotosList" MaxHeight="420" SelectionMode="None" />
+
+                    <!-- Category Sub-Tabs & Active Filter Chip -->
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="时间线瀑布流" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="timeline" />
+                        <Button Content="👤 人物 (AI 人脸)" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="people" />
+                        <Button Content="📍 地点" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="places" />
+                        <Button Content="🏷️ AI 主题" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="concepts" />
+                        <Button Content="📁 相册" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="albums" />
+                        <Button x:Name="SynoPhotoClearFilterBtn" Visibility="Collapsed" Content="← 返回分类" Height="36" CornerRadius="18" Style="{ThemeResource AccentButtonStyle}" Click="SynoPhotoClearFilter_Click" />
+                    </StackPanel>
+
+                    <!-- AI People / Face Recognition Grid -->
+                    <GridView x:Name="SynoPeopleGrid" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoPerson_Click">
+                        <GridView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="148" Height="178" Margin="6" Padding="10" CornerRadius="16"
+                                        Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}" BorderBrush="#22FFFFFF" BorderThickness="1">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                        <Border Width="104" Height="104" CornerRadius="52" Background="#24FFFFFF">
+                                            <Grid>
+                                                <FontIcon Glyph="&#xE77B;" FontSize="36" Opacity="0.6" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding CountText}" FontSize="11" Opacity="0.7" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+
+                    <!-- Albums / Places / Concepts Grid -->
+                    <GridView x:Name="SynoCategoryGrid" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoCategory_Click">
+                        <GridView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="184" Height="170" Margin="6" CornerRadius="14"
+                                        Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}" BorderBrush="#22FFFFFF" BorderThickness="1">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="116" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border CornerRadius="14,14,0,0" Background="#1CFFFFFF">
+                                            <Grid>
+                                                <FontIcon Glyph="{Binding Glyph}" FontSize="34" Opacity="0.65" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Image Source="{Binding Cover}" Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Row="1" Padding="10,6" Spacing="2">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.7" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+
+                    <!-- Real Thumbnail Photo Waterfall Grid (Click -> MediaGalleryDialog / mpv!) -->
+                    <GridView x:Name="SynoPhotosGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoPhotoTile_Click">
+                        <GridView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="{Binding TileWidth}" Height="186" Margin="4" CornerRadius="10" Background="#18FFFFFF">
+                                    <Grid>
+                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Border Visibility="{Binding VideoBadgeVisibility}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
+                                                Padding="6,2" CornerRadius="8" Background="#B80D111A">
+                                            <TextBlock Text="▶ 视频" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                        </Border>
+                                        <Border VerticalAlignment="Bottom" Padding="7,4" Background="#8A0A0E16">
+                                            <TextBlock Text="{Binding DateCaption}" FontSize="10" Foreground="#E6FFFFFF" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+
+                    <!-- Infinite Pagination Footer -->
+                    <StackPanel x:Name="SynoPhotoLoadMoreBar" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12" Visibility="Collapsed">
+                        <ProgressRing x:Name="SynoPhotoLoadingMoreRing" Width="22" Height="22" IsActive="False" />
+                        <Button x:Name="SynoPhotoLoadMoreBtn" Content="继续加载更多照片…" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="SynoPhotoLoadMore_Click" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

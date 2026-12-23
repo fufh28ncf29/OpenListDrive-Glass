@@ -1,12 +1,18 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using OpenListDrive.App.Services;
 using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Media;
 using OpenListDrive.Core.Models;
 using OpenListDrive.SDK;
 using OpenListDrive.SDK.LanStash;
+using Windows.System;
 
 namespace OpenListDrive.App.Views;
 
@@ -29,33 +35,170 @@ public sealed record QbTorrentRowVm(QbTorrentItem Raw)
     public string SpeedRatioText => $"↓ {UiHelpers.FormatSpeed(Raw.DlSpeed)}  ↑ {UiHelpers.FormatSpeed(Raw.UpSpeed)}  分享率 {Raw.Ratio:0.00}";
 }
 
-public sealed record FsRowVm(DsmFileItem Raw)
+public sealed record DockerImageRowVm(DsmDockerImage Raw)
 {
-    public string Name => Raw.Name;
+    public string Title => string.IsNullOrWhiteSpace(Raw.Repository) ? Raw.Id : $"{Raw.Repository}:{(string.IsNullOrWhiteSpace(Raw.TagsDisplay) ? "latest" : Raw.TagsDisplay)}";
+    public string Subtitle => $"{Raw.Id}{(Raw.Upgradable ? " · ⬆ 有新版本可更新" : "")}";
+    public string SizeDisplay => UiHelpers.FormatBytes(Raw.SizeBytes);
+}
+
+public sealed record DockerNetworkRowVm(DsmDockerNetwork Raw)
+{
+    public string Title => $"{Raw.Name} ({Raw.Driver})";
+    public string Subtitle => $"Subnet: {(string.IsNullOrWhiteSpace(Raw.Subnet) ? "—" : Raw.Subnet)}  ·  Gateway: {(string.IsNullOrWhiteSpace(Raw.Gateway) ? "—" : Raw.Gateway)}";
+}
+
+public sealed class FsTileVm : INotifyPropertyChanged
+{
+    public DsmFileItem Raw { get; }
+    public string DisplayName { get; }
     public string Path => Raw.Path;
-    public string Glyph => Raw.IsDir ? "\uE8B7" : "\uE8A5";
-    public string SizeDisplay => Raw.IsDir ? "目录" : UiHelpers.FormatBytes(Raw.Size);
+    public bool IsVideo { get; }
+    public bool IsImage { get; }
+    public string? MatchedPosterPath { get; }
+    public IReadOnlyList<string> SiblingSubtitlePaths { get; }
+    public string Glyph => Raw.IsDir ? "\uE8B7" : IsVideo ? "\uE714" : IsImage ? "\uEB9F" : "\uE8A5";
+    public string SizeDisplay => Raw.IsDir ? "文件夹" : UiHelpers.FormatBytes(Raw.Size);
+    public string TypeBadge => IsVideo ? "视频" : IsImage ? "图片" : "";
+    public Visibility BadgeVisibility => (IsVideo || IsImage) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility DownloadBtnVisibility => Raw.IsDir ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility FileActionVisibility => Raw.Path.Count(c => c == '/') > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    private BitmapImage? _thumbnail;
+    public BitmapImage? Thumbnail
+    {
+        get => _thumbnail;
+        set
+        {
+            _thumbnail = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FallbackIconVisibility)));
+        }
+    }
+
+    public Visibility FallbackIconVisibility => _thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public FsTileVm(DsmFileItem raw, string? displayTitle = null, string? matchedPosterPath = null, IReadOnlyList<string>? siblingSubs = null)
+    {
+        Raw = raw;
+        DisplayName = string.IsNullOrWhiteSpace(displayTitle) ? raw.Name : displayTitle;
+        IsVideo = !raw.IsDir && MediaSidecarMatcher.IsVideoFileName(raw.Name);
+        IsImage = !raw.IsDir && MediaSidecarMatcher.IsPosterImageFileName(raw.Name);
+        MatchedPosterPath = matchedPosterPath;
+        SiblingSubtitlePaths = siblingSubs ?? Array.Empty<string>();
+    }
+}
+
+public sealed class SynoPersonVm : INotifyPropertyChanged
+{
+    public DsmPhotoPerson Raw { get; }
+    public string DisplayName => string.IsNullOrWhiteSpace(Raw.Name) ? $"未命名人物 #{Raw.Id}" : Raw.Name;
+    public string CountText => $"{Raw.ItemCount} 张照片";
+
+    private BitmapImage? _avatar;
+    public BitmapImage? Avatar
+    {
+        get => _avatar;
+        set { _avatar = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Avatar))); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public SynoPersonVm(DsmPhotoPerson raw) => Raw = raw;
+}
+
+public sealed class SynoCategoryVm : INotifyPropertyChanged
+{
+    public string Kind { get; } // "album" | "place" | "concept"
+    public int Id { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public string Glyph => Kind == "album" ? "\uE8B7" : Kind == "place" ? "\uE707" : "\uE8EC";
+    public DsmPhotoAlbum? RawAlbum { get; }
+
+    private BitmapImage? _cover;
+    public BitmapImage? Cover
+    {
+        get => _cover;
+        set { _cover = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Cover))); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public SynoCategoryVm(string kind, int id, string title, string subtitle, DsmPhotoAlbum? album = null)
+    {
+        Kind = kind; Id = id; Title = title; Subtitle = subtitle; RawAlbum = album;
+    }
+}
+
+public sealed class SynoPhotoTileVm : INotifyPropertyChanged
+{
+    public DsmPhotoItem Raw { get; }
+    public bool IsVideo => string.Equals(Raw.Type, "video", StringComparison.OrdinalIgnoreCase);
+    public Visibility VideoBadgeVisibility => IsVideo ? Visibility.Visible : Visibility.Collapsed;
+    public double TileWidth
+    {
+        get
+        {
+            if (Raw.Width > 0 && Raw.Height > 0)
+            {
+                var ratio = Math.Clamp((double)Raw.Width / Raw.Height, 0.72, 1.85);
+                return Math.Round(186 * ratio);
+            }
+            return 186;
+        }
+    }
+    public string DateCaption => Raw.TimeUnix > 0
+        ? DateTimeOffset.FromUnixTimeSeconds(Raw.TimeUnix).ToLocalTime().ToString("yyyy-MM-dd")
+        : Raw.Filename;
+
+    private BitmapImage? _thumbnail;
+    public BitmapImage? Thumbnail
+    {
+        get => _thumbnail;
+        set { _thumbnail = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail))); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public SynoPhotoTileVm(DsmPhotoItem raw) => Raw = raw;
 }
 
 public sealed partial class DevicesPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
-    private readonly NasMultiServiceClient _nasClient = new();
-    private readonly LanStashDsmClient _dsmClient = new();
+    private readonly NasSessionHub _hub = NasSessionHub.Shared;
+    private NasMultiServiceClient NasClient => _hub.NasClient;
+    private LanStashDsmClient DsmClient => _hub.DsmClient;
+
     private List<NasDeviceConfig> _devices = new();
     private NasDeviceConfig? _activeDevice;
-    private string _activeQbBaseUrl = "";
-    private string _fsCurrentPath = "";
+    private string _activeSection = "aria2";
     private string _dockerSubTab = "containers";
+
+    // File Station state
+    private string _fsCurrentPath = "";
+    private List<DsmFileItem> _fsRawItems = new();
+    private List<FsTileVm> _fsVisibleTiles = new();
+    private CancellationTokenSource? _fsThumbCts;
+
+    // Synology Photos state (infinite pagination + AI people/places/concepts/albums)
+    private string _photoMode = "timeline"; // timeline | people | places | concepts | albums
+    private int? _photoFilterAlbumId;
+    private int? _photoFilterPersonId;
+    private int? _photoFilterPlaceId;
+    private int? _photoFilterConceptId;
+    private string _photoFilterLabel = "";
+    private readonly ObservableCollection<SynoPhotoTileVm> _photoTiles = new();
+    private int _photoNextOffset;
+    private bool _photoHasMore;
+    private bool _photoIsLoadingMore;
+    private CancellationTokenSource? _photoThumbCts;
 
     public DevicesPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => ReloadDevicesAndSites();
+        SynoPhotosGrid.ItemsSource = _photoTiles;
+        Loaded += (_, _) => ReloadDevicesAndAutoConnect();
+        Unloaded += (_, _) => { _fsThumbCts?.Cancel(); _photoThumbCts?.Cancel(); };
     }
 
-    private void ReloadDevicesAndSites()
+    private void ReloadDevicesAndAutoConnect()
     {
         _devices = NasDeviceStore.Shared.Devices.ToList();
         if (_devices.Count == 0)
@@ -82,7 +225,29 @@ public sealed partial class DevicesPage : Page
         if (preferredIdx >= 0) Aria2SiteCombo.SelectedIndex = preferredIdx;
 
         UpdateAria2Preview();
+        _ = AutoWarmAllNasConnectionsAsync();
+    }
+
+    private async Task AutoWarmAllNasConnectionsAsync()
+    {
+        if (_activeDevice is null) return;
         _ = ProbeActiveDeviceRoutesAsync();
+        // Auto-connect DSM & qBittorrent silently in background so sessions stay persistently warm!
+        _ = Task.Run(async () =>
+        {
+            var (dsmOk, _, dsmMsg) = await _hub.EnsureDsmConnectedAsync(_activeDevice);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                DsmLiveBadge.Text = dsmOk ? $"DSM 在线 ({DsmClient.Session?.RouteNote})" : "DSM 未连接";
+                DsmStatusText.Text = dsmMsg;
+            });
+        });
+        _ = Task.Run(async () =>
+        {
+            var (_, _, qbMsg) = await _hub.EnsureQbConnectedAsync(_activeDevice);
+            DispatcherQueue.TryEnqueue(() => QbVersionText.Text = qbMsg);
+        });
+        await Task.CompletedTask;
     }
 
     private void DeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -90,13 +255,14 @@ public sealed partial class DevicesPage : Page
         if (DeviceCombo.SelectedIndex >= 0 && DeviceCombo.SelectedIndex < _devices.Count)
         {
             _activeDevice = _devices[DeviceCombo.SelectedIndex];
-            _ = ProbeActiveDeviceRoutesAsync();
+            _ = AutoWarmAllNasConnectionsAsync();
         }
     }
 
     private void SwitchSection_Click(object sender, RoutedEventArgs e)
     {
         var tag = (sender as FrameworkElement)?.Tag as string ?? "aria2";
+        _activeSection = tag;
         Aria2Panel.Visibility = tag == "aria2" ? Visibility.Visible : Visibility.Collapsed;
         QbPanel.Visibility = tag == "qb" ? Visibility.Visible : Visibility.Collapsed;
         DsmPanel.Visibility = tag == "dsm" ? Visibility.Visible : Visibility.Collapsed;
@@ -105,137 +271,154 @@ public sealed partial class DevicesPage : Page
         SynoPhotosPanel.Visibility = tag == "synophotos" ? Visibility.Visible : Visibility.Collapsed;
         TailscalePanel.Visibility = tag == "tailscale" ? Visibility.Visible : Visibility.Collapsed;
 
-        if (tag == "docker" && _dsmClient.Session is not null) _ = RefreshDockerAsync();
-        if (tag == "filestation" && _dsmClient.Session is not null) _ = RefreshFileStationAsync();
-        if (tag == "synophotos" && _dsmClient.Session is not null) _ = RefreshSynoPhotosAsync();
+        // Auto-load immediately when switching tabs — zero manual "Click Login" friction!
+        if (tag == "qb") _ = RefreshQbAsync();
+        else if (tag == "dsm") _ = RefreshDsmOverviewAsync(forceReconnect: false);
+        else if (tag == "docker") _ = RefreshDockerAsync();
+        else if (tag == "filestation") _ = RefreshFileStationAsync();
+        else if (tag == "synophotos") _ = LoadSynoPhotosViewAsync();
+        else if (tag == "tailscale") _ = RefreshTailscaleAsync();
     }
 
-    private async void ProbeRoutes_Click(object sender, RoutedEventArgs e) => await ProbeActiveDeviceRoutesAsync();
+    private async void ProbeRoutes_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeDevice is null) return;
+        _hub.InvalidateForDevice(_activeDevice.DeviceId);
+        await ProbeActiveDeviceRoutesAsync();
+        await AutoWarmAllNasConnectionsAsync();
+    }
 
     private async Task ProbeActiveDeviceRoutesAsync()
     {
         if (_activeDevice is null) return;
-        RouteStatusBadge.Text = "正在探测局域网 / Tailscale…";
+        RouteStatusBadge.Text = "探测局域网 / Tailscale…";
         var openlistEps = NasDeviceStore.BuildEndpoints("ol", _activeDevice.OpenListLanUrl, _activeDevice.OpenListTailscaleUrl, _activeDevice.OpenListPublicUrl);
         if (openlistEps.Count > 0)
         {
-            var r = await _nasClient.ProbeBestEndpointAsync(openlistEps, "/api/public/settings");
-            RouteStatusBadge.Text = $"{r.RouteLabel} · {r.StatusMessage}";
-        }
-        else if (!string.IsNullOrWhiteSpace(_activeDevice.DsmQuickConnectId))
-        {
-            RouteStatusBadge.Text = $"QuickConnect ID: {_activeDevice.DsmQuickConnectId}";
+            var r = await NasClient.ProbeBestEndpointAsync(openlistEps, "/api/public/settings");
+            RouteStatusBadge.Text = $"{r.RouteLabel} · {(r.IsReachable ? $"{r.LatencyMs}ms" : "离线")}";
         }
         else
         {
-            RouteStatusBadge.Text = "请在「配置 NAS」填写地址或 QuickConnect ID";
+            RouteStatusBadge.Text = "已就绪";
         }
     }
 
     private async void EditDevice_Click(object sender, RoutedEventArgs e)
     {
-        var cfg = _activeDevice ?? new NasDeviceConfig();
-        var nameBox = new TextBox { Header = "NAS 设备名称", Text = cfg.Name };
-        var olLan = new TextBox { Header = "NAS OpenList 局域网地址", Text = cfg.OpenListLanUrl, PlaceholderText = "http://192.168.x.x:5244" };
-        var olTs = new TextBox { Header = "NAS OpenList Tailscale 地址", Text = cfg.OpenListTailscaleUrl, PlaceholderText = "http://100.x.x.x:5244" };
-        var olPub = new TextBox { Header = "NAS OpenList 公网 HTTPS（可选）", Text = cfg.OpenListPublicUrl };
-        var qbLan = new TextBox { Header = "qBittorrent 局域网地址", Text = cfg.QbLanUrl, PlaceholderText = "http://192.168.x.x:8080" };
-        var qbTs = new TextBox { Header = "qBittorrent Tailscale 地址", Text = cfg.QbTailscaleUrl };
-        var qbUser = new TextBox { Header = "qBittorrent 用户名", Text = cfg.QbUsername };
-        var qbPass = new PasswordBox { Header = "qBittorrent 密码（DPAPI 加密）", Password = NasDeviceStore.UnprotectSecret(cfg.QbPasswordProtected) };
-        var dsmLan = new TextBox { Header = "群晖 DSM 局域网地址", Text = cfg.DsmLanUrl, PlaceholderText = "https://192.168.x.x:5001" };
-        var dsmTs = new TextBox { Header = "群晖 DSM Tailscale 地址", Text = cfg.DsmTailscaleUrl };
-        var dsmQc = new TextBox { Header = "群晖 QuickConnect ID（支持直连/中继回退）", Text = cfg.DsmQuickConnectId, PlaceholderText = "如 my-home-nas" };
-        var dsmUser = new TextBox { Header = "DSM 用户名", Text = cfg.DsmUsername };
-        var dsmPass = new PasswordBox { Header = "DSM 密码（DPAPI 加密）", Password = NasDeviceStore.UnprotectSecret(cfg.DsmPasswordProtected) };
-        var tsTailnet = new TextBox { Header = "Tailscale Tailnet（留空默认 -）", Text = cfg.TailscaleTailnet };
-        var tsToken = new PasswordBox { Header = "Tailscale 只读 API Token（可选）", Password = NasDeviceStore.UnprotectSecret(cfg.TailscaleApiTokenProtected) };
+        if (_activeDevice is null) return;
+        var nameBox = new TextBox { Header = "NAS 设备名称", Text = _activeDevice.Name };
+        var olLanBox = new TextBox { Header = "OpenList 局域网地址", Text = _activeDevice.OpenListLanUrl, PlaceholderText = "http://192.168.0.2:5244" };
+        var olTsBox = new TextBox { Header = "OpenList Tailscale 地址", Text = _activeDevice.OpenListTailscaleUrl, PlaceholderText = "http://100.x.y.z:5244" };
+        var olPubBox = new TextBox { Header = "OpenList 公网 HTTPS（可选）", Text = _activeDevice.OpenListPublicUrl, PlaceholderText = "https://nas.example.com" };
 
-        var stack = new StackPanel { Spacing = 8 };
-        foreach (UIElement el in new UIElement[] { nameBox, olLan, olTs, olPub, qbLan, qbTs, qbUser, qbPass, dsmLan, dsmTs, dsmQc, dsmUser, dsmPass, tsTailnet, tsToken })
-            stack.Children.Add(el);
+        var qbLanBox = new TextBox { Header = "qBittorrent 局域网地址（支持无密码免密直连）", Text = _activeDevice.QbLanUrl, PlaceholderText = "http://192.168.0.2:8080" };
+        var qbTsBox = new TextBox { Header = "qBittorrent Tailscale 地址", Text = _activeDevice.QbTailscaleUrl, PlaceholderText = "http://100.x.y.z:8080" };
+        var qbUserBox = new TextBox { Header = "qBittorrent 用户名（局域网免密可留空）", Text = _activeDevice.QbUsername };
+        var qbPassBox = new PasswordBox { Header = "qBittorrent 密码（局域网免密可留空）", Password = NasDeviceStore.UnprotectSecret(_activeDevice.QbPasswordProtected) };
 
-        var dlg = new ContentDialog
+        var dsmLanBox = new TextBox { Header = "群晖 DSM 局域网地址", Text = _activeDevice.DsmLanUrl, PlaceholderText = "http://192.168.0.2:5000 或 https://...:5001" };
+        var dsmTsBox = new TextBox { Header = "群晖 DSM Tailscale 地址", Text = _activeDevice.DsmTailscaleUrl };
+        var dsmQcBox = new TextBox { Header = "群晖 QuickConnect ID（可选）", Text = _activeDevice.DsmQuickConnectId, PlaceholderText = "例如 mynas" };
+        var dsmUserBox = new TextBox { Header = "DSM 用户名", Text = _activeDevice.DsmUsername };
+        var dsmPassBox = new PasswordBox { Header = "DSM 密码（DPAPI 加密）", Password = NasDeviceStore.UnprotectSecret(_activeDevice.DsmPasswordProtected) };
+
+        var tsNetBox = new TextBox { Header = "Tailscale Tailnet（默认 -）", Text = _activeDevice.TailscaleTailnet };
+        var tsTokBox = new PasswordBox { Header = "Tailscale 只读 API Token（可选）", Password = NasDeviceStore.UnprotectSecret(_activeDevice.TailscaleApiTokenProtected) };
+
+        var form = new StackPanel { Spacing = 8 };
+        foreach (UIElement el in new UIElement[] { nameBox, olLanBox, olTsBox, olPubBox, qbLanBox, qbTsBox, qbUserBox, qbPassBox, dsmLanBox, dsmTsBox, dsmQcBox, dsmUserBox, dsmPassBox, tsNetBox, tsTokBox })
+            form.Children.Add(el);
+
+        var dialog = new ContentDialog
         {
             Title = "配置家庭 NAS 多服务实例",
-            Content = new ScrollViewer { Content = stack, MaxHeight = 520 },
-            PrimaryButtonText = "保存配置",
+            Content = new ScrollViewer { Content = form, MaxHeight = 520, Padding = new Thickness(0, 0, 12, 0) },
+            PrimaryButtonText = "保存并自动连接",
             CloseButtonText = "取消",
             XamlRoot = XamlRoot
         };
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
-        cfg.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "家庭群晖 NAS" : nameBox.Text.Trim();
-        cfg.OpenListLanUrl = olLan.Text.Trim();
-        cfg.OpenListTailscaleUrl = olTs.Text.Trim();
-        cfg.OpenListPublicUrl = olPub.Text.Trim();
-        cfg.QbLanUrl = qbLan.Text.Trim();
-        cfg.QbTailscaleUrl = qbTs.Text.Trim();
-        cfg.QbUsername = qbUser.Text.Trim();
-        cfg.QbPasswordProtected = NasDeviceStore.ProtectSecret(qbPass.Password);
-        cfg.DsmLanUrl = dsmLan.Text.Trim();
-        cfg.DsmTailscaleUrl = dsmTs.Text.Trim();
-        cfg.DsmQuickConnectId = dsmQc.Text.Trim();
-        cfg.DsmUsername = dsmUser.Text.Trim();
-        cfg.DsmPasswordProtected = NasDeviceStore.ProtectSecret(dsmPass.Password);
-        cfg.TailscaleTailnet = string.IsNullOrWhiteSpace(tsTailnet.Text) ? "-" : tsTailnet.Text.Trim();
-        cfg.TailscaleApiTokenProtected = NasDeviceStore.ProtectSecret(tsToken.Password);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
-        NasDeviceStore.Shared.Upsert(cfg);
-        ReloadDevicesAndSites();
-        _coordinator.PostInfo($"已保存 NAS「{cfg.Name}」配置（凭据已通过 Windows DPAPI 隔离加密）");
+        _activeDevice.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "家庭群晖 NAS" : nameBox.Text.Trim();
+        _activeDevice.OpenListLanUrl = olLanBox.Text.Trim();
+        _activeDevice.OpenListTailscaleUrl = olTsBox.Text.Trim();
+        _activeDevice.OpenListPublicUrl = olPubBox.Text.Trim();
+        _activeDevice.QbLanUrl = qbLanBox.Text.Trim();
+        _activeDevice.QbTailscaleUrl = qbTsBox.Text.Trim();
+        _activeDevice.QbUsername = qbUserBox.Text.Trim();
+        _activeDevice.QbPasswordProtected = NasDeviceStore.ProtectSecret(qbPassBox.Password);
+        _activeDevice.DsmLanUrl = dsmLanBox.Text.Trim();
+        _activeDevice.DsmTailscaleUrl = dsmTsBox.Text.Trim();
+        _activeDevice.DsmQuickConnectId = dsmQcBox.Text.Trim();
+        _activeDevice.DsmUsername = dsmUserBox.Text.Trim();
+        _activeDevice.DsmPasswordProtected = NasDeviceStore.ProtectSecret(dsmPassBox.Password);
+        _activeDevice.TailscaleTailnet = string.IsNullOrWhiteSpace(tsNetBox.Text) ? "-" : tsNetBox.Text.Trim();
+        _activeDevice.TailscaleApiTokenProtected = NasDeviceStore.ProtectSecret(tsTokBox.Password);
+
+        NasDeviceStore.Shared.Upsert(_activeDevice);
+        _hub.InvalidateForDevice(_activeDevice.DeviceId);
+        _coordinator.PostInfo($"已保存 NAS「{_activeDevice.Name}」配置，正在后台自动建立长连接");
+        ReloadDevicesAndAutoConnect();
     }
 
     // MARK: - 1. Remote OpenList Aria2 Offline Download
 
-    private SiteProfile? SelectedAria2Site =>
-        Aria2SiteCombo.SelectedIndex >= 0 && Aria2SiteCombo.SelectedIndex < _coordinator.Sites.Count
-            ? _coordinator.Sites[Aria2SiteCombo.SelectedIndex] : null;
+    private SiteProfile? GetSelectedAria2Site()
+    {
+        var idx = Aria2SiteCombo.SelectedIndex;
+        return idx >= 0 && idx < _coordinator.Sites.Count ? _coordinator.Sites[idx] : _coordinator.SelectedSite;
+    }
 
     private void Aria2SiteCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         UpdateAria2Preview();
-        _ = RefreshAria2ToolsAndTasksAsync();
+        _ = LoadAria2ToolsAndTasksAsync();
     }
 
     private void UpdateAria2Preview()
     {
-        var site = SelectedAria2Site;
+        var site = GetSelectedAria2Site();
+        if (site is null) { Aria2PreviewText.Text = "请先在设置中添远程 NAS OpenList 站点"; return; }
         var tool = Aria2ToolCombo.SelectedItem as string ?? "aria2";
         var path = string.IsNullOrWhiteSpace(Aria2TargetPathBox.Text) ? "/" : Aria2TargetPathBox.Text.Trim();
-        Aria2PreviewText.Text = site is null
-            ? "提交预览：请先选择一个远程 OpenList 站点"
-            : $"执行链路：{site.Name} → {tool} → {path}（提交后关闭本客户端，NAS 仍将继续完成下载与转存）";
+        Aria2PreviewText.Text = $"执行站点：{site.Name} ({site.BaseUrl}) → 引擎：{tool} → 目标：{path}";
     }
 
-    private async Task RefreshAria2ToolsAndTasksAsync()
+    private async Task LoadAria2ToolsAndTasksAsync()
     {
-        if (SelectedAria2Site is not { } site) return;
-        var token = _coordinator.CredentialVault.Load(site.Id)?.Token;
+        var site = GetSelectedAria2Site();
+        if (site is null) return;
+        var client = _coordinator.GetClient(site.Id);
+        var token = client?.AuthToken;
         try
         {
-            var tools = await _nasClient.FetchOfflineDownloadToolsAsync(site.BaseUrl, token, Aria2TargetPathBox.Text);
-            Aria2ToolCombo.ItemsSource = tools.Count > 0 ? tools : new[] { "aria2" };
-            Aria2ToolCombo.SelectedIndex = 0;
+            var tools = await NasClient.FetchOfflineDownloadToolsAsync(site.BaseUrl, token, Aria2TargetPathBox.Text);
+            if (tools.Count > 0)
+            {
+                Aria2ToolCombo.ItemsSource = tools;
+                var ariaIdx = tools.ToList().FindIndex(t => t.Contains("aria2", StringComparison.OrdinalIgnoreCase));
+                Aria2ToolCombo.SelectedIndex = ariaIdx >= 0 ? ariaIdx : 0;
+            }
+            else
+            {
+                Aria2ToolCombo.ItemsSource = new[] { "aria2", "SimpleHttp" };
+                Aria2ToolCombo.SelectedIndex = 0;
+            }
             UpdateAria2Preview();
-            var tasks = await _nasClient.FetchOfflineTasksAsync(site.BaseUrl, token);
+            var tasks = await NasClient.FetchOfflineTasksAsync(site.BaseUrl, token);
             Aria2TasksList.ItemsSource = tasks.Select(t => new Aria2TaskRowVm(t)).ToList();
         }
-        catch (Exception ex) { Aria2StatusText.Text = $"查询远程离线任务失败：{ex.Message}"; }
+        catch (Exception ex) { Aria2StatusText.Text = $"读取远程离线状态失败：{ex.Message}"; }
     }
 
     private async void PickAria2RemoteFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedAria2Site is not { } site || _coordinator.GetClient(site.Id) is not { } client)
-        {
-            _coordinator.PostError("请先连接选定的远程 OpenList 站点");
-            return;
-        }
-        var picker = new RemoteFolderPickerDialog(client, Aria2TargetPathBox.Text)
-        {
-            Title = $"选择「{site.Name}」的离线下载目标目录",
-            XamlRoot = XamlRoot
-        };
+        var site = GetSelectedAria2Site();
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (client is null) { _coordinator.PostError("请先连接所选站点"); return; }
+        var picker = new RemoteFolderPickerDialog(client, Aria2TargetPathBox.Text) { XamlRoot = XamlRoot };
         if (await picker.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(picker.SelectedPath))
         {
             Aria2TargetPathBox.Text = picker.SelectedPath;
@@ -243,183 +426,164 @@ public sealed partial class DevicesPage : Page
         }
     }
 
-    private async void RefreshAria2Tasks_Click(object sender, RoutedEventArgs e) => await RefreshAria2ToolsAndTasksAsync();
+    private async void RefreshAria2Tasks_Click(object sender, RoutedEventArgs e) => await LoadAria2ToolsAndTasksAsync();
 
     private async void SubmitAria2_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedAria2Site is not { } site) { _coordinator.PostError("请选择执行站点"); return; }
-        var token = _coordinator.CredentialVault.Load(site.Id)?.Token;
-        var urls = (Aria2UrlsBox.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var site = GetSelectedAria2Site();
+        if (site is null) { _coordinator.PostError("请先选择执行站点"); return; }
+        var urls = Aria2UrlsBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var tool = Aria2ToolCombo.SelectedItem as string ?? "aria2";
-        var res = await _nasClient.SubmitOfflineDownloadAsync(site.Id.ToString("N"), site.BaseUrl, token, Aria2TargetPathBox.Text, urls, tool);
-        Aria2StatusText.Text = res.Message;
-        if (res.Accepted)
-        {
-            Aria2UrlsBox.Text = "";
-            _coordinator.PostInfo(res.Message);
-            await RefreshAria2ToolsAndTasksAsync();
-        }
-        else _coordinator.PostError(res.Message);
+        var token = _coordinator.GetClient(site.Id)?.AuthToken;
+        Aria2StatusText.Text = "正在向远程 NAS OpenList 提交离线任务…";
+        var (accepted, _, _, msg) = await NasClient.SubmitOfflineDownloadAsync(site.Id.ToString("N"), site.BaseUrl, token, Aria2TargetPathBox.Text, urls, tool);
+        Aria2StatusText.Text = msg;
+        if (accepted) { Aria2UrlsBox.Text = ""; _coordinator.PostInfo(msg); await LoadAria2ToolsAndTasksAsync(); }
+        else _coordinator.PostError(msg);
     }
 
     private async void RetryAria2Task_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedAria2Site is not { } site || (sender as FrameworkElement)?.Tag is not Aria2TaskRowVm vm) return;
-        var token = _coordinator.CredentialVault.Load(site.Id)?.Token;
-        await _nasClient.OperateOfflineTaskAsync(site.BaseUrl, token, vm.IsTransferStage, "retry", vm.Id);
-        await RefreshAria2ToolsAndTasksAsync();
+        if ((sender as FrameworkElement)?.Tag is not Aria2TaskRowVm vm || GetSelectedAria2Site() is not { } site) return;
+        await NasClient.OperateOfflineTaskAsync(site.BaseUrl, _coordinator.GetClient(site.Id)?.AuthToken, vm.IsTransferStage, "retry", vm.Id);
+        await LoadAria2ToolsAndTasksAsync();
     }
 
     private async void DeleteAria2Task_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedAria2Site is not { } site || (sender as FrameworkElement)?.Tag is not Aria2TaskRowVm vm) return;
-        var token = _coordinator.CredentialVault.Load(site.Id)?.Token;
-        await _nasClient.OperateOfflineTaskAsync(site.BaseUrl, token, vm.IsTransferStage, "delete", vm.Id);
-        await RefreshAria2ToolsAndTasksAsync();
+        if ((sender as FrameworkElement)?.Tag is not Aria2TaskRowVm vm || GetSelectedAria2Site() is not { } site) return;
+        await NasClient.OperateOfflineTaskAsync(site.BaseUrl, _coordinator.GetClient(site.Id)?.AuthToken, vm.IsTransferStage, "delete", vm.Id);
+        await LoadAria2ToolsAndTasksAsync();
     }
 
-    // MARK: - 2. qBittorrent
+    // MARK: - 2. qBittorrent (Auto-Connect + LAN No-Password Bypass)
 
-    private async void RefreshQb_Click(object sender, RoutedEventArgs e) => await RefreshQbAsync();
+    private async void RefreshQb_Click(object sender, RoutedEventArgs e) => await RefreshQbAsync(forceReconnect: true);
 
-    private async Task RefreshQbAsync()
+    private async Task RefreshQbAsync(bool forceReconnect = false)
     {
         if (_activeDevice is null) return;
-        var eps = NasDeviceStore.BuildEndpoints("qb", _activeDevice.QbLanUrl, _activeDevice.QbTailscaleUrl);
-        if (eps.Count == 0) { QbVersionText.Text = "请先在「配置 NAS」中填写 qBittorrent 地址"; return; }
-        var route = await _nasClient.ProbeBestEndpointAsync(eps, "/api/v2/app/version");
-        if (!route.AllowCredentials || route.Endpoint is null) { QbVersionText.Text = $"不可达：{route.StatusMessage}"; return; }
-        _activeQbBaseUrl = route.Endpoint.NormalizedBaseUrl;
-        var pass = NasDeviceStore.UnprotectSecret(_activeDevice.QbPasswordProtected);
-        var login = await _nasClient.LoginQbittorrentAsync(_activeQbBaseUrl, _activeDevice.QbUsername, pass);
-        QbVersionText.Text = $"{login.Message} · 线路：{route.RouteLabel}";
-        if (!login.Ok) return;
-        var torrents = await _nasClient.FetchQbTorrentsAsync(_activeQbBaseUrl);
-        QbTorrentsList.ItemsSource = torrents.Select(t => new QbTorrentRowVm(t)).ToList();
+        var (ok, baseUrl, status) = await _hub.EnsureQbConnectedAsync(_activeDevice, forceReconnect);
+        QbVersionText.Text = status;
+        if (!ok) return;
+        try
+        {
+            var torrents = await NasClient.FetchQbTorrentsAsync(baseUrl);
+            QbTorrentsList.ItemsSource = torrents.Select(t => new QbTorrentRowVm(t)).ToList();
+        }
+        catch (Exception ex) { QbVersionText.Text = $"读取任务列表失败：{ex.Message}"; }
     }
 
     private async void AddQbMagnet_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_activeQbBaseUrl)) await RefreshQbAsync();
-        if (string.IsNullOrWhiteSpace(_activeQbBaseUrl) || string.IsNullOrWhiteSpace(QbMagnetBox.Text)) return;
-        if (await _nasClient.AddQbMagnetOrUrlsAsync(_activeQbBaseUrl, QbMagnetBox.Text.Trim(), QbCategoryBox.Text.Trim()))
+        if (_activeDevice is null || string.IsNullOrWhiteSpace(QbMagnetBox.Text)) return;
+        var (ok, baseUrl, _) = await _hub.EnsureQbConnectedAsync(_activeDevice);
+        if (!ok) { _coordinator.PostError(_hub.ActiveQbStatus); return; }
+        if (await NasClient.AddQbMagnetOrUrlsAsync(baseUrl, QbMagnetBox.Text.Trim(), QbCategoryBox.Text.Trim()))
         {
             QbMagnetBox.Text = "";
-            _coordinator.PostInfo("已提交磁力/链接到 qBittorrent");
+            _coordinator.PostInfo("已提交磁力/直链到 NAS qBittorrent");
             await RefreshQbAsync();
         }
+        else _coordinator.PostError("提交到 qBittorrent 失败");
     }
 
     private async void AddQbTorrentFile_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_activeQbBaseUrl)) await RefreshQbAsync();
-        if (string.IsNullOrWhiteSpace(_activeQbBaseUrl)) return;
-        var files = await UiHelpers.PickFilesAsync();
-        foreach (var f in files.Where(x => x.EndsWith(".torrent", StringComparison.OrdinalIgnoreCase)))
-            await _nasClient.AddQbTorrentFileAsync(_activeQbBaseUrl, f, QbCategoryBox.Text.Trim());
+        if (_activeDevice is null) return;
+        var (ok, baseUrl, _) = await _hub.EnsureQbConnectedAsync(_activeDevice);
+        if (!ok) { _coordinator.PostError(_hub.ActiveQbStatus); return; }
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".torrent");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainAppWindow!));
+        var file = await picker.PickSingleFileAsync();
+        if (file is null) return;
+        if (await NasClient.AddQbTorrentFileAsync(baseUrl, file.Path, QbCategoryBox.Text.Trim()))
+        {
+            _coordinator.PostInfo($"已上传种子「{file.Name}」到 NAS qBittorrent");
+            await RefreshQbAsync();
+        }
+        else _coordinator.PostError("上传 .torrent 失败");
+    }
+
+    private async void PauseQb_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string hash || string.IsNullOrWhiteSpace(_hub.ActiveQbBaseUrl)) return;
+        await NasClient.PauseQbTorrentsAsync(_hub.ActiveQbBaseUrl, new[] { hash });
+        await RefreshQbAsync();
+    }
+
+    private async void ResumeQb_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string hash || string.IsNullOrWhiteSpace(_hub.ActiveQbBaseUrl)) return;
+        await NasClient.ResumeQbTorrentsAsync(_hub.ActiveQbBaseUrl, new[] { hash });
+        await RefreshQbAsync();
+    }
+
+    private async void RemoveQb_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not QbTorrentRowVm vm || string.IsNullOrWhiteSpace(_hub.ActiveQbBaseUrl)) return;
+        var delCheck = new CheckBox { Content = "同时删除 NAS 磁盘上的本地数据（危险操作，默认不勾选）", IsChecked = false };
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = $"确认从「{_activeDevice?.Name}」的 qBittorrent 移除「{vm.Name}」？", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(delCheck);
+        var dlg = new ContentDialog { Title = "移除 BT 任务", Content = panel, PrimaryButtonText = "确认移除", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        bool deleteFiles = delCheck.IsChecked == true;
+        await NasClient.DeleteQbTorrentsAsync(_hub.ActiveQbBaseUrl, new[] { vm.Hash }, deleteFiles, explicitlyConfirmed: deleteFiles);
         await RefreshQbAsync();
     }
 
     private void OpenQbWebUi_Click(object sender, RoutedEventArgs e)
     {
-        var url = !string.IsNullOrWhiteSpace(_activeQbBaseUrl) ? _activeQbBaseUrl
-            : !string.IsNullOrWhiteSpace(_activeDevice?.QbLanUrl) ? _activeDevice!.QbLanUrl
-            : _activeDevice?.QbTailscaleUrl;
+        var url = !string.IsNullOrWhiteSpace(_hub.ActiveQbBaseUrl)
+            ? _hub.ActiveQbBaseUrl
+            : NasDeviceStore.NormalizeUrl(!string.IsNullOrWhiteSpace(_activeDevice?.QbLanUrl) ? _activeDevice.QbLanUrl : _activeDevice?.QbTailscaleUrl ?? "");
         if (string.IsNullOrWhiteSpace(url)) { _coordinator.PostError("请先配置 qBittorrent 地址"); return; }
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
-    private async void PauseQb_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is string hash && !string.IsNullOrWhiteSpace(_activeQbBaseUrl))
-        {
-            await _nasClient.PauseQbTorrentsAsync(_activeQbBaseUrl, [hash]);
-            await RefreshQbAsync();
-        }
-    }
+    // MARK: - 3. Persistent LanStash DSM System & Storage Manager
 
-    private async void ResumeQb_Click(object sender, RoutedEventArgs e)
+    private async Task<bool> EnsureDsmAsync(bool forceReconnect = false)
     {
-        if ((sender as FrameworkElement)?.Tag is string hash && !string.IsNullOrWhiteSpace(_activeQbBaseUrl))
-        {
-            await _nasClient.ResumeQbTorrentsAsync(_activeQbBaseUrl, [hash]);
-            await RefreshQbAsync();
-        }
-    }
-
-    private async void RemoveQb_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is not QbTorrentRowVm vm || string.IsNullOrWhiteSpace(_activeQbBaseUrl)) return;
-        var delDataCheck = new CheckBox { Content = "同时删除 NAS 磁盘上的已下载数据（谨慎勾选）", IsChecked = false };
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(new TextBlock { Text = $"确认从「{_activeDevice?.Name}」的 qBittorrent 移除任务：{vm.Name}？", TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(delDataCheck);
-        var dlg = new ContentDialog { Title = "移除 BT 任务", Content = panel, PrimaryButtonText = "确认移除", CloseButtonText = "取消", XamlRoot = XamlRoot };
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
-        var delFiles = delDataCheck.IsChecked == true;
-        await _nasClient.DeleteQbTorrentsAsync(_activeQbBaseUrl, [vm.Hash], deleteFiles: delFiles, explicitlyConfirmed: delFiles);
-        await RefreshQbAsync();
-    }
-
-    // MARK: - 3. LanStash DSM System Overview & Storage Manager
-
-    private async Task<bool> EnsureDsmLoggedInAsync()
-    {
-        if (_dsmClient.Session is not null) return true;
         if (_activeDevice is null) return false;
-        var pass = NasDeviceStore.UnprotectSecret(_activeDevice.DsmPasswordProtected);
-        var res = await _dsmClient.ConnectAndLoginAsync(
-            _activeDevice.DsmLanUrl, _activeDevice.DsmTailscaleUrl, _activeDevice.DsmQuickConnectId,
-            _activeDevice.DsmUsername, pass, DsmOtpBox.Text, _activeDevice.DsmDeviceId);
-        DsmStatusText.Text = res.Message;
-        if (res.Ok && !string.IsNullOrWhiteSpace(_dsmClient.Session?.DeviceId) && _dsmClient.Session.DeviceId != _activeDevice.DsmDeviceId)
-        {
-            _activeDevice.DsmDeviceId = _dsmClient.Session.DeviceId;
-            NasDeviceStore.Shared.Upsert(_activeDevice);
-        }
-        return res.Ok;
+        var (ok, otpReq, msg) = await _hub.EnsureDsmConnectedAsync(_activeDevice, DsmOtpBox.Text, forceReconnect);
+        DsmStatusText.Text = msg;
+        DsmLiveBadge.Text = ok ? $"DSM 在线 ({DsmClient.Session?.RouteNote})" : (otpReq ? "DSM 需 OTP" : "DSM 未连接");
+        return ok;
     }
 
-    private async void RefreshDsm_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeDevice is null) return;
-        var pass = NasDeviceStore.UnprotectSecret(_activeDevice.DsmPasswordProtected);
-        var res = await _dsmClient.ConnectAndLoginAsync(
-            _activeDevice.DsmLanUrl, _activeDevice.DsmTailscaleUrl, _activeDevice.DsmQuickConnectId,
-            _activeDevice.DsmUsername, pass, DsmOtpBox.Text, _activeDevice.DsmDeviceId);
-        DsmStatusText.Text = res.Message;
-        if (!res.Ok) return;
-        if (!string.IsNullOrWhiteSpace(_dsmClient.Session?.DeviceId) && _dsmClient.Session.DeviceId != _activeDevice.DsmDeviceId)
-        {
-            _activeDevice.DsmDeviceId = _dsmClient.Session.DeviceId;
-            NasDeviceStore.Shared.Upsert(_activeDevice);
-        }
+    private async void RefreshDsm_Click(object sender, RoutedEventArgs e) => await RefreshDsmOverviewAsync(forceReconnect: true);
 
+    private async Task RefreshDsmOverviewAsync(bool forceReconnect)
+    {
+        if (!await EnsureDsmAsync(forceReconnect)) return;
         try
         {
-            var ov = await _dsmClient.FetchSystemOverviewAsync();
+            var ov = await DsmClient.FetchSystemOverviewAsync();
             DsmSystemInfoText.Text =
                 $"机型：{ov.Model} · DSM {ov.FirmwareVersion}\n" +
-                $"CPU：{ov.CpuDisplay} ({ov.CpuCores} 核) · 负载 {ov.CpuUsagePercent ?? 0}% · 温度 {ov.TemperatureCelsius?.ToString() ?? "—"}°C\n" +
-                $"内存：{ov.RamSizeMb / 1024.0:0.0} GB · 使用率 {ov.MemoryUsagePercent ?? 0}%\n" +
-                $"网络：↓ {UiHelpers.FormatSpeed(ov.NetworkRxBps)}  ↑ {UiHelpers.FormatSpeed(ov.NetworkTxBps)} · 磁盘 R {UiHelpers.FormatSpeed(ov.DiskReadBps)} / W {UiHelpers.FormatSpeed(ov.DiskWriteBps)}";
+                $"CPU：{ov.CpuDisplay} ({ov.CpuCores} 核) · 负载 {ov.CpuUsagePercent ?? 0}%\n" +
+                $"内存：{ov.RamSizeMb} MB · 占用 {ov.MemoryUsagePercent ?? 0}% · 温度 {(ov.TemperatureCelsius.HasValue ? $"{ov.TemperatureCelsius}°C" : "—")}\n" +
+                $"网络：↓ {UiHelpers.FormatSpeed(ov.NetworkRxBps)}  ↑ {UiHelpers.FormatSpeed(ov.NetworkTxBps)}  |  磁盘读写：R {UiHelpers.FormatSpeed(ov.DiskReadBps)} W {UiHelpers.FormatSpeed(ov.DiskWriteBps)}";
         }
-        catch (Exception ex) { DsmSystemInfoText.Text = $"读取系统概览失败：{ex.Message}"; }
+        catch (Exception ex) { DsmSystemInfoText.Text = $"读取系统信息失败：{ex.Message}"; }
 
         try
         {
-            var st = await _dsmClient.FetchStorageSnapshotAsync();
+            var st = await DsmClient.FetchStorageSnapshotAsync();
             var poolLines = st.Pools.Select(p => $"存储池 {p.Name} [{p.RaidType}] · {p.Status} · {UiHelpers.FormatBytes(p.UsedBytes)} / {UiHelpers.FormatBytes(p.TotalBytes)}");
-            var volLines = st.Volumes.Select(v => $"卷 {v.Id} ({v.FileSystem}{(v.IsEncrypted ? " · 加密" : "")}) · {v.Status} · {UiHelpers.FormatBytes(v.UsedBytes)} / {UiHelpers.FormatBytes(v.TotalBytes)}");
+            var volLines = st.Volumes.Select(v => $"卷 {v.Id} ({v.FileSystem}{(v.IsEncrypted ? "·加密" : "")}) · {v.Status} · {UiHelpers.FormatBytes(v.UsedBytes)} / {UiHelpers.FormatBytes(v.TotalBytes)}");
             DsmStorageSummaryText.Text = string.Join("\n", poolLines.Concat(volLines));
             DsmDisksSummaryText.Text = st.Disks.Count > 0
-                ? string.Join("\n", st.Disks.Select(d => $"{d.Name} ({d.Model}) · {UiHelpers.FormatBytes(d.SizeBytes)} · SMART={d.SmartStatus} · {d.TemperatureCelsius?.ToString() ?? "—"}°C{(d.IsSsd ? " · SSD" : "")}"))
-                : "未读取到硬盘信息";
+                ? string.Join("\n", st.Disks.Select(d => $"{d.Name} ({d.Model}) · {UiHelpers.FormatBytes(d.SizeBytes)} · SMART={d.SmartStatus} · 温度 {(d.TemperatureCelsius.HasValue ? $"{d.TemperatureCelsius}°C" : "—")}{(d.IsSsd ? " · SSD" : "")}"))
+                : "未返回硬盘明细";
         }
-        catch (Exception ex) { DsmStorageSummaryText.Text = $"读取存储信息失败：{ex.Message}"; }
+        catch (Exception ex) { DsmStorageSummaryText.Text = $"读取存储池失败：{ex.Message}"; }
     }
 
-    // MARK: - 4. LanStash Container Manager (Containers + Logs + Images + Networks + Projects)
+    // MARK: - 4. Full Interactive LanStash Container Manager
 
     private async void RefreshDocker_Click(object sender, RoutedEventArgs e) => await RefreshDockerAsync();
 
@@ -427,56 +591,68 @@ public sealed partial class DevicesPage : Page
     {
         _dockerSubTab = (sender as FrameworkElement)?.Tag as string ?? "containers";
         DsmContainersList.Visibility = _dockerSubTab == "containers" ? Visibility.Visible : Visibility.Collapsed;
-        DsmDockerResourcesList.Visibility = _dockerSubTab == "containers" ? Visibility.Collapsed : Visibility.Visible;
+        DsmImagesList.Visibility = _dockerSubTab == "images" ? Visibility.Visible : Visibility.Collapsed;
+        DockerImageToolbar.Visibility = _dockerSubTab == "images" ? Visibility.Visible : Visibility.Collapsed;
+        DsmNetworksList.Visibility = _dockerSubTab == "networks" ? Visibility.Visible : Visibility.Collapsed;
+        DockerNetworkToolbar.Visibility = _dockerSubTab == "networks" ? Visibility.Visible : Visibility.Collapsed;
+        DsmProjectsList.Visibility = _dockerSubTab == "projects" ? Visibility.Visible : Visibility.Collapsed;
         _ = RefreshDockerAsync();
     }
 
     private async Task RefreshDockerAsync()
     {
-        if (!await EnsureDsmLoggedInAsync()) { DockerStatusText.Text = DsmStatusText.Text; return; }
+        if (!await EnsureDsmAsync()) { DockerStatusText.Text = DsmStatusText.Text; return; }
         try
         {
             if (_dockerSubTab == "containers")
             {
-                var items = await _dsmClient.ListContainersAsync();
+                var items = await DsmClient.ListContainersAsync();
                 DsmContainersList.ItemsSource = items;
                 DockerStatusText.Text = $"已加载 {items.Count} 个容器（运行中 {items.Count(c => c.IsRunning)} 个）";
             }
             else if (_dockerSubTab == "images")
             {
-                var imgs = await _dsmClient.ListDockerImagesAsync();
-                DsmDockerResourcesList.ItemsSource = imgs.Select(i => $"{i.Repository} [{i.TagsDisplay}] · {UiHelpers.FormatBytes(i.SizeBytes)}{(i.Upgradable ? " · 可更新" : "")}").ToList();
-                DockerStatusText.Text = $"已加载 {imgs.Count} 个 Docker 镜像";
+                var imgs = await DsmClient.ListDockerImagesAsync();
+                DsmImagesList.ItemsSource = imgs.Select(i => new DockerImageRowVm(i)).ToList();
+                DockerStatusText.Text = $"已加载 {imgs.Count} 个本地镜像（支持拉取、更新与删除）";
             }
             else if (_dockerSubTab == "networks")
             {
-                var nets = await _dsmClient.ListDockerNetworksAsync();
-                DsmDockerResourcesList.ItemsSource = nets.Select(n => $"{n.Name} ({n.Driver}) · Subnet={n.Subnet} · GW={n.Gateway}").ToList();
-                DockerStatusText.Text = $"已加载 {nets.Count} 个 Docker 网络";
+                var nets = await DsmClient.ListDockerNetworksAsync();
+                DsmNetworksList.ItemsSource = nets.Select(n => new DockerNetworkRowVm(n)).ToList();
+                DockerStatusText.Text = $"已加载 {nets.Count} 个 Docker 网络（支持创建与删除）";
             }
             else
             {
-                var projs = await _dsmClient.ListDockerProjectsAsync();
-                DsmDockerResourcesList.ItemsSource = projs.Select(p => $"{p.Name} · 状态：{p.Status}").ToList();
-                DockerStatusText.Text = $"已加载 {projs.Count} 个 Compose 项目";
+                var projs = await DsmClient.ListDockerProjectsAsync();
+                DsmProjectsList.ItemsSource = projs;
+                DockerStatusText.Text = $"已加载 {projs.Count} 个 Compose 项目（支持启停、重启与构建）";
             }
         }
-        catch (Exception ex) { DockerStatusText.Text = $"读取 Container Manager 失败（可能缺少权限）：{ex.Message}"; }
+        catch (Exception ex) { DockerStatusText.Text = $"读取 Container Manager 失败：{ex.Message}"; }
     }
 
-    private async void ShowDockerLogs_Click(object sender, RoutedEventArgs e)
+    private async void ShowDockerLogs_Click(object sender, RoutedEventArgs e) => await OpenDockerLogsDialogAsync(null);
+
+    private async void ContainerLogs_Click(object sender, RoutedEventArgs e)
     {
-        if (!await EnsureDsmLoggedInAsync()) return;
+        if ((sender as FrameworkElement)?.Tag is DsmDockerContainer c)
+            await OpenDockerLogsDialogAsync(c.Name);
+    }
+
+    private async Task OpenDockerLogsDialogAsync(string? containerFilter)
+    {
+        if (!await EnsureDsmAsync()) return;
         try
         {
-            var logs = await _dsmClient.FetchContainerLogsAsync(100);
+            var logs = await DsmClient.FetchContainerLogsAsync(150, containerFilter);
             var text = logs.Count > 0
                 ? string.Join("\n", logs.Select(l => $"[{l.Time}] [{l.Level}] {l.Container}: {l.Message}"))
-                : "暂无容器日志记录";
+                : "暂无匹配的容器日志记录";
             var dlg = new ContentDialog
             {
-                Title = "Container Manager 活动日志",
-                Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 460 },
+                Title = string.IsNullOrWhiteSpace(containerFilter) ? "Container Manager 活动日志" : $"容器日志 — {containerFilter}",
+                Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 480 },
                 CloseButtonText = "关闭",
                 XamlRoot = XamlRoot
             };
@@ -488,27 +664,190 @@ public sealed partial class DevicesPage : Page
     private async void StartContainer_Click(object sender, RoutedEventArgs e) => await OperateContainerAsync(sender, "start");
     private async void StopContainer_Click(object sender, RoutedEventArgs e) => await OperateContainerAsync(sender, "stop");
     private async void RestartContainer_Click(object sender, RoutedEventArgs e) => await OperateContainerAsync(sender, "restart");
+    private async void DeleteContainer_Click(object sender, RoutedEventArgs e) => await OperateContainerAsync(sender, "delete");
 
     private async Task OperateContainerAsync(object sender, string method)
     {
         if ((sender as FrameworkElement)?.Tag is not DsmDockerContainer c) return;
-        if (method is "stop" or "restart" && !string.IsNullOrWhiteSpace(c.ImpactWarning))
+        if (method == "delete" || (method is "stop" or "restart" && !string.IsNullOrWhiteSpace(c.ImpactWarning)))
         {
-            var warn = new ContentDialog { Title = "关键容器操作确认", Content = c.ImpactWarning, PrimaryButtonText = "确认执行", CloseButtonText = "取消", XamlRoot = XamlRoot };
+            var msg = method == "delete"
+                ? $"确认删除容器「{c.Name}」？（请先停止容器；不会删除映射的宿主机卷文件）"
+                : c.ImpactWarning!;
+            var warn = new ContentDialog { Title = "容器操作确认", Content = msg, PrimaryButtonText = "确认执行", CloseButtonText = "取消", XamlRoot = XamlRoot };
             if (await warn.ShowAsync() != ContentDialogResult.Primary) return;
         }
         try
         {
-            await _dsmClient.ControlContainerAsync(c.Name, method);
+            await DsmClient.ControlContainerAsync(c.Name, method);
             _coordinator.PostInfo($"已对容器 {c.Name} 执行 {method}");
             await RefreshDockerAsync();
         }
         catch (Exception ex) { _coordinator.PostError($"容器操作失败：{ex.Message}"); }
     }
 
-    // MARK: - 5. LanStash File Station Native Browser
+    private async void SearchDockerRegistry_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureDsmAsync() || string.IsNullOrWhiteSpace(DockerPullRepoBox.Text)) return;
+        try
+        {
+            var hits = await DsmClient.SearchDockerRegistryAsync(DockerPullRepoBox.Text.Trim());
+            var list = new ListView
+            {
+                ItemsSource = hits.Select(h => $"{h.Name}{(h.IsOfficial ? " [官方]" : "")} ★{h.Stars} — {h.Description}").ToList(),
+                MaxHeight = 360
+            };
+            var dlg = new ContentDialog
+            {
+                Title = $"镜像仓库搜索：{DockerPullRepoBox.Text.Trim()} ({hits.Count})",
+                Content = list,
+                PrimaryButtonText = "填入选中仓库",
+                CloseButtonText = "关闭",
+                XamlRoot = XamlRoot
+            };
+            if (await dlg.ShowAsync() == ContentDialogResult.Primary && list.SelectedIndex >= 0 && list.SelectedIndex < hits.Count)
+                DockerPullRepoBox.Text = hits[list.SelectedIndex].Name;
+        }
+        catch (Exception ex) { _coordinator.PostError($"搜索镜像仓库失败：{ex.Message}"); }
+    }
+
+    private async void PullDockerImage_Click(object sender, RoutedEventArgs e)
+    {
+        var raw = DockerPullRepoBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(raw)) { _coordinator.PostError("请输入要拉取的镜像名称"); return; }
+        var repo = raw;
+        var tag = DockerPullTagBox.Text.Trim();
+        var colonIdx = raw.LastIndexOf(':');
+        if (colonIdx > 0 && !raw[(colonIdx + 1)..].Contains('/'))
+        {
+            repo = raw[..colonIdx];
+            tag = raw[(colonIdx + 1)..];
+        }
+        await PullImageWithProgressAsync(repo, string.IsNullOrWhiteSpace(tag) ? "latest" : tag);
+    }
+
+    private async void RepullImage_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmDockerImage img || string.IsNullOrWhiteSpace(img.Repository)) return;
+        var firstTag = img.TagsDisplay.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "latest";
+        await PullImageWithProgressAsync(img.Repository, firstTag);
+    }
+
+    private async Task PullImageWithProgressAsync(string repo, string tag)
+    {
+        if (!await EnsureDsmAsync()) return;
+        try
+        {
+            DockerPullProgress.Visibility = Visibility.Visible;
+            DockerPullProgress.IsIndeterminate = true;
+            DockerStatusText.Text = $"正在拉取镜像 {repo}:{tag}…";
+            var taskId = await DsmClient.StartPullDockerImageAsync(repo, tag);
+            if (!string.IsNullOrWhiteSpace(taskId))
+            {
+                for (int i = 0; i < 60; i++)
+                {
+                    await Task.Delay(1500);
+                    var st = await DsmClient.GetPullDockerImageStatusAsync(taskId);
+                    if (st.Percent.HasValue)
+                    {
+                        DockerPullProgress.IsIndeterminate = false;
+                        DockerPullProgress.Value = st.Percent.Value;
+                        DockerStatusText.Text = $"拉取 {repo}:{tag} — {st.Percent.Value:0.0}%";
+                    }
+                    if (st.Finished) break;
+                }
+            }
+            _coordinator.PostInfo($"镜像 {repo}:{tag} 拉取完成");
+            await RefreshDockerAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"拉取镜像失败：{ex.Message}"); }
+        finally { DockerPullProgress.Visibility = Visibility.Collapsed; DockerPullProgress.IsIndeterminate = false; }
+    }
+
+    private async void DeleteImage_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmDockerImage img) return;
+        var dlg = new ContentDialog
+        {
+            Title = "删除 Docker 镜像",
+            Content = $"确认删除镜像「{img.Repository}:{img.TagsDisplay}」？（正被容器使用的镜像将被群晖拒绝删除）",
+            PrimaryButtonText = "确认删除",
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            await DsmClient.DeleteDockerImageAsync(img);
+            _coordinator.PostInfo($"已删除镜像 {img.Repository}");
+            await RefreshDockerAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"删除镜像失败：{ex.Message}"); }
+    }
+
+    private async void CreateDockerNetwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureDsmAsync()) return;
+        var nameBox = new TextBox { Header = "网络名称", PlaceholderText = "例如 media-net" };
+        var subBox = new TextBox { Header = "IPv4 子网（可选）", PlaceholderText = "例如 172.25.0.0/16" };
+        var gwBox = new TextBox { Header = "IPv4 网关（可选）", PlaceholderText = "例如 172.25.0.1" };
+        var p = new StackPanel { Spacing = 8 };
+        p.Children.Add(nameBox); p.Children.Add(subBox); p.Children.Add(gwBox);
+        var dlg = new ContentDialog { Title = "创建 Docker Bridge 网络", Content = p, PrimaryButtonText = "创建", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(nameBox.Text)) return;
+        try
+        {
+            await DsmClient.CreateDockerNetworkAsync(nameBox.Text.Trim(), subBox.Text.Trim(), gwBox.Text.Trim());
+            _coordinator.PostInfo($"已创建 Docker 网络 {nameBox.Text.Trim()}");
+            await RefreshDockerAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"创建网络失败：{ex.Message}"); }
+    }
+
+    private async void DeleteNetwork_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmDockerNetwork net) return;
+        if (net.Name is "bridge" or "host" or "none") { _coordinator.PostError($"系统内置网络「{net.Name}」不允许删除"); return; }
+        var dlg = new ContentDialog { Title = "删除 Docker 网络", Content = $"确认删除网络「{net.Name}」？", PrimaryButtonText = "确认删除", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            await DsmClient.DeleteDockerNetworkAsync(net);
+            _coordinator.PostInfo($"已删除网络 {net.Name}");
+            await RefreshDockerAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"删除网络失败：{ex.Message}"); }
+    }
+
+    private async void StartProject_Click(object sender, RoutedEventArgs e) => await OperateProjectAsync(sender, "start");
+    private async void StopProject_Click(object sender, RoutedEventArgs e) => await OperateProjectAsync(sender, "stop");
+    private async void RestartProject_Click(object sender, RoutedEventArgs e) => await OperateProjectAsync(sender, "restart");
+    private async void BuildProject_Click(object sender, RoutedEventArgs e) => await OperateProjectAsync(sender, "build");
+
+    private async Task OperateProjectAsync(object sender, string action)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmDockerProject proj) return;
+        try
+        {
+            await DsmClient.ControlDockerProjectAsync(proj.Id, action);
+            _coordinator.PostInfo($"已对 Compose 项目「{proj.Name}」执行 {action}");
+            await RefreshDockerAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"Compose 项目操作失败：{ex.Message}"); }
+    }
+
+    // MARK: - 5. File Station (Reuses MediaSidecarMatcher NFO/Poster Auto-Hide + Grid/List + MediaGalleryDialog + mpv!)
 
     private async void FsRefresh_Click(object sender, RoutedEventArgs e) => await RefreshFileStationAsync();
+
+    private void FsFilterChanged_Click(object sender, RoutedEventArgs e) => ApplyFileStationFilterAndRender();
+
+    private void FsViewMode_Click(object sender, RoutedEventArgs e)
+    {
+        bool grid = FsGridToggle.IsChecked == true;
+        FileStationGrid.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
+        FileStationList.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     private async void FsUp_Click(object sender, RoutedEventArgs e)
     {
@@ -520,23 +859,129 @@ public sealed partial class DevicesPage : Page
 
     private async Task RefreshFileStationAsync()
     {
-        if (!await EnsureDsmLoggedInAsync()) { FsPathText.Text = DsmStatusText.Text; return; }
+        if (!await EnsureDsmAsync()) { FsPathText.Text = DsmStatusText.Text; return; }
         try
         {
             FsPathText.Text = string.IsNullOrEmpty(_fsCurrentPath) ? "群晖共享文件夹根目录" : _fsCurrentPath;
-            var items = await _dsmClient.ListFileStationAsync(_fsCurrentPath);
-            FileStationList.ItemsSource = items.Select(i => new FsRowVm(i)).ToList();
+            _fsRawItems = (await DsmClient.ListFileStationAsync(_fsCurrentPath, 0, 1000)).ToList();
+            ApplyFileStationFilterAndRender();
         }
         catch (Exception ex) { _coordinator.PostError($"读取 File Station 失败：{ex.Message}"); }
     }
 
-    private async void FileStationList_ItemClick(object sender, ItemClickEventArgs e)
+    private void ApplyFileStationFilterAndRender()
     {
-        if (e.ClickedItem is FsRowVm vm && vm.Raw.IsDir)
+        _fsThumbCts?.Cancel();
+        _fsThumbCts = new CancellationTokenSource();
+        var ct = _fsThumbCts.Token;
+
+        bool hideSidecars = FsHideSidecarsToggle.IsChecked == true;
+        // Reuse our exact MediaSidecarMatcher so 同名 .nfo / -poster.jpg / -thumb.jpg / .srt/.ass auto-hide & pair to videos!
+        var pseudoRemotes = _fsRawItems.Select(i => new RemoteFileItem(
+            Name: i.Name,
+            Path: i.Path,
+            ParentPath: _fsCurrentPath,
+            Size: i.Size,
+            IsDir: i.IsDir,
+            Modified: i.ModifiedUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(i.ModifiedUnix) : null,
+            Created: null)).ToList();
+
+        var analysis = MediaSidecarMatcher.Analyze(pseudoRemotes, enabled: true, hideMatchedSidecars: hideSidecars);
+        var rawByPath = _fsRawItems.ToDictionary(i => i.Path, StringComparer.Ordinal);
+        var subExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".srt", ".ass", ".ssa", ".vtt" };
+        var hiddenSubs = new HashSet<string>(StringComparer.Ordinal);
+
+        var tiles = new List<FsTileVm>();
+        foreach (var vis in analysis.VisibleItems)
         {
-            _fsCurrentPath = vm.Raw.Path;
-            await RefreshFileStationAsync();
+            if (!rawByPath.TryGetValue(vis.Path, out var raw)) continue;
+            string? posterPath = null;
+            List<string>? subs = null;
+            if (!raw.IsDir && MediaSidecarMatcher.IsVideoFileName(raw.Name))
+            {
+                if (analysis.PairingsByVideoPath.TryGetValue(vis.Path, out var pairing))
+                    posterPath = pairing.PosterItem?.Path;
+                var stem = Path.GetFileNameWithoutExtension(raw.Name);
+                subs = _fsRawItems.Where(other => !other.IsDir && subExts.Contains(Path.GetExtension(other.Name))
+                        && Path.GetFileNameWithoutExtension(other.Name).StartsWith(stem, StringComparison.OrdinalIgnoreCase))
+                    .Select(s => s.Path).ToList();
+                if (hideSidecars) foreach (var sp in subs) hiddenSubs.Add(sp);
+            }
+            if (hideSidecars && !raw.IsDir && subExts.Contains(Path.GetExtension(raw.Name)) && hiddenSubs.Contains(raw.Path))
+                continue;
+            tiles.Add(new FsTileVm(raw, matchedPosterPath: posterPath, siblingSubs: subs));
         }
+        if (hideSidecars && hiddenSubs.Count > 0)
+            tiles.RemoveAll(t => hiddenSubs.Contains(t.Path));
+
+        _fsVisibleTiles = tiles;
+        FileStationGrid.ItemsSource = _fsVisibleTiles;
+        FileStationList.ItemsSource = _fsVisibleTiles;
+        int hiddenCount = _fsRawItems.Count - tiles.Count;
+        FsStatsText.Text = hiddenCount > 0
+            ? $"共 {tiles.Count} 项（已自动隐藏 {hiddenCount} 个 NFO / 海报 / 字幕附属文件）"
+            : $"共 {tiles.Count} 项";
+
+        _ = LoadFileStationThumbnailsAsync(tiles, ct);
+    }
+
+    private async Task LoadFileStationThumbnailsAsync(List<FsTileVm> tiles, CancellationToken ct)
+    {
+        using var sem = new SemaphoreSlim(4, 4);
+        var targets = tiles.Where(t => t.IsImage || !string.IsNullOrWhiteSpace(t.MatchedPosterPath)).Take(80).ToList();
+        var tasks = targets.Select(async tile =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                var path = tile.IsImage ? tile.Path : tile.MatchedPosterPath!;
+                var bytes = await DsmClient.LoadFileStationBytesAsync(path, maxBytes: 8 * 1024 * 1024, ct);
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try { tile.Thumbnail = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 320, ct: ct); }
+                    catch { }
+                });
+            }
+            catch { }
+            finally { sem.Release(); }
+        });
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private async void FileStationItem_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not FsTileVm tile) return;
+        if (tile.Raw.IsDir)
+        {
+            _fsCurrentPath = tile.Raw.Path;
+            await RefreshFileStationAsync();
+            return;
+        }
+        if (tile.IsImage)
+        {
+            // Reuse our full Apple Liquid Glass MediaGalleryDialog (with fixed centered zoom + swipe!)
+            var imageTiles = _fsVisibleTiles.Where(t => t.IsImage).ToList();
+            var idx = imageTiles.FindIndex(t => t.Path == tile.Path);
+            var galleryItems = imageTiles.Select(t => new MediaGalleryCustomItem(t.DisplayName, t.Path, t.Raw.Size, "群晖 File Station")).ToList();
+            var dlg = new MediaGalleryDialog(galleryItems, Math.Max(0, idx),
+                (item, ct) => DsmClient.LoadFileStationBytesAsync(item.Path, maxBytes: 30 * 1024 * 1024, ct))
+            { XamlRoot = XamlRoot };
+            await dlg.ShowAsync();
+            return;
+        }
+        if (tile.IsVideo)
+        {
+            var streamUrl = DsmClient.BuildFileStationDownloadUrl(tile.Raw.Path, inlineOpen: true);
+            var subUris = tile.SiblingSubtitlePaths.Select(p => new Uri(DsmClient.BuildFileStationDownloadUrl(p, inlineOpen: true))).ToList();
+            if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(new Uri(streamUrl), tile.DisplayName, subUris))
+                return;
+            Process.Start(new ProcessStartInfo(streamUrl) { UseShellExecute = true });
+            return;
+        }
+        // Other files: direct download/open
+        Process.Start(new ProcessStartInfo(DsmClient.BuildFileStationDownloadUrl(tile.Raw.Path)) { UseShellExecute = true });
     }
 
     private async void FsMkdir_Click(object sender, RoutedEventArgs e)
@@ -547,68 +992,355 @@ public sealed partial class DevicesPage : Page
         if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(box.Text)) return;
         try
         {
-            await _dsmClient.CreateFileStationFolderAsync(_fsCurrentPath, box.Text.Trim());
+            await DsmClient.CreateFileStationFolderAsync(_fsCurrentPath, box.Text.Trim());
             await RefreshFileStationAsync();
         }
         catch (Exception ex) { _coordinator.PostError($"创建目录失败：{ex.Message}"); }
     }
 
+    private async void FsRename_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmFileItem item) return;
+        var box = new TextBox { Header = "新名称", Text = item.Name };
+        var dlg = new ContentDialog { Title = "重命名群晖文件/文件夹", Content = box, PrimaryButtonText = "确定", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(box.Text)) return;
+        try
+        {
+            await DsmClient.RenameFileStationItemAsync(item.Path, box.Text.Trim());
+            await RefreshFileStationAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"重命名失败：{ex.Message}"); }
+    }
+
+    private async void FsDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmFileItem item) return;
+        var dlg = new ContentDialog { Title = "删除群晖文件", Content = $"确认从群晖 NAS 删除「{item.Name}」？", PrimaryButtonText = "确认删除", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            await DsmClient.DeleteFileStationItemAsync(item.Path);
+            await RefreshFileStationAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"删除失败：{ex.Message}"); }
+    }
+
     private void FsDownload_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not DsmFileItem item) return;
-        try
-        {
-            var url = _dsmClient.BuildFileStationDownloadUrl(item.Path);
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        }
+        try { Process.Start(new ProcessStartInfo(DsmClient.BuildFileStationDownloadUrl(item.Path)) { UseShellExecute = true }); }
         catch (Exception ex) { _coordinator.PostError($"打开下载失败：{ex.Message}"); }
     }
 
-    // MARK: - 6. LanStash Synology Photos Dual-Space Browser
+    // MARK: - 6. Synology Photos (Real Thumbnails + AI People / Places / Concepts / Albums + Infinite Pagination + MediaGalleryDialog)
 
-    private async void RefreshSynoPhotos_Click(object sender, RoutedEventArgs e) => await RefreshSynoPhotosAsync();
-    private void SynoPhotosFilter_Changed(object sender, SelectionChangedEventArgs e)
+    private bool IsSharedPhotoSpace => SynoPhotoSpaceCombo.SelectedIndex == 1;
+
+    private async void RefreshSynoPhotos_Click(object sender, RoutedEventArgs e) => await LoadSynoPhotosViewAsync();
+
+    private void SynoPhotosSpace_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (IsLoaded && _dsmClient.Session is not null) _ = RefreshSynoPhotosAsync();
+        if (IsLoaded && _activeSection == "synophotos") _ = LoadSynoPhotosViewAsync();
     }
 
-    private async Task RefreshSynoPhotosAsync()
+    private void SynoPhotoSearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!await EnsureDsmLoggedInAsync()) { SynoPhotosStatusText.Text = DsmStatusText.Text; return; }
+        if (e.Key == VirtualKey.Enter)
+        {
+            ClearPhotoCategoryFilter();
+            _photoMode = "timeline";
+            _ = LoadSynoPhotosViewAsync();
+        }
+    }
+
+    private void SynoPhotoMode_Click(object sender, RoutedEventArgs e)
+    {
+        _photoMode = (sender as FrameworkElement)?.Tag as string ?? "timeline";
+        ClearPhotoCategoryFilter();
+        _ = LoadSynoPhotosViewAsync();
+    }
+
+    private void SynoPhotoClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        ClearPhotoCategoryFilter();
+        _ = LoadSynoPhotosViewAsync();
+    }
+
+    private void ClearPhotoCategoryFilter()
+    {
+        _photoFilterAlbumId = null;
+        _photoFilterPersonId = null;
+        _photoFilterPlaceId = null;
+        _photoFilterConceptId = null;
+        _photoFilterLabel = "";
+        SynoPhotoClearFilterBtn.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task LoadSynoPhotosViewAsync()
+    {
+        if (!await EnsureDsmAsync()) { SynoPhotosStatusText.Text = DsmStatusText.Text; return; }
+        _photoThumbCts?.Cancel();
+        _photoThumbCts = new CancellationTokenSource();
+        var ct = _photoThumbCts.Token;
+
         try
         {
-            var avail = await _dsmClient.ProbePhotosAvailabilityAsync();
-            var shared = SynoPhotoSpaceCombo.SelectedIndex == 1;
-            if (shared && avail.SharedDisabledByServer)
+            var avail = await DsmClient.ProbePhotosAvailabilityAsync(ct);
+            if (IsSharedPhotoSpace && avail.SharedDisabledByServer)
             {
                 SynoPhotosStatusText.Text = "群晖 NAS 未开启 Synology Photos 共享空间（DSM 801）";
-                SynoPhotosList.ItemsSource = Array.Empty<string>();
+                SynoPeopleGrid.Visibility = Visibility.Collapsed;
+                SynoCategoryGrid.Visibility = Visibility.Collapsed;
+                SynoPhotosGrid.Visibility = Visibility.Collapsed;
+                SynoPhotoLoadMoreBar.Visibility = Visibility.Collapsed;
                 return;
             }
-            if (SynoPhotoViewCombo.SelectedIndex == 1)
+
+            bool hasActiveFilter = _photoFilterAlbumId.HasValue || _photoFilterPersonId.HasValue || _photoFilterPlaceId.HasValue || _photoFilterConceptId.HasValue;
+
+            if (_photoMode == "people" && !hasActiveFilter)
             {
-                var albums = await _dsmClient.ListPhotoAlbumsAsync();
-                SynoPhotosStatusText.Text = $"已加载 {albums.Count} 个 Synology Photos 相册（账号：{avail.UserDisplayName ?? "当前用户"}）";
-                SynoPhotosList.ItemsSource = albums.Select(a => $"📁 {a.Name} · {a.ItemCount} 项{(a.Shared ? " · 已分享" : "")}").ToList();
+                SynoPeopleGrid.Visibility = Visibility.Visible;
+                SynoCategoryGrid.Visibility = Visibility.Collapsed;
+                SynoPhotosGrid.Visibility = Visibility.Collapsed;
+                SynoPhotoLoadMoreBar.Visibility = Visibility.Collapsed;
+
+                var people = await DsmClient.ListPhotoPeopleAsync(IsSharedPhotoSpace, 0, 200, ct);
+                var vms = people.Select(p => new SynoPersonVm(p)).ToList();
+                SynoPeopleGrid.ItemsSource = vms;
+                SynoPhotosStatusText.Text = $"Synology Photos AI 人脸识别：共 {vms.Count} 位人物（点击任意人物查看 TA 的全部照片）";
+                _ = LoadPersonAvatarsAsync(vms, ct);
+                return;
             }
-            else
+
+            if (_photoMode is "albums" or "places" or "concepts" && !hasActiveFilter)
             {
-                var photos = await _dsmClient.ListPhotosAsync(sharedSpace: shared, limit: 100);
-                SynoPhotosStatusText.Text = $"已加载 {(shared ? "共享空间" : "个人空间")} {photos.Count} 项照片/视频";
-                SynoPhotosList.ItemsSource = photos.Select(p =>
-                    $"{(p.Type == "video" ? "🎬" : "🖼️")} {p.Filename} · {p.Width}×{p.Height} · {UiHelpers.FormatBytes(p.FileSize)}").ToList();
+                SynoPeopleGrid.Visibility = Visibility.Collapsed;
+                SynoCategoryGrid.Visibility = Visibility.Visible;
+                SynoPhotosGrid.Visibility = Visibility.Collapsed;
+                SynoPhotoLoadMoreBar.Visibility = Visibility.Collapsed;
+
+                var vms = new List<SynoCategoryVm>();
+                if (_photoMode == "albums")
+                {
+                    var albums = await DsmClient.ListPhotoAlbumsAsync(0, 200, ct);
+                    vms.AddRange(albums.Select(a => new SynoCategoryVm("album", a.Id, a.Name, $"{a.ItemCount} 项{(a.Shared ? " · 已分享" : "")}", a)));
+                    SynoPhotosStatusText.Text = $"已加载 {vms.Count} 个 Synology Photos 相册";
+                }
+                else if (_photoMode == "places")
+                {
+                    var places = await DsmClient.ListPhotoPlacesAsync(IsSharedPhotoSpace, ct);
+                    vms.AddRange(places.Select(p => new SynoCategoryVm("place", p.Id, p.Name, $"{p.ItemCount} 张照片")));
+                    SynoPhotosStatusText.Text = $"Synology Photos 地点分类：共 {vms.Count} 个地点";
+                }
+                else
+                {
+                    var concepts = await DsmClient.ListPhotoConceptsAsync(IsSharedPhotoSpace, ct);
+                    vms.AddRange(concepts.Select(c => new SynoCategoryVm("concept", c.Id, c.Name, $"{c.ItemCount} 张照片")));
+                    SynoPhotosStatusText.Text = $"Synology Photos AI 主题分类：共 {vms.Count} 个主题";
+                }
+                SynoCategoryGrid.ItemsSource = vms;
+                if (_photoMode == "albums") _ = LoadAlbumCoversAsync(vms, ct);
+                return;
             }
+
+            // Timeline or Filtered Photos Waterfall Grid (with Infinite Pagination!)
+            SynoPeopleGrid.Visibility = Visibility.Collapsed;
+            SynoCategoryGrid.Visibility = Visibility.Collapsed;
+            SynoPhotosGrid.Visibility = Visibility.Visible;
+            SynoPhotoClearFilterBtn.Visibility = hasActiveFilter ? Visibility.Visible : Visibility.Collapsed;
+
+            _photoTiles.Clear();
+            _photoNextOffset = 0;
+            _photoHasMore = true;
+            await AppendNextPhotoPageAsync(ct);
         }
-        catch (Exception ex) { SynoPhotosStatusText.Text = $"读取 Synology Photos 失败：{ex.Message}"; }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            SynoPhotosStatusText.Text = $"读取 Synology Photos 失败：{ex.Message}";
+        }
+    }
+
+    private async Task AppendNextPhotoPageAsync(CancellationToken ct)
+    {
+        if (_photoIsLoadingMore || !_photoHasMore) return;
+        _photoIsLoadingMore = true;
+        SynoPhotoLoadingMoreRing.IsActive = true;
+        SynoPhotoLoadMoreBar.Visibility = Visibility.Visible;
+        try
+        {
+            const int pageSize = 120;
+            var kw = SynoPhotoSearchBox.Text.Trim();
+            var batch = await DsmClient.ListPhotosAsync(
+                sharedSpace: IsSharedPhotoSpace,
+                offset: _photoNextOffset,
+                limit: pageSize,
+                albumId: _photoFilterAlbumId,
+                personId: _photoFilterPersonId,
+                geocodingId: _photoFilterPlaceId,
+                conceptId: _photoFilterConceptId,
+                keyword: string.IsNullOrWhiteSpace(kw) ? null : kw,
+                ct: ct);
+
+            var added = batch.Select(p => new SynoPhotoTileVm(p)).ToList();
+            foreach (var vm in added) _photoTiles.Add(vm);
+            _photoNextOffset += batch.Count;
+            _photoHasMore = batch.Count >= pageSize;
+            SynoPhotoLoadMoreBar.Visibility = _photoHasMore ? Visibility.Visible : Visibility.Collapsed;
+
+            var prefix = string.IsNullOrWhiteSpace(_photoFilterLabel) ? (IsSharedPhotoSpace ? "共享空间" : "个人空间") : _photoFilterLabel;
+            SynoPhotosStatusText.Text = $"{prefix} · 已加载 {_photoTiles.Count} 项{(_photoHasMore ? "（向下滚动自动继续加载全部照片）" : "（已加载全部）")}";
+
+            _ = LoadPhotoThumbnailsAsync(added, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            SynoPhotosStatusText.Text = $"加载照片分页失败：{ex.Message}";
+        }
+        finally
+        {
+            _photoIsLoadingMore = false;
+            SynoPhotoLoadingMoreRing.IsActive = false;
+        }
+    }
+
+    private void RootScroller_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_activeSection != "synophotos" || SynoPhotosGrid.Visibility != Visibility.Visible) return;
+        if (!_photoHasMore || _photoIsLoadingMore) return;
+        if (RootScroller.ScrollableHeight > 0 && RootScroller.VerticalOffset >= RootScroller.ScrollableHeight - 600)
+        {
+            _ = AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
+        }
+    }
+
+    private async void SynoPhotoLoadMore_Click(object sender, RoutedEventArgs e)
+        => await AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
+
+    private async Task LoadPhotoThumbnailsAsync(List<SynoPhotoTileVm> batch, CancellationToken ct)
+    {
+        using var sem = new SemaphoreSlim(6, 6);
+        var tasks = batch.Select(async vm =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                var bytes = await DsmClient.FetchPhotoThumbnailAsync(vm.Raw, "m", ct);
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try { vm.Thumbnail = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 360, ct: ct); }
+                    catch { }
+                });
+            }
+            catch { }
+            finally { sem.Release(); }
+        });
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private async Task LoadPersonAvatarsAsync(List<SynoPersonVm> people, CancellationToken ct)
+    {
+        using var sem = new SemaphoreSlim(6, 6);
+        var tasks = people.Select(async vm =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                var bytes = await DsmClient.FetchPersonAvatarAsync(vm.Raw, ct);
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try { vm.Avatar = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 220, ct: ct); }
+                    catch { }
+                });
+            }
+            catch { }
+            finally { sem.Release(); }
+        });
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private async Task LoadAlbumCoversAsync(List<SynoCategoryVm> albums, CancellationToken ct)
+    {
+        using var sem = new SemaphoreSlim(5, 5);
+        var tasks = albums.Where(a => a.RawAlbum is not null).Select(async vm =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                var bytes = await DsmClient.FetchAlbumCoverAsync(vm.RawAlbum!, ct);
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try { vm.Cover = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 320, ct: ct); }
+                    catch { }
+                });
+            }
+            catch { }
+            finally { sem.Release(); }
+        });
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private void SynoPerson_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SynoPersonVm person) return;
+        ClearPhotoCategoryFilter();
+        _photoFilterPersonId = person.Raw.Id;
+        _photoFilterLabel = $"人物：{person.DisplayName}";
+        _ = LoadSynoPhotosViewAsync();
+    }
+
+    private void SynoCategory_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SynoCategoryVm cat) return;
+        ClearPhotoCategoryFilter();
+        if (cat.Kind == "album") _photoFilterAlbumId = cat.Id;
+        else if (cat.Kind == "place") _photoFilterPlaceId = cat.Id;
+        else if (cat.Kind == "concept") _photoFilterConceptId = cat.Id;
+        _photoFilterLabel = cat.Title;
+        _ = LoadSynoPhotosViewAsync();
+    }
+
+    private async void SynoPhotoTile_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SynoPhotoTileVm clicked) return;
+        if (clicked.IsVideo)
+        {
+            var url = DsmClient.BuildPhotoDownloadUrl(clicked.Raw);
+            if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(new Uri(url), clicked.Raw.Filename))
+                return;
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            return;
+        }
+        // Open in our reused Liquid Glass MediaGalleryDialog (fixed centered zoom + swipe + XL/Original photo!)
+        var photoOnly = _photoTiles.Where(t => !t.IsVideo).ToList();
+        var idx = photoOnly.FindIndex(t => t.Raw.Id == clicked.Raw.Id);
+        var byId = photoOnly.ToDictionary(t => t.Raw.Id.ToString(), t => t.Raw);
+        var items = photoOnly.Select(t => new MediaGalleryCustomItem(
+            t.Raw.Filename,
+            t.Raw.Id.ToString(),
+            t.Raw.FileSize,
+            $"{t.DateCaption} · {t.Raw.Width}×{t.Raw.Height} · Synology Photos")).ToList();
+        var dlg = new MediaGalleryDialog(items, Math.Max(0, idx),
+            (item, ct) => byId.TryGetValue(item.Path, out var raw) ? DsmClient.FetchPhotoOriginalOrXlAsync(raw, ct) : Task.FromResult<byte[]?>(null))
+        { XamlRoot = XamlRoot };
+        await dlg.ShowAsync();
     }
 
     // MARK: - 7. Tailscale
 
-    private async void RefreshTailscale_Click(object sender, RoutedEventArgs e)
+    private async void RefreshTailscale_Click(object sender, RoutedEventArgs e) => await RefreshTailscaleAsync();
+
+    private async Task RefreshTailscaleAsync()
     {
         if (_activeDevice is null) return;
         var token = NasDeviceStore.UnprotectSecret(_activeDevice.TailscaleApiTokenProtected);
-        var (devices, err) = await _nasClient.FetchTailscaleDevicesAsync(_activeDevice.TailscaleTailnet, token);
+        var (devices, err) = await NasClient.FetchTailscaleDevicesAsync(_activeDevice.TailscaleTailnet, token);
         TailscaleDevicesList.ItemsSource = devices;
         TailscaleSummaryText.Text = !string.IsNullOrWhiteSpace(err) ? err : $"已读取 {devices.Count} 台 Tailscale 设备（只读模式）";
     }

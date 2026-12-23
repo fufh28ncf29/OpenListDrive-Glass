@@ -49,6 +49,8 @@ public sealed record DsmStorageSnapshot(string OverallStatus, IReadOnlyList<DsmS
 
 public sealed record DsmDockerContainer(string Id, string Name, string Image, string State, string Status, bool IsRunning, string? ImpactWarning);
 public sealed record DsmDockerImage(string Id, string Repository, string TagsDisplay, long SizeBytes, bool Upgradable);
+public sealed record DsmDockerRegistryItem(string Name, string Registry, string Description, long Stars, bool IsOfficial);
+public sealed record DsmDockerPullProgress(string TaskId, string Repository, string Tag, bool Finished, double? Percent);
 public sealed record DsmDockerNetwork(string Id, string Name, string Driver, string Subnet, string Gateway);
 public sealed record DsmDockerProject(string Id, string Name, string Status);
 public sealed record DsmDockerLogEntry(string Time, string Level, string Container, string Message);
@@ -57,6 +59,9 @@ public sealed record DsmFileItem(string Path, string Name, bool IsDir, long Size
 public sealed record DsmPhotosAvailability(bool PersonalAvailable, bool SharedAvailable, bool SharedDisabledByServer, string? UserDisplayName);
 public sealed record DsmPhotoItem(int Id, string Filename, string Type, long FileSize, long TimeUnix, int Width, int Height, int? ThumbnailUnitId, string? CacheKey, bool IsSharedSpace);
 public sealed record DsmPhotoAlbum(int Id, string Name, int ItemCount, string Type, bool Shared, int? CoverUnitId, string? CoverCacheKey);
+public sealed record DsmPhotoPerson(int Id, string Name, int ItemCount, bool Visible, bool IsSharedSpace, int CoverUnitId, string? CoverCacheKey, string CoverType);
+public sealed record DsmPhotoConcept(int Id, string Name, int ItemCount, bool IsSharedSpace);
+public sealed record DsmPhotoPlace(int Id, string Name, int ItemCount, bool IsSharedSpace);
 
 /// <summary>
 /// Full LanStash-derived Synology DSM multi-module client for Windows:
@@ -430,23 +435,31 @@ public sealed class LanStashDsmClient : IDisposable
 
     public async Task ControlContainerAsync(string name, string action, CancellationToken ct = default)
     {
-        await CallApiAsync("SYNO.Docker.Container", action, preferredVersion: 1,
-            new Dictionary<string, string> { ["name"] = EncodeParam("SYNO.Docker.Container", name) },
-            usePost: true, ct: ct).ConfigureAwait(false);
+        const string api = "SYNO.Docker.Container";
+        var p = new Dictionary<string, string> { ["name"] = EncodeParam(api, name) };
+        if (string.Equals(action, "delete", StringComparison.OrdinalIgnoreCase))
+        {
+            p["force"] = "false";
+            p["preserve_profile"] = "false";
+        }
+        await CallApiAsync(api, action, preferredVersion: 1, p, usePost: true, ct: ct).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<DsmDockerLogEntry>> FetchContainerLogsAsync(int limit = 150, CancellationToken ct = default)
+    public async Task<IReadOnlyList<DsmDockerLogEntry>> FetchContainerLogsAsync(int limit = 150, string? containerFilter = null, CancellationToken ct = default)
     {
-        var data = await CallApiAsync("SYNO.Docker.Log", "list", preferredVersion: 1,
+        const string api = "SYNO.Docker.Log";
+        // Exact LanStash DsmRepository.ContainerManager.Private.cs:233 contract:
+        // offset/limit/datefrom/dateto stay raw numbers; string fields are JSON-encoded when requestFormat=="JSON"!
+        var data = await CallApiAsync(api, "list", preferredVersion: 1,
             new Dictionary<string, string>
             {
-                ["action"] = "load",
+                ["action"] = EncodeParam(api, "load"),
                 ["offset"] = "0",
                 ["limit"] = limit.ToString(CultureInfo.InvariantCulture),
-                ["sort_by"] = "time",
-                ["sort_dir"] = "DESC",
-                ["loglevel"] = "",
-                ["filter_content"] = "",
+                ["sort_by"] = EncodeParam(api, "time"),
+                ["sort_dir"] = EncodeParam(api, "DESC"),
+                ["loglevel"] = EncodeParam(api, ""),
+                ["filter_content"] = EncodeParam(api, containerFilter ?? ""),
                 ["datefrom"] = "0",
                 ["dateto"] = "0"
             }, ct: ct).ConfigureAwait(false);
@@ -484,6 +497,68 @@ public sealed class LanStashDsmClient : IDisposable
         return list;
     }
 
+    public async Task<IReadOnlyList<DsmDockerRegistryItem>> SearchDockerRegistryAsync(string query, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Registry";
+        var data = await CallApiAsync(api, "search", preferredVersion: 1,
+            new Dictionary<string, string>
+            {
+                ["offset"] = "0",
+                ["limit"] = "30",
+                ["page_size"] = "30",
+                ["q"] = EncodeParam(api, query.Trim())
+            }, ct: ct).ConfigureAwait(false);
+        var arr = (data["data"] ?? data["items"] ?? data["results"]) as JsonArray;
+        var list = new List<DsmDockerRegistryItem>();
+        if (arr is null) return list;
+        foreach (var obj in arr.OfType<JsonObject>())
+        {
+            list.Add(new DsmDockerRegistryItem(
+                Name: FirstNonEmpty(ReadStr(obj, "name"), ReadStr(obj, "repository"), ReadStr(obj, "repo"), ""),
+                Registry: FirstNonEmpty(ReadStr(obj, "registry"), "docker.io"),
+                Description: ReadStr(obj, "description"),
+                Stars: ReadLong(obj, "star_count") > 0 ? ReadLong(obj, "star_count") : ReadLong(obj, "stars"),
+                IsOfficial: obj["is_official"]?.GetValue<bool>() == true || obj["official"]?.GetValue<bool>() == true));
+        }
+        return list;
+    }
+
+    public async Task<string> StartPullDockerImageAsync(string repository, string tag = "latest", CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Image";
+        var data = await CallApiAsync(api, "pull_start", preferredVersion: 1,
+            new Dictionary<string, string>
+            {
+                ["repository"] = EncodeParam(api, repository.Trim()),
+                ["tag"] = EncodeParam(api, string.IsNullOrWhiteSpace(tag) ? "latest" : tag.Trim())
+            }, usePost: true, ct: ct).ConfigureAwait(false);
+        return ReadStr(data, "task_id");
+    }
+
+    public async Task<DsmDockerPullProgress> GetPullDockerImageStatusAsync(string taskId, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Image";
+        var data = await CallApiAsync(api, "pull_status", preferredVersion: 1,
+            new Dictionary<string, string> { ["task_id"] = EncodeParam(api, taskId) }, ct: ct).ConfigureAwait(false);
+        var finished = data["finished"]?.GetValue<bool>() == true;
+        var cur = ReadLong(data, "current");
+        var tot = ReadLong(data, "total");
+        double? pct = tot > 0 ? Math.Clamp(cur * 100.0 / tot, 0, 100) : (finished ? 100 : null);
+        return new DsmDockerPullProgress(taskId, ReadStr(data, "repository"), ReadStr(data, "tag"), finished, pct);
+    }
+
+    public async Task DeleteDockerImageAsync(DsmDockerImage image, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Image";
+        var tags = image.TagsDisplay.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        object entry = tags.Length > 0 && !string.IsNullOrWhiteSpace(image.Repository)
+            ? new Dictionary<string, object> { ["repository"] = image.Repository, ["tags"] = tags }
+            : new Dictionary<string, object> { ["identity"] = image.Id };
+        await CallApiAsync(api, "delete", preferredVersion: 1,
+            new Dictionary<string, string> { ["images"] = JsonSerializer.Serialize(new[] { entry }) },
+            usePost: true, ct: ct).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<DsmDockerNetwork>> ListDockerNetworksAsync(CancellationToken ct = default)
     {
         var data = await CallApiAsync("SYNO.Docker.Network", "list", preferredVersion: 1,
@@ -503,13 +578,50 @@ public sealed class LanStashDsmClient : IDisposable
         return list;
     }
 
+    public async Task CreateDockerNetworkAsync(string name, string? subnet = null, string? gateway = null, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Network";
+        var p = new Dictionary<string, string>
+        {
+            ["name"] = EncodeParam(api, name.Trim()),
+            ["enable_ipv6"] = "false",
+            ["disable_masquerade"] = "false"
+        };
+        if (!string.IsNullOrWhiteSpace(subnet)) p["subnet"] = EncodeParam(api, subnet.Trim());
+        if (!string.IsNullOrWhiteSpace(gateway)) p["gateway"] = EncodeParam(api, gateway.Trim());
+        await CallApiAsync(api, "create", preferredVersion: 1, p, usePost: true, ct: ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteDockerNetworkAsync(DsmDockerNetwork network, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Network";
+        var payload = new[] { new Dictionary<string, object> { ["id"] = network.Id, ["name"] = network.Name, ["driver"] = network.Driver } };
+        await CallApiAsync(api, "remove", preferredVersion: 1,
+            new Dictionary<string, string> { ["networks"] = JsonSerializer.Serialize(payload) },
+            usePost: true, ct: ct).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<DsmDockerProject>> ListDockerProjectsAsync(CancellationToken ct = default)
     {
         var data = await CallApiAsync("SYNO.Docker.Project", "list", preferredVersion: 1,
             new Dictionary<string, string> { ["offset"] = "0", ["limit"] = "-1" }, ct: ct).ConfigureAwait(false);
         var arr = (data["projects"] ?? data["project"] ?? data["data"] ?? data["list"]) as JsonArray;
         var list = new List<DsmDockerProject>();
-        if (arr is null) return list;
+        if (arr is null)
+        {
+            // DSM 7.2 Container Manager often returns projects keyed by ID object map!
+            foreach (var kv in data)
+            {
+                if (kv.Value is JsonObject obj && (!string.IsNullOrEmpty(ReadStr(obj, "name")) || !string.IsNullOrEmpty(ReadStr(obj, "id"))))
+                {
+                    list.Add(new DsmDockerProject(
+                        Id: FirstNonEmpty(ReadStr(obj, "id"), kv.Key),
+                        Name: FirstNonEmpty(ReadStr(obj, "name"), ReadStr(obj, "project_name"), kv.Key),
+                        Status: ReadStr(obj, "status")));
+                }
+            }
+            return list;
+        }
         foreach (var obj in arr.OfType<JsonObject>())
         {
             list.Add(new DsmDockerProject(
@@ -520,9 +632,17 @@ public sealed class LanStashDsmClient : IDisposable
         return list;
     }
 
+    public async Task ControlDockerProjectAsync(string projectId, string action, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Project";
+        await CallApiAsync(api, action, preferredVersion: 1,
+            new Dictionary<string, string> { ["id"] = EncodeParam(api, projectId) },
+            usePost: true, ct: ct).ConfigureAwait(false);
+    }
+
     // MARK: - 3. File Station (Ported from LanStash DsmRepository.Files.cs)
 
-    public async Task<IReadOnlyList<DsmFileItem>> ListFileStationAsync(string folderPath = "", int offset = 0, int limit = 200, CancellationToken ct = default)
+    public async Task<IReadOnlyList<DsmFileItem>> ListFileStationAsync(string folderPath = "", int offset = 0, int limit = 500, CancellationToken ct = default)
     {
         const string api = "SYNO.FileStation.List";
         var isRoot = string.IsNullOrWhiteSpace(folderPath) || folderPath == "/";
@@ -530,7 +650,7 @@ public sealed class LanStashDsmClient : IDisposable
         var parameters = new Dictionary<string, string>
         {
             ["offset"] = offset.ToString(CultureInfo.InvariantCulture),
-            ["limit"] = Math.Min(limit, 500).ToString(CultureInfo.InvariantCulture),
+            ["limit"] = Math.Min(limit, 1000).ToString(CultureInfo.InvariantCulture),
             ["sort_by"] = EncodeParam(api, "name"),
             ["sort_direction"] = EncodeParam(api, "asc"),
             ["additional"] = "[\"real_path\",\"size\",\"owner\",\"time\",\"perm\"]"
@@ -580,14 +700,37 @@ public sealed class LanStashDsmClient : IDisposable
             }, usePost: true, ct: ct).ConfigureAwait(false);
     }
 
-    public string BuildFileStationDownloadUrl(string remotePath)
+    public async Task DeleteFileStationItemAsync(string remotePath, CancellationToken ct = default)
+    {
+        const string api = "SYNO.FileStation.Delete";
+        await CallApiAsync(api, "delete", preferredVersion: 2,
+            new Dictionary<string, string>
+            {
+                ["path"] = JsonSerializer.Serialize(new[] { remotePath })
+            }, usePost: true, ct: ct).ConfigureAwait(false);
+    }
+
+    public string BuildFileStationDownloadUrl(string remotePath, bool inlineOpen = false)
     {
         var sess = Session ?? throw new InvalidOperationException("尚未登录 DSM");
         var p = Uri.EscapeDataString($"[\"{remotePath.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"]");
-        return $"{sess.BaseUrl}/webapi/entry.cgi?api=SYNO.FileStation.Download&version=2&method=download&path={p}&mode=download&_sid={Uri.EscapeDataString(sess.Sid)}";
+        var mode = inlineOpen ? "open" : "download";
+        return $"{sess.BaseUrl}/webapi/entry.cgi?api=SYNO.FileStation.Download&version=2&method=download&path={p}&mode={mode}&_sid={Uri.EscapeDataString(sess.Sid)}";
     }
 
-    // MARK: - 4. Synology Photos Dual-Space (Ported from LanStash SynologyPhotosRepository)
+    public async Task<byte[]?> LoadFileStationBytesAsync(string remotePath, int maxBytes = 25 * 1024 * 1024, CancellationToken ct = default)
+    {
+        if (Session is null) return null;
+        var url = BuildFileStationDownloadUrl(remotePath, inlineOpen: true);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) return null;
+        if (resp.Content.Headers.ContentLength is long len && len > maxBytes) return null;
+        return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+    }
+
+    // MARK: - 4. Synology Photos Dual-Space + AI People / Places / Concepts / Thumbnails / Originals (LanStash)
 
     public async Task<DsmPhotosAvailability> ProbePhotosAvailabilityAsync(CancellationToken ct = default)
     {
@@ -618,7 +761,16 @@ public sealed class LanStashDsmClient : IDisposable
         return new DsmPhotosAvailability(personalOk, sharedOk, sharedDisabled, displayName);
     }
 
-    public async Task<IReadOnlyList<DsmPhotoItem>> ListPhotosAsync(bool sharedSpace = false, int offset = 0, int limit = 80, int? albumId = null, string? keyword = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<DsmPhotoItem>> ListPhotosAsync(
+        bool sharedSpace = false,
+        int offset = 0,
+        int limit = 120,
+        int? albumId = null,
+        int? personId = null,
+        int? geocodingId = null,
+        int? conceptId = null,
+        string? keyword = null,
+        CancellationToken ct = default)
     {
         var prefix = sharedSpace ? "SYNO.FotoTeam" : "SYNO.Foto";
         JsonObject data;
@@ -644,6 +796,9 @@ public sealed class LanStashDsmClient : IDisposable
                 ["additional"] = "[\"thumbnail\",\"resolution\",\"orientation\"]"
             };
             if (albumId.HasValue) p["album_id"] = albumId.Value.ToString(CultureInfo.InvariantCulture);
+            if (personId.HasValue) p["person_id"] = personId.Value.ToString(CultureInfo.InvariantCulture);
+            if (geocodingId.HasValue) p["geocoding_id"] = geocodingId.Value.ToString(CultureInfo.InvariantCulture);
+            if (conceptId.HasValue) p["concept_id"] = conceptId.Value.ToString(CultureInfo.InvariantCulture);
             data = await CallApiAsync(api, "list", preferredVersion: 4, p, ct: ct).ConfigureAwait(false);
         }
 
@@ -669,7 +824,71 @@ public sealed class LanStashDsmClient : IDisposable
         return list;
     }
 
-    public async Task<IReadOnlyList<DsmPhotoAlbum>> ListPhotoAlbumsAsync(int offset = 0, int limit = 100, CancellationToken ct = default)
+    public async Task<IReadOnlyList<DsmPhotoPerson>> ListPhotoPeopleAsync(bool sharedSpace = false, int offset = 0, int limit = 200, CancellationToken ct = default)
+    {
+        var api = sharedSpace ? "SYNO.FotoTeam.Browse.Person" : "SYNO.Foto.Browse.Person";
+        var data = await CallApiAsync(api, "list", preferredVersion: 1,
+            new Dictionary<string, string>
+            {
+                ["offset"] = offset.ToString(CultureInfo.InvariantCulture),
+                ["limit"] = limit.ToString(CultureInfo.InvariantCulture),
+                ["show_more"] = "true",
+                ["additional"] = "[\"thumbnail\"]"
+            }, ct: ct).ConfigureAwait(false);
+        var list = new List<DsmPhotoPerson>();
+        if (data["list"] is not JsonArray arr) return list;
+        foreach (var obj in arr.OfType<JsonObject>())
+        {
+            var id = ReadInt(obj, "id") ?? 0;
+            if (id <= 0) continue;
+            var thumb = obj["additional"]?["thumbnail"] as JsonObject;
+            var unitId = ReadInt(thumb, "unit_id");
+            list.Add(new DsmPhotoPerson(
+                Id: id,
+                Name: ReadStr(obj, "name"),
+                ItemCount: ReadInt(obj, "item_count") ?? 0,
+                Visible: obj["show"]?.GetValue<bool>() != false,
+                IsSharedSpace: sharedSpace,
+                CoverUnitId: unitId is > 0 ? unitId.Value : id,
+                CoverCacheKey: ReadStr(thumb, "cache_key"),
+                CoverType: unitId is > 0 ? "unit" : "person"));
+        }
+        return list;
+    }
+
+    public async Task<IReadOnlyList<DsmPhotoConcept>> ListPhotoConceptsAsync(bool sharedSpace = false, CancellationToken ct = default)
+    {
+        var api = sharedSpace ? "SYNO.FotoTeam.Browse.Concept" : "SYNO.Foto.Browse.Concept";
+        var data = await CallApiAsync(api, "list", preferredVersion: 2,
+            new Dictionary<string, string> { ["offset"] = "0", ["limit"] = "200" }, ct: ct).ConfigureAwait(false);
+        var list = new List<DsmPhotoConcept>();
+        if (data["list"] is not JsonArray arr) return list;
+        foreach (var obj in arr.OfType<JsonObject>())
+        {
+            var id = ReadInt(obj, "id") ?? 0;
+            if (id <= 0) continue;
+            list.Add(new DsmPhotoConcept(id, ReadStr(obj, "name"), ReadInt(obj, "item_count") ?? 0, sharedSpace));
+        }
+        return list;
+    }
+
+    public async Task<IReadOnlyList<DsmPhotoPlace>> ListPhotoPlacesAsync(bool sharedSpace = false, CancellationToken ct = default)
+    {
+        var api = sharedSpace ? "SYNO.FotoTeam.Browse.Geocoding" : "SYNO.Foto.Browse.Geocoding";
+        var data = await CallApiAsync(api, "list", preferredVersion: 1,
+            new Dictionary<string, string> { ["offset"] = "0", ["limit"] = "200" }, ct: ct).ConfigureAwait(false);
+        var list = new List<DsmPhotoPlace>();
+        if (data["list"] is not JsonArray arr) return list;
+        foreach (var obj in arr.OfType<JsonObject>())
+        {
+            var id = ReadInt(obj, "id") ?? 0;
+            if (id <= 0) continue;
+            list.Add(new DsmPhotoPlace(id, ReadStr(obj, "name"), ReadInt(obj, "item_count") ?? 0, sharedSpace));
+        }
+        return list;
+    }
+
+    public async Task<IReadOnlyList<DsmPhotoAlbum>> ListPhotoAlbumsAsync(int offset = 0, int limit = 200, CancellationToken ct = default)
     {
         var data = await CallApiAsync("SYNO.Foto.Browse.Album", "list", preferredVersion: 4,
             new Dictionary<string, string>
@@ -695,15 +914,79 @@ public sealed class LanStashDsmClient : IDisposable
         return list;
     }
 
-    public async Task<byte[]?> FetchPhotoThumbnailAsync(DsmPhotoItem item, string size = "sm", CancellationToken ct = default)
+    public async Task<byte[]?> FetchPhotoThumbnailAsync(DsmPhotoItem item, string size = "m", CancellationToken ct = default)
     {
-        if (Session is null || !item.ThumbnailUnitId.HasValue || string.IsNullOrWhiteSpace(item.CacheKey)) return null;
-        var api = item.IsSharedSpace ? "SYNO.FotoTeam.Thumbnail" : "SYNO.Foto.Thumbnail";
-        var url = $"{Session.BaseUrl}/webapi/entry.cgi?api={api}&version=2&method=get&id={item.ThumbnailUnitId.Value}&type=unit&size={size}&cache_key={Uri.EscapeDataString(item.CacheKey)}&_sid={Uri.EscapeDataString(Session.Sid)}";
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        return resp.IsSuccessStatusCode ? await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false) : null;
+        if (Session is null) return null;
+        var unitId = item.ThumbnailUnitId ?? item.Id;
+        var cacheKey = !string.IsNullOrWhiteSpace(item.CacheKey) ? item.CacheKey : $"{unitId}_{item.TimeUnix}";
+        return await FetchSynologyThumbCoreAsync(item.IsSharedSpace, unitId, cacheKey, "unit", size, ct).ConfigureAwait(false);
+    }
+
+    public async Task<byte[]?> FetchPersonAvatarAsync(DsmPhotoPerson person, CancellationToken ct = default)
+    {
+        if (Session is null) return null;
+        var cacheKey = !string.IsNullOrWhiteSpace(person.CoverCacheKey) ? person.CoverCacheKey : $"{person.CoverUnitId}_0";
+        var bytes = await FetchSynologyThumbCoreAsync(person.IsSharedSpace, person.CoverUnitId, cacheKey, person.CoverType, "m", ct).ConfigureAwait(false);
+        return bytes ?? await FetchSynologyThumbCoreAsync(person.IsSharedSpace, person.CoverUnitId, cacheKey, person.CoverType, "sm", ct).ConfigureAwait(false);
+    }
+
+    public async Task<byte[]?> FetchAlbumCoverAsync(DsmPhotoAlbum album, CancellationToken ct = default)
+    {
+        if (Session is null || album.CoverUnitId is not > 0 || string.IsNullOrWhiteSpace(album.CoverCacheKey)) return null;
+        return await FetchSynologyThumbCoreAsync(false, album.CoverUnitId.Value, album.CoverCacheKey, "unit", "m", ct).ConfigureAwait(false);
+    }
+
+    private async Task<byte[]?> FetchSynologyThumbCoreAsync(bool sharedSpace, int unitId, string cacheKey, string type, string size, CancellationToken ct)
+    {
+        if (Session is null) return null;
+        var api = sharedSpace ? "SYNO.FotoTeam.Thumbnail" : "SYNO.Foto.Thumbnail";
+        var seg = sharedSpace ? "t" : "p";
+        var qKey = Uri.EscapeDataString($"\"{cacheKey}\"");
+        var qType = Uri.EscapeDataString($"\"{type}\"");
+        var qSize = Uri.EscapeDataString($"\"{size}\"");
+        var urls = new[]
+        {
+            $"{Session.BaseUrl}/synofoto/api/v2/{seg}/Thumbnail/get?api={api}&version=2&method=get&id={unitId}&cache_key={qKey}&type={qType}&size={qSize}&_sid={Uri.EscapeDataString(Session.Sid)}",
+            $"{Session.BaseUrl}/webapi/entry.cgi?api={api}&version=2&method=get&id={unitId}&cache_key={Uri.EscapeDataString(cacheKey)}&type={Uri.EscapeDataString(type)}&size={Uri.EscapeDataString(size)}&_sid={Uri.EscapeDataString(Session.Sid)}"
+        };
+        foreach (var url in urls)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
+                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode && resp.Content.Headers.ContentType?.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+                    return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    public string BuildPhotoDownloadUrl(DsmPhotoItem item)
+    {
+        var sess = Session ?? throw new InvalidOperationException("尚未登录 DSM");
+        var api = item.IsSharedSpace ? "SYNO.FotoTeam.Download" : "SYNO.Foto.Download";
+        var idParam = item.ThumbnailUnitId is > 0 ? $"unit_id=[{item.ThumbnailUnitId.Value}]" : $"item_id=[{item.Id}]";
+        return $"{sess.BaseUrl}/webapi/entry.cgi?api={api}&version=2&method=download&{idParam}&_sid={Uri.EscapeDataString(sess.Sid)}";
+    }
+
+    public async Task<byte[]?> FetchPhotoOriginalOrXlAsync(DsmPhotoItem item, CancellationToken ct = default)
+    {
+        if (Session is null) return null;
+        // Prefer fast XL thumbnail for huge photos, fallback to full original download
+        var xl = await FetchPhotoThumbnailAsync(item, "xl", ct).ConfigureAwait(false);
+        if (xl is { Length: > 1024 }) return xl;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, BuildPhotoDownloadUrl(item));
+            if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode) return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+        catch { }
+        return await FetchPhotoThumbnailAsync(item, "m", ct).ConfigureAwait(false);
     }
 
     private static string NormalizeApiPath(string raw)

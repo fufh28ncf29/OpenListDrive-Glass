@@ -687,17 +687,36 @@ public sealed partial class PhotosPage : Page
         ExifPathText.Text = $"云端路径：{asset.RemotePath}";
     }
 
-    private void ZoomIn_Click(object sender, RoutedEventArgs e)
+    private void ZoomLightboxAroundPoint(float nextZoom, double? anchorX = null, double? anchorY = null, bool disableAnimation = false)
     {
-        var next = Math.Min(6.0f, LightboxZoomViewer.ZoomFactor + 0.5f);
-        LightboxZoomViewer.ChangeView(null, null, next);
+        nextZoom = Math.Clamp(nextZoom, 1.0f, 6.0f);
+        if (nextZoom <= 1.001f)
+        {
+            LightboxZoomViewer.ChangeView(0, 0, 1.0f, disableAnimation);
+            return;
+        }
+        var oldZoom = Math.Max(0.01, LightboxZoomViewer.ZoomFactor);
+        var vw = LightboxZoomViewer.ViewportWidth > 0 ? LightboxZoomViewer.ViewportWidth : LightboxZoomViewer.ActualWidth;
+        var vh = LightboxZoomViewer.ViewportHeight > 0 ? LightboxZoomViewer.ViewportHeight : LightboxZoomViewer.ActualHeight;
+        if (vw <= 0 || vh <= 0)
+        {
+            LightboxZoomViewer.ChangeView(null, null, nextZoom, disableAnimation);
+            return;
+        }
+        var ax = anchorX ?? (vw / 2.0);
+        var ay = anchorY ?? (vh / 2.0);
+        var contentX = (LightboxZoomViewer.HorizontalOffset + ax) / oldZoom;
+        var contentY = (LightboxZoomViewer.VerticalOffset + ay) / oldZoom;
+        var targetX = Math.Max(0, contentX * nextZoom - ax);
+        var targetY = Math.Max(0, contentY * nextZoom - ay);
+        LightboxZoomViewer.ChangeView(targetX, targetY, nextZoom, disableAnimation);
     }
 
+    private void ZoomIn_Click(object sender, RoutedEventArgs e)
+        => ZoomLightboxAroundPoint(LightboxZoomViewer.ZoomFactor + 0.5f);
+
     private void ZoomOut_Click(object sender, RoutedEventArgs e)
-    {
-        var next = Math.Max(1.0f, LightboxZoomViewer.ZoomFactor - 0.5f);
-        LightboxZoomViewer.ChangeView(null, null, next);
-    }
+        => ZoomLightboxAroundPoint(LightboxZoomViewer.ZoomFactor - 0.5f);
 
     private void ZoomReset_Click(object sender, RoutedEventArgs e)
         => LightboxZoomViewer.ChangeView(0, 0, 1.0f);
@@ -707,8 +726,15 @@ public sealed partial class PhotosPage : Page
 
     private void LightboxZoomViewer_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        var next = LightboxZoomViewer.ZoomFactor > 1.05f ? 1.0f : 2.5f;
-        LightboxZoomViewer.ChangeView(null, null, next);
+        if (LightboxZoomViewer.ZoomFactor > 1.05f)
+        {
+            LightboxZoomViewer.ChangeView(0, 0, 1.0f);
+        }
+        else
+        {
+            var pt = e.GetPosition(LightboxZoomViewer);
+            ZoomLightboxAroundPoint(2.5f, pt.X, pt.Y);
+        }
     }
 
     private void LightboxStage_ManipulationCompleted(object sender, ManipulationCompletedRoutedEventArgs e)

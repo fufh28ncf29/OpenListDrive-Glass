@@ -104,10 +104,13 @@ public sealed class LanStashDsmTests
 
                 string body = api switch
                 {
-                    "SYNO.API.Info" => """{"success":true,"data":{"SYNO.API.Auth":{"path":"entry.cgi","minVersion":3,"maxVersion":7},"SYNO.FileStation.List":{"path":"entry.cgi","minVersion":1,"maxVersion":2,"requestFormat":"JSON"},"SYNO.Foto.Browse.Item":{"path":"entry.cgi","minVersion":1,"maxVersion":4},"SYNO.FotoTeam.Browse.Item":{"path":"entry.cgi","minVersion":1,"maxVersion":4},"SYNO.Foto.Setting.TeamSpace":{"path":"entry.cgi","minVersion":1,"maxVersion":1}}}""",
+                    "SYNO.API.Info" => """{"success":true,"data":{"SYNO.API.Auth":{"path":"entry.cgi","minVersion":3,"maxVersion":7},"SYNO.Docker.Log":{"path":"entry.cgi","minVersion":1,"maxVersion":1,"requestFormat":"JSON"},"SYNO.Docker.Image":{"path":"entry.cgi","minVersion":1,"maxVersion":1,"requestFormat":"JSON"},"SYNO.FileStation.List":{"path":"entry.cgi","minVersion":1,"maxVersion":2,"requestFormat":"JSON"},"SYNO.Foto.Browse.Item":{"path":"entry.cgi","minVersion":1,"maxVersion":4},"SYNO.Foto.Browse.Person":{"path":"entry.cgi","minVersion":1,"maxVersion":1},"SYNO.FotoTeam.Browse.Item":{"path":"entry.cgi","minVersion":1,"maxVersion":4},"SYNO.Foto.Setting.TeamSpace":{"path":"entry.cgi","minVersion":1,"maxVersion":1}}}""",
                     "SYNO.API.Auth" => """{"success":true,"data":{"sid":"sid-ok","synotoken":"csrf-ok","did":"did-1"}}""",
+                    "SYNO.Docker.Log" when q["action"] == "\"load\"" && q["offset"] == "0" => """{"success":true,"data":{"logs":[{"time":"2026-12-24 01:00:00","level":"INFO","container":"openlist","msg":"started"}]}}""",
+                    "SYNO.Docker.Log" => """{"success":false,"error":{"code":114}}""",
                     "SYNO.FileStation.List" when method == "list_share" => """{"success":true,"data":{"shares":[{"path":"/homes","name":"homes","isdir":true}]}}""",
                     "SYNO.Foto.Setting.TeamSpace" => """{"success":false,"error":{"code":801}}""",
+                    "SYNO.Foto.Browse.Person" => """{"success":true,"data":{"list":[{"id":7,"name":"Alice","item_count":128,"show":true,"additional":{"thumbnail":{"unit_id":701,"cache_key":"ck_p"}}}]}}""",
                     "SYNO.Foto.Browse.Item" => """{"success":true,"data":{"list":[{"id":42,"filename":"IMG_001.HEIC","type":"photo","filesize":2048,"time":1700000000,"additional":{"thumbnail":{"unit_id":42,"cache_key":"ck"},"resolution":{"width":4032,"height":3024}}}]}}""",
                     _ => """{"success":true,"data":{}}"""
                 };
@@ -127,6 +130,11 @@ public sealed class LanStashDsmTests
             Assert.Equal("csrf-ok", client.Session?.SynoToken);
             Assert.Equal("\"name\"", client.EncodeParam("SYNO.FileStation.List", "name"));
 
+            // Verify SYNO.Docker.Log.list encodes string params as JSON (no DSM Error 114!)
+            var logs = await client.FetchContainerLogsAsync(50);
+            Assert.Single(logs);
+            Assert.Equal("openlist", logs[0].Container);
+
             var shares = await client.ListFileStationAsync("");
             Assert.Single(shares);
             Assert.Equal("/homes", shares[0].Path);
@@ -135,9 +143,64 @@ public sealed class LanStashDsmTests
             Assert.True(avail.PersonalAvailable);
             Assert.True(avail.SharedDisabledByServer);
 
+            var people = await client.ListPhotoPeopleAsync(sharedSpace: false);
+            Assert.Single(people);
+            Assert.Equal("Alice", people[0].Name);
+            Assert.Equal(128, people[0].ItemCount);
+
             var photos = await client.ListPhotosAsync(sharedSpace: false);
             Assert.Single(photos);
             Assert.Equal("IMG_001.HEIC", photos[0].Filename);
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+            await serverTask;
+        }
+    }
+
+    [Fact]
+    public async Task Qbittorrent_SupportsLanNoPasswordAuthBypass()
+    {
+        int port = FindFreePort();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        var cts = new CancellationTokenSource();
+        var serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                var path = ctx.Request.Url?.AbsolutePath ?? "";
+                string body = path switch
+                {
+                    "/api/v2/app/webapiVersion" => "2.11.2",
+                    "/api/v2/app/version" => "v5.0.3",
+                    "/api/v2/torrents/info" => """[{"hash":"abc123","name":"Ubuntu.iso","state":"uploading","progress":1.0,"dlspeed":0,"upspeed":1024,"size":4096,"ratio":2.5,"category":"linux","save_path":"/downloads"}]""",
+                    "/api/v2/auth/login" => "Fails.",
+                    _ => ""
+                };
+                ctx.Response.StatusCode = 200;
+                var bytes = Encoding.UTF8.GetBytes(body);
+                await ctx.Response.OutputStream.WriteAsync(bytes);
+                ctx.Response.Close();
+            }
+        });
+
+        try
+        {
+            using var nas = new OpenListDrive.SDK.NasMultiServiceClient();
+            var (ok, appVer, apiVer, msg) = await nas.LoginQbittorrentAsync($"http://127.0.0.1:{port}", "", "");
+            Assert.True(ok, msg);
+            Assert.Equal("v5.0.3", appVer);
+            Assert.Equal("2.11.2", apiVer);
+            var torrents = await nas.FetchQbTorrentsAsync($"http://127.0.0.1:{port}");
+            Assert.Single(torrents);
+            Assert.Equal("Ubuntu.iso", torrents[0].Name);
         }
         finally
         {

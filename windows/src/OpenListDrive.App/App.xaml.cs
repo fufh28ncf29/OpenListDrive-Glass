@@ -101,6 +101,13 @@ public partial class App : Application
                 PendingInitialShellAction = null;
                 await Coordinator.HandleShellCommandAsync(pending);
             }
+            // Silently warm persistent NAS connections (DSM + qBittorrent) in background without blocking local OpenList!
+            var firstNas = Services.NasDeviceStore.Shared.Devices.FirstOrDefault();
+            if (firstNas is not null)
+            {
+                _ = Services.NasSessionHub.Shared.EnsureDsmConnectedAsync(firstNas);
+                _ = Services.NasSessionHub.Shared.EnsureQbConnectedAsync(firstNas);
+            }
         });
     }
 

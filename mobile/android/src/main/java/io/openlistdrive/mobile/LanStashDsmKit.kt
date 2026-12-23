@@ -60,6 +60,10 @@ internal data class LanStashPhotoEntry(
 )
 
 internal class LanStashAndroidDsmClient {
+    companion object {
+        val shared = LanStashAndroidDsmClient()
+    }
+
     private val http = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -341,7 +345,16 @@ internal class LanStashAndroidDsmClient {
     }
 
     suspend fun fetchDockerLogs(): List<String> = withContext(Dispatchers.IO) {
-        val d = callApi("SYNO.Docker.Log", "list", 1, mapOf("action" to "load", "offset" to "0", "limit" to "80", "sort_by" to "time", "sort_dir" to "DESC", "loglevel" to "", "filter_content" to "", "datefrom" to "0", "dateto" to "0"))
+        val api = "SYNO.Docker.Log"
+        val d = callApi(
+            api, "list", 1,
+            mapOf(
+                "action" to enc(api, "load"), "offset" to "0", "limit" to "80",
+                "sort_by" to enc(api, "time"), "sort_dir" to enc(api, "DESC"),
+                "loglevel" to enc(api, ""), "filter_content" to enc(api, ""),
+                "datefrom" to "0", "dateto" to "0"
+            )
+        )
         val arr = d.optJSONArray("logs") ?: d.optJSONArray("events") ?: d.optJSONArray("data") ?: return@withContext emptyList()
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null

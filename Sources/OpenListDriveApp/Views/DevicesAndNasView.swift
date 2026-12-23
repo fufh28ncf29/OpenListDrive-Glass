@@ -102,7 +102,7 @@ struct DevicesAndNasView: View {
     @State private var tailscaleStatus = "优先局域网 → Tailscale → 公网 HTTPS；保留系统 Tailscale 客户端"
 
     private let nasClient = NasMultiServiceClient()
-    private let dsmClient = LanStashDsmClient()
+    private let dsmClient = LanStashDsmClient.shared
     private static let storeKey = "io.openlistdrive.glass.nas.devices.v1"
 
     private var activeDevice: MacNasDeviceConfig? {
@@ -152,6 +152,17 @@ struct DevicesAndNasView: View {
             Task {
                 await probeActiveRoutes()
                 await refreshAria2()
+                _ = await ensureDsmSession()
+            }
+        }
+        .onChange(of: activeTab) { _, tab in
+            Task {
+                if tab == 1 { await refreshQb() }
+                else if tab == 2 { await refreshDsm() }
+                else if tab == 3 { await refreshDockerSub() }
+                else if tab == 4 { await refreshFileStation() }
+                else if tab == 5 { await refreshSynoPhotos() }
+                else if tab == 6 { await refreshTailscale() }
             }
         }
         .sheet(isPresented: $showEditor) {

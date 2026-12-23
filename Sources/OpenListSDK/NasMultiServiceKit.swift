@@ -337,7 +337,25 @@ public actor NasMultiServiceClient {
     }
 
     public func loginQbittorrent(baseURL: String, username: String, password: String) async -> (ok: Bool, appVersion: String, webApiVersion: String, message: String) {
-        let base = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let base = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+
+        // Step 1: Support qBittorrent LAN subnet auth bypass (no password required!)
+        if let verURL = URL(string: "\(base)/api/v2/app/webapiVersion") {
+            var directReq = URLRequest(url: verURL)
+            directReq.setValue("\(base)/", forHTTPHeaderField: "Referer")
+            directReq.setValue(base, forHTTPHeaderField: "Origin")
+            if let (vd, vr) = try? await session.data(for: directReq),
+               (vr as? HTTPURLResponse)?.statusCode == 200,
+               let directApiVer = String(data: vd, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !directApiVer.isEmpty, !directApiVer.contains("<"), directApiVer.count <= 24 {
+                let appVer = (try? String(data: await session.data(from: URL(string: "\(base)/api/v2/app/version")!).0, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                qbApiVersions[base] = directApiVer
+                return (true, appVer, directApiVer, "已免密直连 qBittorrent \(appVer) (WebAPI \(directApiVer))")
+            }
+        }
+
+        // Step 2: Auth required -> login with credentials + Referer/Origin
         guard let url = URL(string: "\(base)/api/v2/auth/login") else {
             return (false, "", "", "无效的 qBittorrent 地址")
         }
@@ -345,6 +363,7 @@ public actor NasMultiServiceClient {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("\(base)/", forHTTPHeaderField: "Referer")
+        req.setValue(base, forHTTPHeaderField: "Origin")
         let uEnc = username.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? username
         let pEnc = password.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? password
         req.httpBody = "username=\(uEnc)&password=\(pEnc)".data(using: .utf8)

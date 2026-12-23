@@ -125,6 +125,15 @@ public struct LanStashPhotoItem: Identifiable, Hashable, Sendable {
     public let isSharedSpace: Bool
 }
 
+public struct LanStashPhotoPerson: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let name: String
+    public let itemCount: Int
+    public let isSharedSpace: Bool
+    public let coverUnitId: Int
+    public let coverCacheKey: String
+}
+
 public struct LanStashPhotoAlbum: Identifiable, Hashable, Sendable {
     public let id: Int
     public let name: String
@@ -258,6 +267,8 @@ public enum LanStashQuickConnectResolver {
 }
 
 public actor LanStashDsmClient {
+    public static let shared = LanStashDsmClient()
+
     private let session: URLSession
     private var capabilities: [String: LanStashApiCapability] = [:]
     public private(set) var dsmSession: LanStashDsmSession?
@@ -506,14 +517,26 @@ public actor LanStashDsmClient {
     }
 
     public func controlContainer(name: String, action: String) async throws {
-        _ = try await callApi("SYNO.Docker.Container", method: action, preferredVersion: 1,
-                              params: ["name": encodeParam("SYNO.Docker.Container", name)], post: true)
+        var params = ["name": encodeParam("SYNO.Docker.Container", name)]
+        if action.lowercased() == "delete" {
+            params["force"] = "false"
+            params["preserve_profile"] = "false"
+        }
+        _ = try await callApi("SYNO.Docker.Container", method: action, preferredVersion: 1, params: params, post: true)
     }
 
-    public func fetchContainerLogs(limit: Int = 100) async throws -> [LanStashDockerLog] {
-        let d = try await callApi("SYNO.Docker.Log", method: "list", preferredVersion: 1, params: [
-            "action": "load", "offset": "0", "limit": "\(limit)", "sort_by": "time", "sort_dir": "DESC",
-            "loglevel": "", "filter_content": "", "datefrom": "0", "dateto": "0"
+    public func fetchContainerLogs(limit: Int = 120, containerFilter: String = "") async throws -> [LanStashDockerLog] {
+        let api = "SYNO.Docker.Log"
+        let d = try await callApi(api, method: "list", preferredVersion: 1, params: [
+            "action": encodeParam(api, "load"),
+            "offset": "0",
+            "limit": "\(limit)",
+            "sort_by": encodeParam(api, "time"),
+            "sort_dir": encodeParam(api, "DESC"),
+            "loglevel": encodeParam(api, ""),
+            "filter_content": encodeParam(api, containerFilter),
+            "datefrom": "0",
+            "dateto": "0"
         ])
         let arr = (d["logs"] ?? d["events"] ?? d["data"] ?? d["list"]) as? [[String: Any]] ?? []
         return arr.enumerated().map { idx, o in
@@ -525,6 +548,28 @@ public actor LanStashDsmClient {
                 message: (o["msg"] as? String) ?? (o["message"] as? String) ?? ""
             )
         }
+    }
+
+    public func pullDockerImage(repository: String, tag: String = "latest") async throws -> String {
+        let api = "SYNO.Docker.Image"
+        let d = try await callApi(api, method: "pull_start", preferredVersion: 1, params: [
+            "repository": encodeParam(api, repository.trimmingCharacters(in: .whitespaces)),
+            "tag": encodeParam(api, tag.isEmpty ? "latest" : tag.trimmingCharacters(in: .whitespaces))
+        ], post: true)
+        return (d["task_id"] as? String) ?? ""
+    }
+
+    public func deleteDockerImage(repository: String, tag: String, id: String) async throws {
+        let obj: [String: Any] = (!repository.isEmpty && !tag.isEmpty)
+            ? ["repository": repository, "tags": [tag]]
+            : ["identity": id]
+        let raw = (try? String(data: JSONSerialization.data(withJSONObject: [obj]), encoding: .utf8)) ?? "[]"
+        _ = try await callApi("SYNO.Docker.Image", method: "delete", preferredVersion: 1, params: ["images": raw], post: true)
+    }
+
+    public func controlDockerProject(id: String, action: String) async throws {
+        _ = try await callApi("SYNO.Docker.Project", method: action, preferredVersion: 1,
+                              params: ["id": encodeParam("SYNO.Docker.Project", id)], post: true)
     }
 
     public func listDockerImages() async throws -> [LanStashDockerResource] {
@@ -588,11 +633,14 @@ public actor LanStashDsmClient {
                               params: ["folder_path": pJson, "name": nJson], post: true)
     }
 
-    public func listPhotos(sharedSpace: Bool = false, limit: Int = 80) async throws -> [LanStashPhotoItem] {
+    public func listPhotos(sharedSpace: Bool = false, offset: Int = 0, limit: Int = 120, personId: Int? = nil, albumId: Int? = nil) async throws -> [LanStashPhotoItem] {
         let api = sharedSpace ? "SYNO.FotoTeam.Browse.Item" : "SYNO.Foto.Browse.Item"
-        let d = try await callApi(api, method: "list", preferredVersion: 4, params: [
-            "offset": "0", "limit": "\(limit)", "additional": "[\"thumbnail\",\"resolution\",\"orientation\"]"
-        ])
+        var p: [String: String] = [
+            "offset": "\(offset)", "limit": "\(limit)", "additional": "[\"thumbnail\",\"resolution\",\"orientation\"]"
+        ]
+        if let pid = personId { p["person_id"] = "\(pid)" }
+        if let aid = albumId { p["album_id"] = "\(aid)" }
+        let d = try await callApi(api, method: "list", preferredVersion: 4, params: p)
         let arr = d["list"] as? [[String: Any]] ?? []
         return arr.map { o in
             let res = (o["additional"] as? [String: Any])?["resolution"] as? [String: Any]
@@ -604,6 +652,26 @@ public actor LanStashDsmClient {
                 width: res?["width"] as? Int ?? 0,
                 height: res?["height"] as? Int ?? 0,
                 isSharedSpace: sharedSpace
+            )
+        }
+    }
+
+    public func listPhotoPeople(sharedSpace: Bool = false) async throws -> [LanStashPhotoPerson] {
+        let api = sharedSpace ? "SYNO.FotoTeam.Browse.Person" : "SYNO.Foto.Browse.Person"
+        let d = try await callApi(api, method: "list", preferredVersion: 1, params: [
+            "offset": "0", "limit": "200", "show_more": "true", "additional": "[\"thumbnail\"]"
+        ])
+        let arr = d["list"] as? [[String: Any]] ?? []
+        return arr.compactMap { o in
+            guard let id = o["id"] as? Int, id > 0 else { return nil }
+            let thumb = (o["additional"] as? [String: Any])?["thumbnail"] as? [String: Any]
+            return LanStashPhotoPerson(
+                id: id,
+                name: (o["name"] as? String) ?? "",
+                itemCount: o["item_count"] as? Int ?? 0,
+                isSharedSpace: sharedSpace,
+                coverUnitId: (thumb?["unit_id"] as? Int) ?? id,
+                coverCacheKey: (thumb?["cache_key"] as? String) ?? ""
             )
         }
     }

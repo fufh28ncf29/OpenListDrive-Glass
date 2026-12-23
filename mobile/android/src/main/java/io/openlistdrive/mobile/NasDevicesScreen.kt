@@ -239,21 +239,42 @@ internal class AndroidNasClient {
 
     suspend fun loginAndFetchQb(baseUrl: String, user: String, pass: String): Triple<Boolean, String, List<AndroidQbTorrent>> =
         withContext(Dispatchers.IO) {
-            val base = baseUrl.trimEnd('/')
+            val trimmed = baseUrl.trim().trimEnd('/')
+            val base = if (trimmed.contains("://")) trimmed else "http://$trimmed"
             runCatching {
-                val body = FormBody.Builder().add("username", user).add("password", pass).build()
-                val req = Request.Builder().url("$base/api/v2/auth/login").header("Referer", "$base/").post(body).build()
-                val ok = http.newCall(req).execute().use { it.isSuccessful && it.body?.string()?.trim().equals("Ok.", true) }
-                if (!ok) return@withContext Triple(false, "qBittorrent 登录失败", emptyList())
-                val apiVer = http.newCall(Request.Builder().url("$base/api/v2/app/webapiVersion").build()).execute().use { it.body?.string()?.trim() ?: "2.9.0" }
+                // Step 1: Support qBittorrent LAN no-password auth bypass first!
+                var apiVer = ""
+                var bypassOk = false
+                runCatching {
+                    val verReq = Request.Builder().url("$base/api/v2/app/webapiVersion")
+                        .header("Referer", "$base/").header("Origin", base).build()
+                    http.newCall(verReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val txt = resp.body?.string()?.trim().orEmpty()
+                            if (txt.isNotBlank() && !txt.contains("<") && txt.length <= 24) {
+                                apiVer = txt
+                                bypassOk = true
+                            }
+                        }
+                    }
+                }
+                if (!bypassOk) {
+                    val body = FormBody.Builder().add("username", user).add("password", pass).build()
+                    val req = Request.Builder().url("$base/api/v2/auth/login")
+                        .header("Referer", "$base/").header("Origin", base).post(body).build()
+                    val ok = http.newCall(req).execute().use { it.isSuccessful && it.body?.string()?.trim().equals("Ok.", true) }
+                    if (!ok) return@withContext Triple(false, "qBittorrent 登录失败", emptyList())
+                    apiVer = http.newCall(Request.Builder().url("$base/api/v2/app/webapiVersion").header("Referer", "$base/").build()).execute().use { it.body?.string()?.trim() ?: "2.9.0" }
+                }
                 qbApiVersions[base] = apiVer
-                val arr = http.newCall(Request.Builder().url("$base/api/v2/torrents/info").build()).execute().use { JSONArray(it.body?.string() ?: "[]") }
+                val arr = http.newCall(Request.Builder().url("$base/api/v2/torrents/info").header("Referer", "$base/").build()).execute().use { JSONArray(it.body?.string() ?: "[]") }
                 val list = (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
                     val st = o.optString("state")
                     AndroidQbTorrent(o.optString("hash"), o.optString("name"), QbittorrentProtocol.classifyTorrentState(st).name, o.optDouble("progress", 0.0) * 100.0, o.optDouble("ratio", 0.0))
                 }
-                Triple(true, "已连接 qBittorrent (WebAPI $apiVer)", list)
+                val label = if (bypassOk) "已免密直连 qBittorrent (WebAPI $apiVer)" else "已连接 qBittorrent (WebAPI $apiVer)"
+                Triple(true, label, list)
             }.getOrElse { Triple(false, "连接 qB 失败：${it.message}", emptyList()) }
         }
 
@@ -392,7 +413,7 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { AndroidNasClient() }
-    val dsmClient = remember { LanStashAndroidDsmClient() }
+    val dsmClient = remember { LanStashAndroidDsmClient.shared }
     val prefs = remember { ctx.getSharedPreferences("nas_devices_v1", Context.MODE_PRIVATE) }
 
     var cfg by remember {
@@ -464,6 +485,41 @@ internal fun NasDevicesScreen(sites: List<SiteConfig>) {
             .putString("tsTailnet", c.tsTailnet)
             .putString("tsTokenSealed", AndroidNasSecretVault.seal(c.tsToken))
             .apply()
+    }
+
+    // Auto-connect NAS services when entering or switching tabs (persistent session, zero manual login friction!)
+    LaunchedEffect(section, cfg.dsmLan, cfg.dsmTs, cfg.dsmQcId, cfg.qbLan, cfg.qbTs) {
+        when (section) {
+            1 -> {
+                val target = cfg.qbLan.ifBlank { cfg.qbTs }
+                if (target.isNotBlank()) {
+                    activeQbUrl = target
+                    val (_, msg, list) = client.loginAndFetchQb(target, cfg.qbUser, cfg.qbPass)
+                    qbStatus = msg; qbTorrents = list
+                }
+            }
+            2 -> {
+                if (!dsmClient.isLoggedIn && (cfg.dsmLan.isNotBlank() || cfg.dsmTs.isNotBlank() || cfg.dsmQcId.isNotBlank())) {
+                    val (ok, _, msg) = dsmClient.connectAndLogin(cfg.dsmLan, cfg.dsmTs, cfg.dsmQcId, cfg.dsmUser, cfg.dsmPass, dsmOtp, cfg.dsmDid)
+                    dsmStatus = msg
+                    if (ok) {
+                        dsmStorage = runCatching { dsmClient.fetchStorageAndHealth() }.getOrNull()
+                        dsmContainers = runCatching { dsmClient.listContainers() }.getOrDefault(emptyList())
+                        dsmLogs = runCatching { dsmClient.fetchDockerLogs() }.getOrDefault(emptyList())
+                    }
+                }
+            }
+            3 -> {
+                if (!dsmClient.isLoggedIn && (cfg.dsmLan.isNotBlank() || cfg.dsmTs.isNotBlank() || cfg.dsmQcId.isNotBlank())) {
+                    val (_, _, msg) = dsmClient.connectAndLogin(cfg.dsmLan, cfg.dsmTs, cfg.dsmQcId, cfg.dsmUser, cfg.dsmPass, dsmOtp, cfg.dsmDid)
+                    dsmStatus = msg
+                }
+                if (dsmClient.isLoggedIn) {
+                    fsItems = runCatching { dsmClient.listFileStation(fsPath) }.getOrDefault(emptyList())
+                    synoPhotos = runCatching { dsmClient.listPhotos(synoPhotosShared) }.getOrDefault(emptyList())
+                }
+            }
+        }
     }
 
     LazyColumn(

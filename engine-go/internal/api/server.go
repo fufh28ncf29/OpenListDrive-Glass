@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/db"
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/lyrics"
@@ -16,14 +17,15 @@ import (
 )
 
 type Server struct {
-	Store   *db.Store
-	Lyrics  *lyrics.Aggregator
-	Scraper *scraper.Scraper
-	Token   string
-	SyncCfg syncmeta.SyncConfig
-	mux     *http.ServeMux
-	ln      net.Listener
-	httpSrv *http.Server
+	Store      *db.Store
+	Lyrics     *lyrics.Aggregator
+	Scraper    *scraper.Scraper
+	SyncRunner *syncmeta.CloudRunner
+	Token      string
+	SyncCfg    syncmeta.SyncConfig
+	mux        *http.ServeMux
+	ln         net.Listener
+	httpSrv    *http.Server
 }
 
 func New(store *db.Store, token string) *Server {
@@ -33,12 +35,13 @@ func New(store *db.Store, token string) *Server {
 		token = hex.EncodeToString(b)
 	}
 	s := &Server{
-		Store:   store,
-		Lyrics:  lyrics.NewAggregator(),
-		Scraper: scraper.New(scraper.Config{}),
-		Token:   token,
-		SyncCfg: syncmeta.DefaultConfig("local-device"),
-		mux:     http.NewServeMux(),
+		Store:      store,
+		Lyrics:     lyrics.NewAggregator(),
+		Scraper:    scraper.New(scraper.Config{}),
+		SyncRunner: syncmeta.NewCloudRunner(),
+		Token:      token,
+		SyncCfg:    syncmeta.DefaultConfig("local-device"),
+		mux:        http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
@@ -56,6 +59,9 @@ func (s *Server) Start(port int) (int, error) {
 }
 
 func (s *Server) Close() error {
+	if s.SyncRunner != nil {
+		s.SyncRunner.StopPeriodic()
+	}
 	if s.httpSrv != nil {
 		return s.httpSrv.Close()
 	}
@@ -487,5 +493,58 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(rep)
+	})
+
+	s.mux.HandleFunc("/v1/sync/run", func(w http.ResponseWriter, r *http.Request) {
+		var req syncmeta.CloudSyncRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if req.Config.DeviceID == "" {
+			req.Config = s.SyncCfg
+		}
+		sum, err := s.SyncRunner.RunOnce(r.Context(), s.Store, req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(sum)
+	})
+
+	s.mux.HandleFunc("/v1/sync/schedule", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enable          bool                      `json:"enable"`
+			IntervalSeconds int                       `json:"interval_seconds"`
+			SyncRequest     syncmeta.CloudSyncRequest `json:"sync_request"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !req.Enable {
+			s.SyncRunner.StopPeriodic()
+			_ = json.NewEncoder(w).Encode(map[string]any{"running": false})
+			return
+		}
+		if req.SyncRequest.Config.DeviceID == "" {
+			req.SyncRequest.Config = s.SyncCfg
+		}
+		interval := time.Duration(req.IntervalSeconds) * time.Second
+		if interval < 15*time.Second {
+			interval = 120 * time.Second
+		}
+		s.SyncRunner.StartPeriodic(s.Store, req.SyncRequest, interval)
+		_ = json.NewEncoder(w).Encode(map[string]any{"running": true, "interval_seconds": int(interval.Seconds())})
+	})
+
+	s.mux.HandleFunc("/v1/sync/status", func(w http.ResponseWriter, r *http.Request) {
+		last, lastErr, running := s.SyncRunner.Status()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"running":    running,
+			"last_sync":  last,
+			"last_error": lastErr,
+			"config":     s.SyncCfg,
+		})
 	})
 }

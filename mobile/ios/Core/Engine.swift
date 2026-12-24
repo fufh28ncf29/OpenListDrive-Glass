@@ -56,6 +56,14 @@ public func driveCoreCommand(_ command: Int32, _ argument: UnsafePointer<CChar>,
     case 3: result = OpenlistlibAdminToken(&error)
     case 4: OpenlistlibForceDBSync(&error)
     case 5: OpenlistlibShutdown(3000, &error)
+    case 6:
+        let parts = String(cString: argument).components(separatedBy: "\n")
+        let dir = parts.count > 0 ? parts[0] : ""
+        let tok = parts.count > 1 ? parts[1] : ""
+        let dev = parts.count > 2 ? parts[2] : "ios"
+        result = OpenlistlibStartGlassEngine(dir, tok, dev, &error)
+    case 7:
+        OpenlistlibStopGlassEngine()
     default: return strdup("!Unknown OpenList operation")
     }
     if let error { return strdup("!" + error.localizedDescription) }

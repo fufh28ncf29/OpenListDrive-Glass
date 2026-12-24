@@ -12,8 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 // Store is the single authoritative SQLite WAL backend for engine-go.
@@ -161,7 +159,7 @@ func Open(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, err
 	}
-	conn, err := sql.Open("sqlite", dbPath)
+	conn, err := sql.Open(sqliteDriverName, dbPath)
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +501,7 @@ func (s *Store) ImportFromLegacyDatabaseReadOnly(ctx context.Context, legacyPath
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	legacyConn, err := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyPath)+"?mode=ro")
+	legacyConn, err := sql.Open(sqliteDriverName, "file:"+filepath.ToSlash(legacyPath)+"?mode=ro")
 	if err != nil {
 		return 0, err
 	}

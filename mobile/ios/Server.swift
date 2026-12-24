@@ -102,6 +102,18 @@ final class Server: @unchecked Sendable {
                     diag.phase("建立本机会话")
                     let token = try self.invoke(3)
                     guard !token.isEmpty else { throw DriveError("本机管理会话创建失败") }
+                    // Start independent local Glass Engine in-process inside Openlistlib (zero extra dylib!)
+                    if !MobileGlassEngineClient.shared.isConnected {
+                        let dir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                            .appendingPathComponent("OpenList", isDirectory: true)
+                        let engToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+                        let devId = "ios-\(ProcessInfo.processInfo.hostName.replacingOccurrences(of: ".", with: "-").lowercased())"
+                        if let portStr = try? self.invoke(6, "\(dir.path)\n\(engToken)\n\(devId)"),
+                           let engPort = Int(portStr), engPort > 0 {
+                            MobileGlassEngineClient.shared.port = engPort
+                            MobileGlassEngineClient.shared.token = engToken
+                        }
+                    }
                     diag.phase("本机服务就绪")
                     continuation.resume(returning: Drive(base: url, token: token, siteID: SiteConfig.localDefault.id, siteName: SiteConfig.localDefault.name, isLocal: true))
                 } catch {

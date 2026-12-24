@@ -303,6 +303,18 @@ object Core : Event, LogCallback {
         }
         check(boundPort in 1..65535) { "本机 OpenList 启动超时，请重试或切换远程站点。" }
         val token = Openlistlib.adminToken().also { check(it.isNotBlank()) { "本机管理会话创建失败" } }
+        if (!AndroidGlassEngineClient.isConnected) {
+            runCatching {
+                val data = File(context.noBackupFilesDir, "OpenList").apply { mkdirs() }
+                val engTok = java.util.UUID.randomUUID().toString().replace("-", "")
+                val devId = "android-" + android.os.Build.MODEL.replace(" ", "-").lowercase()
+                val engPort = Openlistlib.startGlassEngine(data.absolutePath, engTok, devId).toIntOrNull() ?: 0
+                if (engPort > 0) {
+                    AndroidGlassEngineClient.port = engPort
+                    AndroidGlassEngineClient.token = engTok
+                }
+            }
+        }
         return Drive(context.applicationContext, "http://127.0.0.1:$boundPort", token, SiteConfig.localDefault.id, SiteConfig.localDefault.name, true)
     }
 

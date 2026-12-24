@@ -15,7 +15,7 @@ func TestVersionedMigrationsBackupAndLegacyUpgrade(t *testing.T) {
 	dbPath := filepath.Join(dir, "glass-engine.db")
 
 	// Simulate a real v1 database missing v2/v3 columns (no manual_locked, no stable_id, no sync_outbox)
-	raw, err := sql.Open("sqlite", dbPath)
+	raw, err := sql.Open(sqliteDriverName, dbPath)
 	if err != nil {
 		t.Fatalf("open raw v1 db: %v", err)
 	}

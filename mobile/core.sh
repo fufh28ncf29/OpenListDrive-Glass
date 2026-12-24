@@ -11,6 +11,10 @@ tar xzf "$RUNNER_TEMP/core.tar.gz" --strip-components=1
 # go-highway v0.0.12 lists a local codegen tool as v0.0.0. Its replace
 # is not inherited and the tool is not used by either mobile build.
 go mod edit -exclude=github.com/ajroetker/go-highway/hwy/goat@v0.0.0
+# Embed unified pure-Go Glass Engine directly inside Openlistlib (zero extra dynamic frameworks!)
+cp "$root/mobile/shared/glass_engine_openlistlib.go" ./openlistlib/glass_engine_openlistlib.go
+go mod edit -replace="github.com/fufh28ncf29/OpenListDrive-Glass/engine-go=$root/engine-go"
+go mod edit -require="github.com/fufh28ncf29/OpenListDrive-Glass/engine-go@v0.0.0"
 cd scripts
 chmod +x *.sh
 echo 'Resolving pinned web release'

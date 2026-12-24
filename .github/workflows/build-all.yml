@@ -116,12 +116,14 @@ jobs:
           else
             swift test --enable-swift-testing --disable-xctest
           fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: false
       - name: Build Native macOS .app & .dmg Installer
         run: |
-          if command -v go >/dev/null 2>&1; then
-            mkdir -p Vendor/glass-engine
-            (cd engine-go && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go mod tidy && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine/glass-engine ./cmd/glass-engine)
-          fi
+          mkdir -p Vendor/glass-engine
+          (cd engine-go && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go mod tidy && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine/glass-engine ./cmd/glass-engine)
           bash ./scripts/build.sh
           cd dist
           shasum -a 256 OpenListDrive-1.0.0-arm64.dmg > SHA256SUMS
@@ -147,7 +149,7 @@ jobs:
         id: lib
         with:
           path: core
-          key: glass-v1-ios-${{ hashFiles('mobile/core.sh','bindings/openlist-lib/**') }}
+          key: glass-v2-ios-${{ hashFiles('mobile/core.sh','mobile/shared/**','engine-go/**','bindings/openlist-lib/**') }}
       - uses: actions/setup-go@v5
         if: steps.lib.outputs.cache-hit != 'true'
         with:
@@ -342,7 +344,7 @@ jobs:
         id: lib
         with:
           path: core
-          key: glass-v1-android-${{ hashFiles('mobile/core.sh','bindings/openlist-lib/**') }}
+          key: glass-v2-android-${{ hashFiles('mobile/core.sh','mobile/shared/**','engine-go/**','bindings/openlist-lib/**') }}
       - uses: actions/setup-go@v5
         if: steps.lib.outputs.cache-hit != 'true'
         with:

@@ -249,6 +249,45 @@ public sealed class GlassEngineClient : IDisposable
         catch { return false; }
     }
 
+    public async Task<bool> RunCloudSyncOnceAsync(string openlistBaseUrl, string openlistToken, string cloudRoot = "/.glass", CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/sync/run", new
+            {
+                openlist_base_url = openlistBaseUrl,
+                openlist_token = openlistToken,
+                config = new { enabled = true, device_id = DeviceId, cloud_root = cloudRoot }
+            });
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    public async Task<bool> SetPeriodicCloudSyncAsync(bool enable, string openlistBaseUrl, string openlistToken, int intervalSeconds = 180, string cloudRoot = "/.glass", CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/sync/schedule", new
+            {
+                enable,
+                interval_seconds = intervalSeconds,
+                sync_request = new
+                {
+                    openlist_base_url = openlistBaseUrl,
+                    openlist_token = openlistToken,
+                    config = new { enabled = enable, device_id = DeviceId, cloud_root = cloudRoot }
+                }
+            });
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
     public void Stop()
     {
         _stopping = true;

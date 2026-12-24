@@ -15,9 +15,9 @@
 | 独立 SQLite 文件 `glass-engine.db`（彻底隔离旧 `metadata.db` 避免双写冲突） | 🔨 | 已落地 `engine-go/internal/db/store.go` + 只读一次性导入旧 `metadata.db` |
 | 逐版本迁移（`v1 → v2 → v3`）+ 迁移前自动备份 + 事务失败回滚 + `ALTER TABLE` 幂等列检查 | 🔨 | 已落地并编写旧 v1 库升级回归测试 `store_test.go`，待 CI 运行 `go test ./...` |
 | 完整游标分页（`after_path` Keyset Cursor + `total_count` + `has_more` + `next_cursor`） | 🔨 | 已彻底移除 3000/5000 硬截断，625 条多页遍历测试已写 |
-| 无中心服务器 `.glass/` 跨设备增量同步（JSONL 增量日志 + LWW + 软删除墓碑 + 手动匹配锁定保护） | 🔨 | `engine-go/internal/syncmeta/sync.go` 与双设备冲突单测已写；**云端实际上传/拉取调度器尚未接入各端 OpenList 自动定时器** |
+| 无中心服务器 `.glass/` 跨设备增量同步（JSONL 增量日志 + LWW + 软删除墓碑 + 手动匹配锁定保护 + OpenList 自动推拉调度器 `CloudRunner`） | 🔨 | `syncmeta/sync.go` + `syncmeta/cloud_runner.go` + `/v1/sync/run` & `/v1/sync/schedule` + 模拟 OpenList 双设备端到端测试已完成 |
 | Windows / macOS `glass-engine` 编译打包、Token 握手与崩溃指数退避自启 Watchdog | 🔨 | 已写入 `build-windows.ps1`、`build.sh`、`build-all.yml`、`GlassEngineClient` 及 `AppCoordinator` 启动/退出链路 |
-| iOS / LiveContainer & Android `engine-go/mobile` 进程内绑定 | 🟡 | `engine-go/mobile/bridge.go` 与两端客户端已就绪；**`mobile/core.sh` 合并入 `Openlistlib` 的 `gomobile` 联编步骤将在阶段 4 完成** |
+| iOS / LiveContainer & Android `engine-go/mobile` 进程内绑定（含 iOS Apple SQLite CGO `driver_ios.go` 适配） | 🔨 | 已通过 `mobile/shared/glass_engine_openlistlib.go` + `mobile/core.sh` 联编进 `Openlistlib`（零额外动态库），并在 iOS `Server.swift` / Android `Drive.kt` 启动时自动拉起 |
 | 旧原生 SQLite / 刮削 / NAS 协议彻底下线 | ⬜ | 当前处于双轨过渡验证期（互不写同一 DB 文件），待 `engine-go` CI 实跑稳定后再清理旧实现 |
 
 ---

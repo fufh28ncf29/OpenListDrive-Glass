@@ -300,7 +300,7 @@ struct MacCinemaCenterView: View {
                                     .font(.caption.bold()).foregroundStyle(.white)
                                     .padding(.horizontal, 9).padding(.vertical, 3)
                                     .background(Color.accentColor.opacity(0.85), in: Capsule())
-                                ForEach(store.extractMediaBadges(hero.name).prefix(3), id: \.self) { pill in
+                                ForEach(Array(store.extractMediaBadges(hero.name).prefix(3)), id: \.self) { pill in
                                     Text(pill).font(.caption2.bold()).foregroundStyle(.white)
                                         .padding(.horizontal, 7).padding(.vertical, 3)
                                         .background(Color.white.opacity(0.22), in: Capsule())

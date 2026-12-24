@@ -225,7 +225,7 @@ struct MobileCinemaCenterView: View {
                                 let badges = store.extractMediaBadges(hero.name)
                                 if !badges.isEmpty {
                                     HStack(spacing: 5) {
-                                        ForEach(badges.prefix(3), id: \.self) { pill in
+                                        ForEach(Array(badges.prefix(3)), id: \.self) { pill in
                                             Text(pill).font(.caption2.bold()).foregroundStyle(.white)
                                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                                 .background(Color.white.opacity(0.24), in: Capsule())

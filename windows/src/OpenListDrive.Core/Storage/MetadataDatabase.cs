@@ -281,6 +281,27 @@ public sealed class MetadataDatabase : IDisposable
         finally { _gate.Release(); }
     }
 
+    // Do not replace rows belonging to the two-way sync engine, or race a newly queued edit.
+    public async Task MarkPlaceholderReleasedAsync(Guid siteId, string remotePath, string filePath)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE indexed_items SET sync_state='CloudOnly', is_pinned_offline=0, local_cache_path=NULL,
+                    local_modified=NULL
+                WHERE site_id=$sid AND remote_path=$rp AND parent_id='cfapi'
+                AND local_cache_path=$file COLLATE NOCASE AND sync_state IN ('Synced','CloudOnly');
+                """;
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(remotePath));
+            cmd.Parameters.AddWithValue("$file", filePath);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task<IndexedFileRecord?> FetchItemAsync(Guid siteId, string remotePath, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);

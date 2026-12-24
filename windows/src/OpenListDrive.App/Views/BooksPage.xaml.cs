@@ -25,6 +25,11 @@ public sealed partial class BooksPage : Page
     private string _filter = "all";
     private RemoteFileItem? _activeBook;
     private bool _webViewInitialized;
+    private Guid? _readerSite;
+    public bool PreviewOnly { get; init; }
+    public Action? ReturnToFiles { get; set; }
+    public static bool SupportsInline(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".pdf" or ".epub" or ".txt" or ".md" or ".markdown" or ".mobi" or ".azw3" or ".fb2" or ".cbz";
 
     private static readonly Windows.UI.Color[] SpinePalette =
     {
@@ -39,7 +44,7 @@ public sealed partial class BooksPage : Page
     public BooksPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => _ = LoadBookshelfAsync();
+        Loaded += (_, _) => { if (!PreviewOnly) _ = LoadBookshelfAsync(); else BookshelfView.Visibility = Visibility.Collapsed; };
     }
 
     private void ShowAllBooksToggle_Click(object sender, RoutedEventArgs e) => _ = LoadBookshelfAsync();
@@ -166,13 +171,20 @@ public sealed partial class BooksPage : Page
     private async void BookTile_Click(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not BookTileVm book) return;
+        await OpenDocumentAsync(book.File, book.SavedCfi, book.ProgressPercent);
+    }
+
+    public async Task OpenDocumentAsync(RemoteFileItem file, string cfi, double percent)
+    {
         var site = _coordinator.SelectedSite;
         var client = site is null ? null : _coordinator.GetClient(site.Id);
         if (site is null || client is null) return;
 
-        _activeBook = book.File;
-        ReaderBookTitleText.Text = book.DisplayTitle;
-        ReaderProgressBadge.Text = book.ProgressPercent > 0 ? $"已读 {book.ProgressPercent:0}%" : "正在打开…";
+        _activeBook = file;
+        _readerSite = site.Id;
+        if (PreviewOnly) ReaderBack.Content = "← 返回文件";
+        ReaderBookTitleText.Text = file.Name;
+        ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在打开…";
         ReaderOverlay.Visibility = Visibility.Visible;
 
         try
@@ -190,21 +202,30 @@ public sealed partial class BooksPage : Page
             }
 
             // Stream through our Crypt-safe LocalMediaStreamProxy (with CORS enabled)!
-            var proxyUri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, book.File);
-            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(proxyUri.ToString())}&name={Uri.EscapeDataString(book.File.Name)}&cfi={Uri.EscapeDataString(book.SavedCfi)}";
+            var proxyUri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, file);
+            if (file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                // Top-level navigation lets WebView2 stream and seek PDFs with its built-in viewer.
+                ReaderProgressBadge.Text = "PDF";
+                ReaderWebView.Source = proxyUri;
+                return;
+            }
+            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(proxyUri.ToString())}&name={Uri.EscapeDataString(file.Name)}&cfi={Uri.EscapeDataString(cfi)}";
             ReaderWebView.Source = new Uri(url);
         }
         catch (Exception ex)
         {
             _coordinator.PostError($"打开阅读器失败：{ex.Message}");
             ReaderOverlay.Visibility = Visibility.Collapsed;
+            ReturnToFiles?.Invoke();
         }
     }
 
     private void ReaderWebView_WebMessageReceived(WebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         var site = _coordinator.SelectedSite;
-        if (site is null || _activeBook is null) return;
+        if (site is null || site.Id != _readerSite || _activeBook is null ||
+            !args.Source.StartsWith("https://bookreader.openlistdrive.local/glass-reader.html", StringComparison.OrdinalIgnoreCase)) return;
         try
         {
             var json = args.TryGetWebMessageAsString();
@@ -228,11 +249,32 @@ public sealed partial class BooksPage : Page
         catch { }
     }
 
+    private async void OpenSources_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var engine = _coordinator.GlassEngine;
+            if (!await engine.EnsureStartedAsync()) { _coordinator.PostError("未能启动本机图书引擎"); return; }
+            var bytes = System.Text.Encoding.UTF8.GetBytes("glass-books:" + engine.Token);
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+            _activeBook = null;
+            _readerSite = null;
+            ReaderBookTitleText.Text = "在线书源";
+            ReaderProgressBadge.Text = "";
+            ReaderOverlay.Visibility = Visibility.Visible;
+            await ReaderWebView.EnsureCoreWebView2Async();
+            ReaderWebView.Source = new Uri(engine.BaseUrl + "/v1/book-ui#" + key);
+        }
+        catch (Exception ex) { _coordinator.PostError(ex.Message); }
+    }
+
     private void CloseReader_Click(object sender, RoutedEventArgs e)
     {
         ReaderOverlay.Visibility = Visibility.Collapsed;
         try { ReaderWebView.Source = new Uri("about:blank"); } catch { }
         _activeBook = null;
-        _ = LoadBookshelfAsync();
+        _readerSite = null;
+        if (PreviewOnly) ReturnToFiles?.Invoke();
+        else _ = LoadBookshelfAsync();
     }
 }

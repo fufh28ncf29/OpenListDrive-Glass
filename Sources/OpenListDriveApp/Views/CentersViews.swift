@@ -4,6 +4,8 @@ import OpenListSDK
 import PDFKit
 import SwiftUI
 import WebKit
+import CryptoKit
+import OpenListService
 
 // MARK: - Shared macOS 3-Center Store (Reuses coordinator.database global index — ZERO duplicate DB!)
 
@@ -539,6 +541,7 @@ private struct NativeMacPDFView: NSViewRepresentable {
 }
 
 struct MacBooksCenterView: View {
+    @State private var showSources = false
     @Bindable var coordinator: AppCoordinator
     private let store = MacCentersStore.shared
     @State private var books: [RemoteFileItem] = []
@@ -589,6 +592,13 @@ struct MacBooksCenterView: View {
                     Text("\(filtered.count) 本").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
                     if isLoadingBook { ProgressView().controlSize(.small) }
                     Spacer()
+                    Button("在线书源") { showSources = true }
+                        .sheet(isPresented: $showSources) {
+                            VStack {
+                                HStack { Spacer(); Button("完成") { showSources = false } }.padding()
+                                SourceLibraryView()
+                            }.frame(minWidth: 660, minHeight: 520)
+                        }
                     TextField("搜索书名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
                 }
                 Text("共享全局目录索引 · 原生 PDFKit / 护眼排版阅读器（零 WebKit）· EPUB / MOBI / CBZ 一键用 macOS 图书或 QuickLook 打开")
@@ -740,4 +750,34 @@ struct MacBooksCenterView: View {
             }
         }
     }
+}
+
+private struct SourceLibraryView: View {
+    @State private var address: URL?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let address { SourceLibraryBrowser(address: address) }
+            else if failed { Text("本机图书引擎尚未启动，请稍后重新打开") }
+            else { ProgressView() }
+        }
+        .task {
+            let engine = GlassEngineClient.shared
+            let port = await engine.port
+            let token = await engine.token
+            guard port > 0, !token.isEmpty else { failed = true; return }
+            let key = SHA256.hash(data: Data(("glass-books:" + token).utf8)).map { String(format: "%02x", $0) }.joined()
+            address = URL(string: "http://127.0.0.1:\(port)/v1/book-ui#\(key)")
+        }
+    }
+}
+
+private struct SourceLibraryBrowser: NSViewRepresentable {
+    let address: URL
+    func makeNSView(context: Context) -> WKWebView {
+        let browser = WKWebView(frame: .zero)
+        browser.load(URLRequest(url: address))
+        return browser
+    }
+    func updateNSView(_ browser: WKWebView, context: Context) {}
 }

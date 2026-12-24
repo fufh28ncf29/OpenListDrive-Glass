@@ -1075,8 +1075,8 @@ public sealed class AppCoordinator
                 try { CloudFilesProvider.PinAndHydrateFile(cmd.TargetPath); PostInfo($"已设为始终保留离线：{Path.GetFileName(cmd.TargetPath)}"); }
                 catch (Exception ex) { PostError($"离线固定失败：{ex.Message}"); }
                 break;
-            case ShellVerbAction.FreeLocalSpace when File.Exists(cmd.TargetPath) && SelectedSite is { } sFree:
-                try { await CloudFilesProvider.FreeLocalSpaceSafelyAsync(sFree.Id, CurrentPath, cmd.TargetPath); PostInfo($"已释放本地空间：{Path.GetFileName(cmd.TargetPath)}"); }
+            case ShellVerbAction.FreeLocalSpace when File.Exists(cmd.TargetPath):
+                try { await CloudFilesProvider.FreeLocalSpaceSafelyAsync(cmd.TargetPath); PostInfo($"已释放本地空间：{Path.GetFileName(cmd.TargetPath)}"); }
                 catch (Exception ex) { PostError(ex.Message); }
                 break;
             case ShellVerbAction.UploadToOpenList when SelectedSite is { } sUp && !string.IsNullOrEmpty(cmd.TargetPath):

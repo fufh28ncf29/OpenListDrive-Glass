@@ -287,6 +287,30 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun AndroidBooksScreen(drive: Drive) {
+    var showSources by remember { mutableStateOf(false) }
+    if (showSources) {
+        androidx.activity.compose.BackHandler { showSources = false }
+        Column(Modifier.fillMaxSize()) {
+            TextButton(onClick = { showSources = false }) { Text("← 返回书架") }
+            val engine = AndroidGlassEngineClient
+            if (engine.port <= 0 || engine.token.isBlank()) {
+                Text("本机图书引擎尚未启动，请稍后重新打开")
+            } else {
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+                    WebView(context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = WebViewClient()
+                        val key = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(("glass-books:" + engine.token).toByteArray())
+                            .joinToString("") { "%02x".format(it) }
+                        loadUrl("http://127.0.0.1:" + engine.port + "/v1/book-ui#" + key)
+                    }
+                })
+            }
+        }
+        return
+    }
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
     var books by remember { mutableStateOf<List<Entry>>(emptyList()) }
@@ -338,6 +362,7 @@ internal fun AndroidBooksScreen(drive: Drive) {
     }
 
     Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FilledTonalButton(onClick = { showSources = true }) { Text("在线书源") }
         Text("图书与漫画中心 (${books.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("内置 foliate-js 引擎 · 支持 EPUB / MOBI / AZW3 / PDF / TXT / CBZ 漫画", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 

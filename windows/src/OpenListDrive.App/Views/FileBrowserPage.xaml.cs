@@ -689,6 +689,29 @@ public sealed partial class FileBrowserPage : Page
 
         if (_coordinator.SelectedSite is { } site && _coordinator.GetClient(site.Id) is { } client)
         {
+            // Use the same reader and progress store as the bookshelf. Explicit download stays separate.
+            if (BooksPage.SupportsInline(tile.Item.Name))
+            {
+                if (ReaderHost.Children.Count > 0) return;
+                var reader = new BooksPage { PreviewOnly = true };
+                void Dismiss()
+                {
+                    ReaderHost.Children.Clear();
+                    ReaderHost.Visibility = Visibility.Collapsed;
+                }
+                reader.ReturnToFiles = Dismiss;
+                ReaderHost.Children.Add(reader);
+                ReaderHost.Visibility = Visibility.Visible;
+                try
+                {
+                    var progress = await Task.Run(() => _coordinator.Database.ListRecentProgress(site.Id, "book", 500)
+                        .FirstOrDefault(p => p.RemotePath == tile.Item.Path));
+                    if (_coordinator.SelectedSite?.Id != site.Id) { Dismiss(); return; }
+                    await reader.OpenDocumentAsync(tile.Item, progress?.CfiOrPage ?? "", (progress?.PositionSec ?? 0) * 100);
+                }
+                catch (Exception ex) { Dismiss(); _coordinator.PostError($"预览失败：{ex.Message}"); }
+                return;
+            }
             // 2. Image -> Gallery with Left/Right prev/next navigation!
             if (tile.IsImage)
             {

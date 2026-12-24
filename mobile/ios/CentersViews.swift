@@ -2,6 +2,7 @@ import AVKit
 import SwiftUI
 import UIKit
 import WebKit
+import CryptoKit
 
 // MARK: - Mobile 3-Center Shared Store (Reuses existing OpenList directory listings & caches — ZERO duplicate DB!)
 
@@ -413,6 +414,7 @@ struct MobileBooksCenterView: View {
                 .padding().padding(.bottom, 100)
             }
             .navigationTitle("图书中心")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink("在线书源") { SourceLibraryView().navigationTitle("在线书源") } } }
             .task { books = await scanFolderMedia(drive: drive, roots: ["/"], exts: bookExts) }
             .fullScreenCover(item: $openingBook) { book in
                 NavigationStack {
@@ -432,4 +434,34 @@ struct MobileBooksCenterView: View {
             }
         }
     }
+}
+
+private struct SourceLibraryView: View {
+    @State private var address: URL?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let address { SourceLibraryBrowser(address: address) }
+            else if failed { Text("本机图书引擎尚未启动，请稍后重新打开") }
+            else { ProgressView() }
+        }
+        .task {
+            let engine = MobileGlassEngineClient.shared
+            let port = engine.port
+            let token = engine.token
+            guard port > 0, !token.isEmpty else { failed = true; return }
+            let key = SHA256.hash(data: Data(("glass-books:" + token).utf8)).map { String(format: "%02x", $0) }.joined()
+            address = URL(string: "http://127.0.0.1:\(port)/v1/book-ui#\(key)")
+        }
+    }
+}
+
+private struct SourceLibraryBrowser: UIViewRepresentable {
+    let address: URL
+    func makeUIView(context: Context) -> WKWebView {
+        let browser = WKWebView(frame: .zero)
+        browser.load(URLRequest(url: address))
+        return browser
+    }
+    func updateUIView(_ browser: WKWebView, context: Context) {}
 }

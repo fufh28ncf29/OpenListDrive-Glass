@@ -1072,6 +1072,24 @@ public sealed partial class DevicesPage : Page
             finally { _isGalleryDialogOpen = false; }
             return;
         }
+        if (tile.DisplayName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_isGalleryDialogOpen) return;
+            _isGalleryDialogOpen = true;
+            var viewer = new WebView2 { Height = Math.Max(260, Math.Min(760, ActualHeight - 180)) };
+            try
+            {
+                viewer.Source = _coordinator.MediaStreamProxy.RegisterExternalStreamUri(
+                    new Uri(DsmClient.BuildFileStationDownloadUrl(tile.Raw.Path, inlineOpen: true)),
+                    DsmClient.GetDsmAuthHeaders(), tile.DisplayName, allowInsecureTls: true);
+                var dialog = new ContentDialog { Title = tile.DisplayName, XamlRoot = XamlRoot, Content = viewer, CloseButtonText = "关闭" };
+                dialog.Resources["ContentDialogMaxWidth"] = Math.Max(320d, Math.Min(1100d, ActualWidth - 48));
+                await dialog.ShowAsync();
+            }
+            catch (Exception ex) { _coordinator.PostError(ex.Message); }
+            finally { _isGalleryDialogOpen = false; viewer.Close(); }
+            return;
+        }
         if (tile.IsVideo)
         {
             // Route through our loopback LocalMediaStreamProxy with Cookie: id=<sid> + X-SYNO-TOKEN + LAN self-signed TLS support!

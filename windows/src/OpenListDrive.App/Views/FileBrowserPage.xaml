@@ -369,5 +369,6 @@
         <Grid Grid.Row="4">
             <TextBlock x:Name="FooterIndexText" FontSize="12" Opacity="0.68" />
         </Grid>
+        <Grid x:Name="ReaderHost" Grid.RowSpan="5" Visibility="Collapsed" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
     </Grid>
 </Page>

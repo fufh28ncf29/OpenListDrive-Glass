@@ -9,6 +9,27 @@ public sealed class CentersDatabaseTests : IDisposable
 {
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"openlist-centers-test-{Guid.NewGuid():N}.db");
 
+    [Theory]
+    [InlineData("cfapi", SyncItemState.Synced, true)]
+    [InlineData("cfapi", SyncItemState.LocalModified, false)]
+    [InlineData("cfapi", SyncItemState.Uploading, false)]
+    [InlineData("root", SyncItemState.Synced, false)]
+    public async Task ReleaseOnlyChangesCleanMatchingPlaceholder(string parent, SyncItemState state, bool released)
+    {
+        using var db = new MetadataDatabase(_dbPath);
+        var item = new IndexedFileRecord { SiteId = Guid.NewGuid(), Name = "test.pdf", RemotePath = "/test.pdf",
+            ParentId = parent, SyncState = state, LocalCachePath = "D:/sync/test.pdf", IsPinnedOffline = true };
+        await db.UpsertItemAsync(item);
+        await db.MarkPlaceholderReleasedAsync(Guid.NewGuid(), item.RemotePath, item.LocalCachePath!);
+        await db.MarkPlaceholderReleasedAsync(item.SiteId, item.RemotePath, "D:/other/test.pdf");
+        Assert.True((await db.FetchItemAsync(item.SiteId, item.RemotePath))!.IsPinnedOffline);
+        await db.MarkPlaceholderReleasedAsync(item.SiteId, item.RemotePath, "D:/SYNC/test.pdf");
+        var result = (await db.FetchItemAsync(item.SiteId, item.RemotePath))!;
+        Assert.Equal(released ? SyncItemState.CloudOnly : state, result.SyncState);
+        Assert.Equal(!released, result.IsPinnedOffline);
+        Assert.Equal(released ? null : item.LocalCachePath, result.LocalCachePath);
+    }
+
     public void Dispose()
     {
         foreach (var suffix in new[] { "", "-wal", "-shm" })

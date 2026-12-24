@@ -143,6 +143,11 @@ public sealed class LocalMediaStreamProxy : IDisposable
             {
                 ctx.Response.StatusCode = (int)upstream.StatusCode;
                 ctx.Response.ContentType = GuessMimeType(fullItem.Name);
+                if (ctx.Response.ContentType == "application/pdf")
+                {
+                    ctx.Response.AddHeader("Content-Disposition", "inline");
+                    ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
+                }
                 ctx.Response.AddHeader("Accept-Ranges", "bytes");
                 ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
                 ctx.Response.AddHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
@@ -202,6 +207,12 @@ public sealed class LocalMediaStreamProxy : IDisposable
                 !upstreamCt.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
                 ? upstreamCt
                 : GuessMimeType(spec.FileName);
+            if (spec.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.Response.ContentType = "application/pdf";
+                ctx.Response.AddHeader("Content-Disposition", "inline");
+                ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
+            }
             ctx.Response.AddHeader("Accept-Ranges", "bytes");
             ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
             ctx.Response.AddHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
@@ -226,6 +237,9 @@ public sealed class LocalMediaStreamProxy : IDisposable
 
     private static string GuessMimeType(string name) => OpenListPath.Extension(name) switch
     {
+        "pdf" => "application/pdf",
+        "epub" => "application/epub+zip",
+        "txt" or "md" or "markdown" => "text/plain",
         "mp4" or "m4v" => "video/mp4",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",

@@ -32,6 +32,7 @@
                     <ToggleButton x:Name="BooksShowAllToggle" Content="显示全盘索引" IsChecked="False" Height="40" CornerRadius="20" Click="ShowAllBooksToggle_Click" />
                     <Button Content="管理目录" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ManageBookScopes_Click" />
                     <Button Content="+ 添加书库目录" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="AddBookScope_Click" />
+                    <Button Content="在线书源" Height="40" CornerRadius="20" Click="OpenSources_Click" />
                     <Button Content="刷新" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RefreshBooks_Click" />
                 </StackPanel>
             </Grid>
@@ -110,7 +111,7 @@
             </Grid.RowDefinitions>
             <Grid Padding="14,0" Background="#E0181C26">
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Content="← 返回书架" Height="34" CornerRadius="17" Style="{ThemeResource AccentButtonStyle}" Click="CloseReader_Click" />
+                    <Button x:Name="ReaderBack" Content="← 返回书架" Height="34" CornerRadius="17" Style="{ThemeResource AccentButtonStyle}" Click="CloseReader_Click" />
                     <TextBlock x:Name="ReaderBookTitleText" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock x:Name="ReaderProgressBadge" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#B8FFFFFF" FontSize="12" />

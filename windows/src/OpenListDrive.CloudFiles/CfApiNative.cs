@@ -409,6 +409,27 @@ public static unsafe class CfApiNative
         CF_SET_IN_SYNC_FLAGS inSyncFlags,
         IntPtr inSyncUsn);
 
+    [DllImport("cldapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern int CfOpenFileWithOplock(string filePath, uint flags, out IntPtr protectedHandle);
+
+    [DllImport("cldapi.dll")]
+    public static extern void CfCloseHandle(IntPtr protectedHandle);
+
+    [DllImport("cldapi.dll")]
+    private static extern int CfGetPlaceholderInfo(IntPtr handle, uint infoClass,
+        [Out] byte[] buffer, uint length, out uint returned);
+
+    // CF_PLACEHOLDER_STANDARD_INFO has a variable-length FileIdentity after its fixed prefix.
+    public static (long OnDisk, long Dirty, CF_PIN_STATE Pin, bool Synced) ReadStorage(IntPtr handle)
+    {
+        var buffer = new byte[8192];
+        var hr = CfGetPlaceholderInfo(handle, 1, buffer, (uint)buffer.Length, out var size);
+        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+        if (size < 40) throw new IOException("Windows 返回的占位符信息不完整");
+        return (BitConverter.ToInt64(buffer, 0), BitConverter.ToInt64(buffer, 16),
+            (CF_PIN_STATE)BitConverter.ToUInt32(buffer, 32), BitConverter.ToUInt32(buffer, 36) == 1);
+    }
+
     [DllImport("cldapi.dll")]
     public static extern int CfSetPinState(
         IntPtr fileHandle,

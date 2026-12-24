@@ -31,6 +31,7 @@ public sealed class CloudFilesProvider : IDisposable
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentUploadEnqueues = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _inFlightHydrations = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentHydrationCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _released = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _inFlightDehydrations = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<long, CancellationTokenSource> _activeFetchCts = new();
     private readonly SemaphoreSlim _hydrationSemaphore = new(3, 3);
@@ -39,6 +40,7 @@ public sealed class CloudFilesProvider : IDisposable
     private readonly CfApiNative.CF_CALLBACK _fetchDataDelegate;
     private readonly CfApiNative.CF_CALLBACK _cancelFetchDataDelegate;
     private readonly CfApiNative.CF_CALLBACK _fetchPlaceholdersDelegate;
+    private readonly CfApiNative.CF_CALLBACK _dehydrated;
     private readonly CfApiNative.CF_CALLBACK _notifyCloseDelegate;
     private readonly CfApiNative.CF_CALLBACK _notifyDeleteDelegate;
     private readonly CfApiNative.CF_CALLBACK _notifyRenameDelegate;
@@ -74,6 +76,7 @@ public sealed class CloudFilesProvider : IDisposable
         _cancelFetchDataDelegate = OnCancelFetchData;
         _fetchPlaceholdersDelegate = OnFetchPlaceholders;
         _notifyCloseDelegate = OnFileCloseCompletion;
+        _dehydrated = OnDehydrated;
         _notifyDeleteDelegate = OnNotifyDelete;
         _notifyRenameDelegate = OnNotifyRename;
     }
@@ -95,6 +98,7 @@ public sealed class CloudFilesProvider : IDisposable
             new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.FETCH_DATA, Callback = Marshal.GetFunctionPointerForDelegate(_fetchDataDelegate) },
             new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.CANCEL_FETCH_DATA, Callback = Marshal.GetFunctionPointerForDelegate(_cancelFetchDataDelegate) },
             new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.FETCH_PLACEHOLDERS, Callback = Marshal.GetFunctionPointerForDelegate(_fetchPlaceholdersDelegate) },
+            new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.NOTIFY_DEHYDRATE_COMPLETION, Callback = Marshal.GetFunctionPointerForDelegate(_dehydrated) },
             new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.NOTIFY_FILE_CLOSE_COMPLETION, Callback = Marshal.GetFunctionPointerForDelegate(_notifyCloseDelegate) },
             new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.NOTIFY_DELETE, Callback = Marshal.GetFunctionPointerForDelegate(_notifyDeleteDelegate) },
             new CfApiNative.CF_CALLBACK_REGISTRATION { Type = CfApiNative.CF_CALLBACK_TYPE.NOTIFY_RENAME, Callback = Marshal.GetFunctionPointerForDelegate(_notifyRenameDelegate) },
@@ -234,6 +238,7 @@ public sealed class CloudFilesProvider : IDisposable
                     var isDir = (attrs & CfApiNative.FILE_ATTRIBUTE_DIRECTORY) != 0;
                     var isPinned = (attrs & CfApiNative.FILE_ATTRIBUTE_PINNED) != 0;
                     var isUnpinned = (attrs & CfApiNative.FILE_ATTRIBUTE_UNPINNED) != 0;
+                    if (isPinned) _released.TryRemove(fullPath, out _);
                     var isCloudOnlyAttr = (attrs & (CfApiNative.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | CfApiNative.FILE_ATTRIBUTE_RECALL_ON_OPEN | CfApiNative.FILE_ATTRIBUTE_OFFLINE)) != 0;
                     var state = CfApiNative.GetPlaceholderStateSafe(attrs, data.dwReserved0);
                     var isPlaceholder = (state & CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER) != 0;
@@ -267,10 +272,10 @@ public sealed class CloudFilesProvider : IDisposable
                             SchedulePinnedFileHydration(config, fullPath);
                             continue;
                         }
-                        if (isUnpinned && isPlaceholder && isInSync && !isPartial && !isCloudOnlyAttr)
+                        if (isUnpinned && !isPinned && isPlaceholder && isInSync)
                         {
                             // User chose "释放空间" (Free up space) -> safely dehydrate in-sync file!
-                            ScheduleUnpinnedDehydration(config, fullPath);
+                            if (!isPartial || !_released.ContainsKey(fullPath)) ScheduleUnpinnedDehydration(config, fullPath);
                             continue;
                         }
                         if (isCloudOnlyAttr || isPartial) continue; // Unpinned cloud-only placeholder -> NEVER touch!
@@ -334,13 +339,14 @@ public sealed class CloudFilesProvider : IDisposable
             return;
         }
 
+        if (isPinned) _released.TryRemove(fullLocalPath, out _);
         if (isPinned && isPlaceholder && (isCloudOnlyAttr || isPartial))
         {
             SchedulePinnedFileHydration(config, fullLocalPath);
             return;
         }
 
-        if (isUnpinned && isPlaceholder && isInSync && !isPartial && !isCloudOnlyAttr)
+        if (isUnpinned && !isPinned && isPlaceholder && isInSync)
         {
             ScheduleUnpinnedDehydration(config, fullLocalPath);
             return;
@@ -506,58 +512,81 @@ public sealed class CloudFilesProvider : IDisposable
         });
     }
 
-    private void ScheduleUnpinnedDehydration(CloudSyncRootConfig config, string fullLocalPath)
+    private void OnDehydrated(in CfApiNative.CF_CALLBACK_INFO info, in CfApiNative.CF_CALLBACK_PARAMETERS parameters)
     {
-        if (!_inFlightDehydrations.TryAdd(fullLocalPath, 1))
-            return;
+        // The callback can arrive while Explorer still has the file open. Recheck off the callback thread.
+        if (TryResolveContext(info, out var config, out var path, out _) && !_released.ContainsKey(path))
+            ScheduleUnpinnedDehydration(config, path);
+    }
 
+    private void ScheduleUnpinnedDehydration(CloudSyncRootConfig config, string path)
+    {
+        if (!_inFlightDehydrations.TryAdd(path, 1)) return;
         _ = Task.Run(async () =>
         {
-            try
-            {
-                if (!CfApiNative.TryGetPlaceholderInfo(fullLocalPath, out var attrs, out var state))
-                    return;
-                var isUnpinned = (attrs & CfApiNative.FILE_ATTRIBUTE_UNPINNED) != 0;
-                var isPlaceholder = (state & CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER) != 0;
-                var isInSync = (state & CfApiNative.CF_PLACEHOLDER_STATE.IN_SYNC) != 0;
-                var isPartial = (state & CfApiNative.CF_PLACEHOLDER_STATE.PARTIAL) != 0;
-                if (!isUnpinned || !isPlaceholder || !isInSync || isPartial)
-                    return;
-
-                var rootFull = Path.GetFullPath(config.LocalRootPath).TrimEnd('\\');
-                var rel = fullLocalPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)
-                    ? fullLocalPath[rootFull.Length..].TrimStart('\\').Replace('\\', '/')
-                    : "";
-                var remotePath = OpenListPath.Join(config.RemoteRootPath, rel);
-
-                if (IsRemoteUploadActive?.Invoke(config.SiteId, remotePath) == true)
-                    return;
-                var rec = await _db.FetchItemAsync(config.SiteId, remotePath);
-                if (rec is not null && rec.HasUnuploadedLocalData)
-                    return;
-
-                using var handle = OpenPlaceholderHandle(fullLocalPath, includeWriteData: true);
-                if (handle.IsInvalid) return;
-                var hr = CfApiNative.CfDehydratePlaceholder(handle.DangerousGetHandle(), 0, -1, 0, IntPtr.Zero);
-                if (hr == CfApiNative.S_OK)
-                {
-                    DiagnosticLogger.Shared.Info("CloudFiles", $"Unpin-triggered dehydration freed local space for '{fullLocalPath}'");
-                    ActivityRecorded?.Invoke(new CloudActivityEvent(
-                        DateTimeOffset.Now,
-                        TransferOrigin.CloudFilesApi,
-                        "已释放本地空间",
-                        Path.GetFileName(fullLocalPath)));
-                }
-            }
+            try { await ReleaseFileAsync(config, path, false); }
             catch (Exception ex)
             {
-                DiagnosticLogger.Shared.Warn("CloudFiles", $"Unpin dehydration skipped for '{fullLocalPath}': {ex.Message}");
+                DiagnosticLogger.Shared.Warn("CloudFiles", $"释放空间未完成：{Path.GetFileName(path)} (0x{ex.HResult:X8}) {ex.Message}");
             }
-            finally
-            {
-                _inFlightDehydrations.TryRemove(fullLocalPath, out _);
-            }
+            finally { _inFlightDehydrations.TryRemove(path, out _); }
         });
+    }
+
+    private async Task ReleaseFileAsync(CloudSyncRootConfig config, string path, bool explicitRequest)
+    {
+        var relative = Path.GetRelativePath(config.LocalRootPath, path);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(@"..\", StringComparison.Ordinal))
+            throw new InvalidOperationException("路径不在此同步根内");
+        var remotePath = OpenListPath.Join(config.RemoteRootPath, relative.Replace('\\', '/'));
+        for (int attempt = 0; ; attempt++)
+        {
+            if (attempt != 0 || !explicitRequest) await Task.Delay(120 << attempt);
+            if (!IsConnected(config.Id)) throw new InvalidOperationException("同步根未连接");
+            if (!CfApiNative.TryGetPlaceholderInfo(path, out var attrs, out var state)
+                || (attrs & CfApiNative.FILE_ATTRIBUTE_DIRECTORY) != 0
+                || !state.HasFlag(CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER))
+                throw new InvalidOperationException("只能释放云文件占位符");
+            if (!explicitRequest && ((attrs & CfApiNative.FILE_ATTRIBUTE_UNPINNED) == 0 ||
+                (attrs & CfApiNative.FILE_ATTRIBUTE_PINNED) != 0)) return;
+            var record = await _db.FetchItemAsync(config.SiteId, remotePath);
+            if (!state.HasFlag(CfApiNative.CF_PLACEHOLDER_STATE.IN_SYNC) || record?.HasUnuploadedLocalData == true ||
+                _inFlightUploads.ContainsKey(path) || IsRemoteUploadActive?.Invoke(config.SiteId, remotePath) == true)
+                throw new InvalidOperationException("文件仍有本地修改或正在上传，已保留本地内容");
+            // Share-none RH oplock. A normal share-all handle is unsuitable for dehydration.
+            int hr = CfApiNative.CfOpenFileWithOplock(path, 0x01 | 0x02, out var h);
+            if (hr < 0)
+            {
+                if (attempt < 4 && (hr == unchecked((int)0x80070020) || hr == unchecked((int)0x80070021))) continue;
+                Marshal.ThrowExceptionForHR(hr);
+            }
+            bool freed;
+            try
+            {
+                var live = CfApiNative.ReadStorage(h);
+                if (!live.Synced || live.Dirty != 0)
+                    throw new InvalidOperationException("占位符尚未同步，无法安全释放");
+                if (explicitRequest)
+                    Marshal.ThrowExceptionForHR(CfApiNative.CfSetPinState(h, CfApiNative.CF_PIN_STATE.UNPINNED, CfApiNative.CF_SET_PIN_FLAGS.NONE, IntPtr.Zero));
+                else if (live.Pin != CfApiNative.CF_PIN_STATE.UNPINNED) return;
+                freed = live.OnDisk > 0;
+                if (freed)
+                    Marshal.ThrowExceptionForHR(CfApiNative.CfDehydratePlaceholder(h, 0, -1, 0, IntPtr.Zero));
+                var final = CfApiNative.ReadStorage(h);
+                if (final.OnDisk != 0 || final.Pin != CfApiNative.CF_PIN_STATE.UNPINNED)
+                    throw new IOException("Windows 尚未完成空间回收，请关闭占用文件的程序后重试");
+            }
+            finally { CfApiNative.CfCloseHandle(h); }
+            var first = _released.TryAdd(path, 0);
+            if (first || freed || explicitRequest)
+            {
+                _recentHydrationCooldowns.TryRemove(path, out _);
+                await _db.MarkPlaceholderReleasedAsync(config.SiteId, remotePath, path);
+                ActivityRecorded?.Invoke(new CloudActivityEvent(DateTimeOffset.Now, TransferOrigin.CloudFilesApi,
+                    "已释放本地空间", remotePath));
+            }
+            return;
+        }
     }
 
     private void OnCancelFetchData(in CfApiNative.CF_CALLBACK_INFO info, in CfApiNative.CF_CALLBACK_PARAMETERS parameters)
@@ -578,17 +607,16 @@ public sealed class CloudFilesProvider : IDisposable
         if (hr != CfApiNative.S_OK) Marshal.ThrowExceptionForHR(hr);
     }
 
-    public async Task FreeLocalSpaceSafelyAsync(Guid siteId, string remotePath, string localFilePath)
+    public async Task FreeLocalSpaceSafelyAsync(string localFilePath)
     {
-        if (!OperatingSystem.IsWindows() || !File.Exists(localFilePath)) return;
-        var rec = await _db.FetchItemAsync(siteId, remotePath);
-        if (rec is not null && rec.HasUnuploadedLocalData)
-            throw new InvalidOperationException("该文件包含尚未上传的本地修改，已阻止释放空间以防止数据丢失");
-
-        using var handle = OpenPlaceholderHandle(localFilePath);
-        _ = CfApiNative.CfSetPinState(handle.DangerousGetHandle(), CfApiNative.CF_PIN_STATE.UNPINNED, CfApiNative.CF_SET_PIN_FLAGS.NONE, IntPtr.Zero);
-        var hr = CfApiNative.CfDehydratePlaceholder(handle.DangerousGetHandle(), 0, -1, 0, IntPtr.Zero);
-        if (hr != CfApiNative.S_OK) Marshal.ThrowExceptionForHR(hr);
+        var path = Path.GetFullPath(localFilePath);
+        var config = _connections.Values.Select(c => c.Config)
+            .Where(c => path.StartsWith(Path.GetFullPath(c.LocalRootPath).TrimEnd('\\') + @"\", StringComparison.OrdinalIgnoreCase))
+            .MaxBy(c => c.LocalRootPath.Length) ?? throw new InvalidOperationException("文件不在已连接的同步根内");
+        if (!_inFlightDehydrations.TryAdd(path, 1))
+            throw new InvalidOperationException("该文件正在处理释放请求");
+        try { await Task.Run(() => ReleaseFileAsync(config, path, true)); }
+        finally { _inFlightDehydrations.TryRemove(path, out _); }
     }
 
     // MARK: - CFAPI Native Callback Implementations
@@ -941,7 +969,16 @@ public sealed class CloudFilesProvider : IDisposable
     private void OnFileCloseCompletion(in CfApiNative.CF_CALLBACK_INFO info, in CfApiNative.CF_CALLBACK_PARAMETERS parameters)
     {
         if (!TryResolveContext(info, out var config, out var fullLocalPath, out var remotePath)) return;
-        if (!File.Exists(fullLocalPath)) return;
+        _released.TryRemove(fullLocalPath, out _);
+        if (!File.Exists(fullLocalPath) || _inFlightDehydrations.ContainsKey(fullLocalPath)) return;
+        if (CfApiNative.TryGetPlaceholderInfo(fullLocalPath, out var attr, out var status)
+            && status.HasFlag(CfApiNative.CF_PLACEHOLDER_STATE.IN_SYNC)
+            && status.HasFlag(CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER))
+        {
+            if ((attr & CfApiNative.FILE_ATTRIBUTE_UNPINNED) != 0 && !_released.ContainsKey(fullLocalPath))
+                ScheduleUnpinnedDehydration(config, fullLocalPath);
+            return;
+        }
         if (IsRemoteUploadActive?.Invoke(config.SiteId, remotePath) == true) return;
         if (_recentUploadEnqueues.TryGetValue(fullLocalPath, out var lastAt)
             && (DateTimeOffset.UtcNow - lastAt).TotalSeconds < 30)

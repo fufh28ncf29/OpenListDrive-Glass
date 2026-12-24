@@ -71,13 +71,13 @@ func (s *Server) Close() error {
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		if r.URL.Path == "/v1/health" {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/book-ui" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if s.Token != "" {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if got != s.Token {
+			if got != s.Token && !s.authorizedBooks(r.URL.Path, got) {
 				w.WriteHeader(http.StatusUnauthorized)
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 				return
@@ -101,6 +101,7 @@ func parsePageParams(r *http.Request) (cursor string, limit int) {
 }
 
 func (s *Server) registerRoutes() {
+	s.registerBooks()
 	s.mux.HandleFunc("/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		ver, _ := s.Store.SchemaVersion()
 		_ = json.NewEncoder(w).Encode(map[string]any{

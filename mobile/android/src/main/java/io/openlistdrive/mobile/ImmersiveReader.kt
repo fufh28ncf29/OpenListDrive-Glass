@@ -1,0 +1,453 @@
+package io.openlistdrive.mobile
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import android.util.LruCache
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.URLEncoder
+
+/**
+ * Edge-to-edge immersive full-screen reader hosted inside PlaybackActivity:
+ * 1) Native Android `PdfRenderer` for `.pdf` (high-DPI page cache, pinch-to-zoom, dark-mode invert, page scrubber & resume)
+ * 2) Shared cross-platform `foliate-js` (`glass-reader.html`) for `.epub`, `.mobi`, `.azw3`, `.fb2`, `.txt`, `.md`, `.cbz`
+ * 3) Unified `engine-go` Legado online book sources (`/v1/book-ui`)
+ */
+@Composable
+internal fun ImmersiveBookReaderStage(drive: Drive, entry: Entry, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    if (entry.suffix == "pdf") {
+        NativeImmersivePdfReader(drive = drive, entry = entry, onClose = onClose)
+    } else {
+        ImmersiveFoliateWebReader(drive = drive, entry = entry, onClose = onClose)
+    }
+}
+
+private val PDF_INVERT_MATRIX = ColorMatrix(
+    floatArrayOf(
+        -0.92f, 0f, 0f, 0f, 238f,
+        0f, -0.92f, 0f, 0f, 238f,
+        0f, 0f, -0.92f, 0f, 238f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
+@Composable
+private fun NativeImmersivePdfReader(drive: Drive, entry: Entry, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
+    val density = LocalDensity.current
+    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }.coerceAtLeast(720)
+
+    var progress by remember { mutableFloatStateOf(0f) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var localFile by remember { mutableStateOf<File?>(null) }
+    var pageCount by remember { mutableIntStateOf(0) }
+    var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
+    var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
+    val renderMutex = remember { Mutex() }
+    val pageCache = remember {
+        object : LruCache<Int, Bitmap>(36 * 1024 * 1024) {
+            override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
+        }
+    }
+
+    var darkInvert by remember { mutableStateOf(prefs.getBoolean("pdf_dark_invert", false)) }
+    var chromeVisible by remember { mutableStateOf(true) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val savedPage = remember(entry.path) { prefs.getInt("pdf_page_${entry.path}", 0).coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = savedPage)
+
+    LaunchedEffect(entry.path) {
+        errorMsg = null
+        runCatching {
+            val file = drive.downloadToFile(entry) { progress = it }
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val r = PdfRenderer(fd)
+            localFile = file
+            pfd = fd
+            renderer = r
+            pageCount = r.pageCount
+            if (savedPage in 0 until r.pageCount) {
+                listState.scrollToItem(savedPage)
+            }
+        }.onFailure {
+            errorMsg = it.message ?: "无法打开 PDF 文件"
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
+            pageCache.evictAll()
+        }
+    }
+
+    val currentPage by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+    LaunchedEffect(currentPage, pageCount) {
+        if (pageCount > 0) {
+            val frac = ((currentPage + 1).toFloat() / pageCount.toFloat()).coerceIn(0f, 1f)
+            prefs.edit()
+                .putInt("pdf_page_${entry.path}", currentPage)
+                .putFloat("frac_${entry.path}", frac)
+                .apply()
+        }
+    }
+
+    val bgColor = if (darkInvert) Color(0xFF101218) else Color(0xFF1A1D24)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { chromeVisible = !chromeVisible },
+                    onDoubleTap = {
+                        if (zoomScale > 1.1f) {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        } else {
+                            zoomScale = 2.1f
+                        }
+                    }
+                )
+            }
+            .pointerInput(zoomScale) {
+                if (zoomScale > 1.02f) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (zoomScale * zoom).coerceIn(1f, 3.5f)
+                        zoomScale = next
+                        panOffset = if (next <= 1.02f) Offset.Zero else panOffset + pan
+                    }
+                }
+            }
+    ) {
+        val activeRenderer = renderer
+        if (errorMsg != null) {
+            Column(
+                Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("PDF 加载失败", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(errorMsg ?: "", color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onClose) { Text("返回") }
+                    localFile?.let { f ->
+                        OutlinedButton(onClick = { drive.shareFile(ctx, f) }) { Text("外部应用打开") }
+                    }
+                }
+            }
+        } else if (activeRenderer == null || pageCount == 0) {
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(color = Color(0xFF56CCF2))
+                Text(
+                    if (progress > 0f && progress < 1f) "正在载入 PDF（${(progress * 100).toInt()}%）…" else "正在渲染 PDF 页面…",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = zoomScale,
+                        scaleY = zoomScale,
+                        translationX = panOffset.x,
+                        translationY = panOffset.y
+                    ),
+                contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(pageCount, key = { it }) { pageIdx ->
+                    var pageBmp by remember(pageIdx) { mutableStateOf(pageCache.get(pageIdx)) }
+                    LaunchedEffect(pageIdx, activeRenderer) {
+                        if (pageBmp != null) return@LaunchedEffect
+                        val rendered = withContext(Dispatchers.IO) {
+                            renderMutex.withLock {
+                                pageCache.get(pageIdx)?.let { return@withLock it }
+                                runCatching {
+                                    activeRenderer.openPage(pageIdx).use { page ->
+                                        val targetW = (screenWidthPx * 1.45f).toInt().coerceIn(720, 2200)
+                                        val scale = targetW.toFloat() / page.width.coerceAtLeast(1)
+                                        val targetH = (page.height * scale).toInt().coerceAtLeast(1)
+                                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                                        bmp.eraseColor(AndroidColor.WHITE)
+                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        pageCache.put(pageIdx, bmp)
+                                        bmp
+                                    }
+                                }.getOrNull()
+                            }
+                        }
+                        if (rendered != null) pageBmp = rendered
+                    }
+
+                    val bmp = pageBmp
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "第 ${pageIdx + 1} 页",
+                            contentScale = ContentScale.FillWidth,
+                            colorFilter = if (darkInvert) ColorFilter.colorMatrix(PDF_INVERT_MATRIX) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(0.72f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = Color.White.copy(alpha = 0.6f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Translucent Top Immersive HUD
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
+                }
+                Text(
+                    entry.name.substringBeforeLast('.'),
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = {
+                    darkInvert = !darkInvert
+                    prefs.edit().putBoolean("pdf_dark_invert", darkInvert).apply()
+                }) {
+                    Icon(if (darkInvert) Icons.Default.LightMode else Icons.Default.DarkMode, "切换护眼暗色反色", tint = Color.White)
+                }
+                localFile?.let { f ->
+                    IconButton(onClick = { drive.shareFile(ctx, f) }) {
+                        Icon(Icons.Default.Share, "外部打开或分享", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Translucent Bottom Page Scrubber HUD
+        AnimatedVisibility(
+            visible = chromeVisible && pageCount > 0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("第 ${currentPage + 1} / $pageCount 页", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        if (zoomScale > 1.05f) "缩放 ${String.format("%.1f", zoomScale)}×（双击复位）" else "轻触中间隐藏工具栏 · 双击放大",
+                        color = Color.White.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (pageCount > 1) {
+                    Slider(
+                        value = currentPage.toFloat(),
+                        onValueChange = { target ->
+                            val idx = target.toInt().coerceIn(0, pageCount - 1)
+                            scope.launch { listState.scrollToItem(idx) }
+                        },
+                        valueRange = 0f..(pageCount - 1).toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF56CCF2))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
+    val savedCfi = remember(entry.path) { prefs.getString("cfi_${entry.path}", "") ?: "" }
+    val bookUrl = remember(drive, entry.path) { drive.link(entry).toString() }
+    val readerUrl = remember(bookUrl, entry.name, savedCfi) {
+        "file:///android_asset/book-reader/glass-reader.html?url=${URLEncoder.encode(bookUrl, "UTF-8")}&name=${URLEncoder.encode(entry.name, "UTF-8")}&cfi=${URLEncoder.encode(savedCfi, "UTF-8")}"
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF0E1016))) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { c ->
+                WebView(c).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccessFromFileURLs = true
+                    settings.allowUniversalAccessFromFileURLs = true
+                    webViewClient = WebViewClient()
+                    addJavascriptInterface(object {
+                        @JavascriptInterface
+                        fun onProgress(json: String) {
+                            runCatching {
+                                val o = JSONObject(json)
+                                val cfi = o.optString("cfi")
+                                val frac = o.optDouble("fraction", 0.0)
+                                prefs.edit().putString("cfi_${entry.path}", cfi).putFloat("frac_${entry.path}", frac.toFloat()).apply()
+                            }
+                        }
+                    }, "AndroidBookBridge")
+                    loadUrl(readerUrl)
+                }
+            }
+        )
+
+        // Subtle floating Liquid Glass exit pill (does not take up any header space — full edge-to-edge immersion!)
+        FilledTonalIconButton(
+            onClick = onClose,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = Color.Black.copy(alpha = 0.42f),
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(10.dp)
+                .size(36.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回书架", modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun ImmersiveBookSourcesStage(onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val engine = AndroidGlassEngineClient
+    Box(Modifier.fillMaxSize().background(Color(0xFF111319))) {
+        if (engine.port <= 0 || engine.token.isBlank()) {
+            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("本机图书引擎尚未启动，请稍后重试", color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onClose) { Text("返回") }
+            }
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                factory = { context ->
+                    WebView(context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = WebViewClient()
+                        val key = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(("glass-books:" + engine.token).toByteArray())
+                            .joinToString("") { "%02x".format(it) }
+                        loadUrl("http://127.0.0.1:" + engine.port + "/v1/book-ui#" + key)
+                    }
+                }
+            )
+        }
+        FilledTonalIconButton(
+            onClick = onClose,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = Color.Black.copy(alpha = 0.5f),
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(10.dp)
+                .size(36.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "退出书源阅读", modifier = Modifier.size(18.dp))
+        }
+    }
+}

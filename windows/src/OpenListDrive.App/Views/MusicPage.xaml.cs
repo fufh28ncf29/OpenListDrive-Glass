@@ -24,17 +24,17 @@ public sealed record MusicGroupVm(string Name, string FilterKind, List<MusicSong
 public sealed class LyricRow(RichLyricLine rich) : System.ComponentModel.INotifyPropertyChanged
 {
     public RichLyricLine Rich { get; } = rich;
-    public string Text => rich.Text;
-    public string Translation => rich.Translation ?? "";
-    public long TimeMs => rich.TimeMs;
-    public Visibility TranslationVisibility => string.IsNullOrWhiteSpace(rich.Translation) ? Visibility.Collapsed : Visibility.Visible;
+    public string Text => Rich.Text;
+    public string Translation => Rich.Translation ?? "";
+    public long TimeMs => Rich.TimeMs;
+    public Visibility TranslationVisibility => string.IsNullOrWhiteSpace(Rich.Translation) ? Visibility.Collapsed : Visibility.Visible;
 
     private bool _active;
     private int _spokenChars;
     public double Opacity => _active ? 1.0 : 0.48;
     public double Size => _active ? 29.0 : 19.0;
-    public string SpokenText => _active ? (rich.HasKaraoke ? Text[..Math.Clamp(_spokenChars, 0, Text.Length)] : Text) : Text;
-    public string RemainingText => _active && rich.HasKaraoke ? Text[Math.Clamp(_spokenChars, 0, Text.Length)..] : "";
+    public string SpokenText => _active ? (Rich.HasKaraoke ? Text[..Math.Clamp(_spokenChars, 0, Text.Length)] : Text) : Text;
+    public string RemainingText => _active && Rich.HasKaraoke ? Text[Math.Clamp(_spokenChars, 0, Text.Length)..] : "";
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
@@ -51,8 +51,8 @@ public sealed class LyricRow(RichLyricLine rich) : System.ComponentModel.INotify
 
     public void UpdateKaraoke(long positionMs)
     {
-        if (!_active || !rich.HasKaraoke) return;
-        int next = rich.GetHighlightedCharCount(positionMs);
+        if (!_active || !Rich.HasKaraoke) return;
+        int next = Rich.GetHighlightedCharCount(positionMs);
         if (next == _spokenChars) return;
         _spokenChars = next;
         PropertyChanged?.Invoke(this, new(nameof(SpokenText)));

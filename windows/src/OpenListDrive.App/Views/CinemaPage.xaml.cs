@@ -244,7 +244,133 @@ public sealed partial class CinemaPage : Page
             (_filter == "all" || t.Kind == _filter) &&
             (string.IsNullOrWhiteSpace(q) || t.DisplayTitle.Contains(q, StringComparison.OrdinalIgnoreCase) || t.File.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
         ).ToList();
-        CinemaGrid.ItemsSource = filtered;
+
+        if (_filter == "video_personal")
+        {
+            CinemaGrid.Visibility = Visibility.Collapsed;
+            PersonalVideoGrid.Visibility = Visibility.Visible;
+            PersonalVideoGrid.ItemsSource = filtered;
+            return;
+        }
+
+        PersonalVideoGrid.Visibility = Visibility.Collapsed;
+        bool hasEmpty = CinemaEmptyPanel.Visibility == Visibility.Visible;
+        CinemaGrid.Visibility = hasEmpty ? Visibility.Collapsed : Visibility.Visible;
+
+        var portraits = filtered.Where(t => t.Kind is "movie" or "tv" or "anime").ToList();
+        var personal = filtered.Where(t => t.Kind is not ("movie" or "tv" or "anime")).ToList();
+
+        // If user only has personal videos in "all" view, show the full 16:9 virtualized PersonalVideoGrid directly!
+        if (_filter == "all" && portraits.Count == 0 && personal.Count > 0)
+        {
+            CinemaGrid.Visibility = Visibility.Collapsed;
+            PersonalVideoGrid.Visibility = Visibility.Visible;
+            PersonalVideoGrid.ItemsSource = personal;
+            return;
+        }
+
+        CinemaGrid.ItemsSource = portraits;
+        PersonalFooterSection.Visibility = personal.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PersonalFooterHeader.Text = $"🎥 自摄与个人视频（16:9 横版缩略图 · {personal.Count} 部）";
+        PersonalFooterRepeater.ItemsSource = personal;
+        var ct = _thumbCts?.Token ?? CancellationToken.None;
+        foreach (var p in personal.Take(24)) _ = LoadSinglePosterAsync(p, ct);
+    }
+
+    private async void PersonalCard_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is CinemaTileVm tile)
+            await ShowDetailDialogAsync(tile);
+    }
+
+    private async void RenameAndScrape_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null) { _coordinator.PostError("请先连接 OpenList 站点"); return; }
+
+        var scopes = _coordinator.Database.ListLibraryScopes()
+            .Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime")
+            .ToList();
+        if (scopes.Count == 0)
+        {
+            _coordinator.PostInfo("请先添加「电影 / 电视剧 / 番剧」目录（自摄视频目录受保护，不会被重命名）");
+            return;
+        }
+
+        ScrapeProgressText.Visibility = Visibility.Visible;
+        ScrapeProgressText.Text = "正在通过统一 Go 引擎分析规范文件名（移植自 openlist_scraper）…";
+        try
+        {
+            var settings = MediaScraperService.Shared.Settings;
+            var allPlan = new List<OpenListDrive.Service.GlassEngineClient.RenamePlanItemDto>();
+            foreach (var sc in scopes)
+            {
+                var part = await _coordinator.GlassEngine.PreviewCinemaRenameAsync(
+                    client.BaseUri.AbsoluteUri,
+                    client.CurrentToken ?? "",
+                    sc.RootPath,
+                    sc.Kind,
+                    resolveOnline: true,
+                    tmdbApiKey: settings.TmdbApiKey,
+                    tmdbApiBase: settings.TmdbApiBaseUrl);
+                allPlan.AddRange(part);
+            }
+
+            if (allPlan.Count == 0)
+            {
+                _coordinator.PostInfo("所有电影/剧集文件名已符合 Emby/Jellyfin 规范，直接开始刮削…");
+                await RunScrapeScopesAsync(scopes);
+                return;
+            }
+
+            var previewLines = allPlan.Take(80).Select(x =>
+                $"{(x.IsSidecar ? "[附属]" : "[视频]")} {x.SrcName}\n   → {x.NewName}").ToList();
+            if (allPlan.Count > 80) previewLines.Add($"… 以及另外 {allPlan.Count - 80} 项");
+
+            var list = new ListView { ItemsSource = previewLines, MaxHeight = 360, SelectionMode = ListViewSelectionMode.None };
+            var dlg = new ContentDialog
+            {
+                Title = $"先规范重命名再刮削（共 {allPlan.Count} 项变更）",
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    MinWidth = 540,
+                    Children =
+                    {
+                        new TextBlock { Text = "已自动配对同名字幕与 NFO 附属文件；自摄目录不会改动。确认后先批量规范重命名，再自动执行 TMDB / Bangumi 刮削：", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 },
+                        list
+                    }
+                },
+                PrimaryButtonText = "确认重命名并刮削",
+                CloseButtonText = "取消",
+                XamlRoot = XamlRoot
+            };
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+            ScrapeProgressText.Text = $"正在云端批量规范重命名 {allPlan.Count} 项文件…";
+            var res = await _coordinator.GlassEngine.ApplyCinemaRenameAsync(
+                site.Id.ToString(),
+                client.BaseUri.AbsoluteUri,
+                client.CurrentToken ?? "",
+                allPlan,
+                scrapeAfter: true,
+                writebackNfo: settings.DefaultWritebackToCloud,
+                tmdbApiKey: settings.TmdbApiKey,
+                tmdbApiBase: settings.TmdbApiBaseUrl);
+
+            _coordinator.PostInfo($"规范重命名完成：成功 {res.Renamed} 项（失败 {res.Failed} 项），正在同步新文件名并完成刮削…");
+            foreach (var sc in scopes) _coordinator.StartLocalDirectoryIndexing(sc.RootPath);
+            await RunScrapeScopesAsync(scopes);
+        }
+        catch (Exception ex)
+        {
+            _coordinator.PostError($"自动规范重命名失败：{ex.Message}");
+        }
+        finally
+        {
+            ScrapeProgressText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void Filter_Click(object sender, RoutedEventArgs e)

@@ -103,20 +103,27 @@
             </Grid>
         </Grid>
 
-        <!-- Full-Screen Built-In foliate-js / PDF WebView2 Reader Overlay -->
+        <!-- Full-Screen Built-In foliate-js / PDF WebView2 Immersive Reader Overlay -->
         <Grid x:Name="ReaderOverlay" Visibility="Collapsed" Background="#FF111318">
             <Grid.RowDefinitions>
-                <RowDefinition Height="46" />
+                <RowDefinition x:Name="ReaderHeaderRowDef" Height="46" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <Grid Padding="14,0" Background="#E0181C26">
+            <Grid x:Name="ReaderTopBar" Padding="14,0" Background="#E0181C26">
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <Button x:Name="ReaderBack" Content="← 返回书架" Height="34" CornerRadius="17" Style="{ThemeResource AccentButtonStyle}" Click="CloseReader_Click" />
+                    <Button x:Name="ReaderImmersiveBtn" Content="沉浸全屏" Height="34" CornerRadius="17" Click="ToggleReaderImmersive_Click" />
                     <TextBlock x:Name="ReaderBookTitleText" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock x:Name="ReaderProgressBadge" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#B8FFFFFF" FontSize="12" />
             </Grid>
             <WebView2 x:Name="ReaderWebView" Grid.Row="1" />
+            <!-- Minimal Translucent Exit Pill shown only during Immersive Reading -->
+            <Button x:Name="ExitImmersivePill" Visibility="Collapsed" Grid.Row="1"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,0,0"
+                    Height="32" CornerRadius="16" Padding="12,0"
+                    Background="#66141824" Foreground="White" BorderBrush="#33FFFFFF" BorderThickness="1"
+                    Content="← 退出沉浸" Click="ToggleReaderImmersive_Click" />
         </Grid>
     </Grid>
 </Page>

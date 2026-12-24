@@ -403,6 +403,7 @@ private fun HomeScaffold(
                         },
                         onPlayVideo = { PlaybackActivity.video(ctx, drive, it) },
                         onPlayAudio = { dir, list, entry -> audioController.playFromFolder(drive, dir, list, entry) },
+                        onOpenBook = { PlaybackActivity.book(ctx, drive, it) },
                         onOpenPhotos = { gallery, idx -> PlaybackActivity.gallery(ctx, drive, gallery, idx, allowFullThumb, thumbBudgetMB) }
                     ) }
                     1 -> galleryState.SaveableStateProvider("album") { PhotosScreen(
@@ -466,6 +467,7 @@ private fun FileBrowserScreen(
     onSetAlbum: (String) -> Unit,
     onPlayVideo: (Entry) -> Unit,
     onPlayAudio: (String, List<Entry>, Entry) -> Unit,
+    onOpenBook: (Entry) -> Unit,
     onOpenPhotos: (Gallery, Int) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -738,6 +740,8 @@ private fun FileBrowserScreen(
                                     onPlayAudio(path, displayed, e)
                                 } else if (e.video) {
                                     onPlayVideo(e)
+                                } else if (e.suffix == "pdf" || io.openlistdrive.shared.BookCatalogRules.isBookFile(e.name)) {
+                                    onOpenBook(e)
                                 } else if (e.photo) {
                                     val photos = displayed.filter { !it.dir && it.photo }
                                     onOpenPhotos(Gallery(photos, motions = entries.filter { it.liveMotion }.associateBy { it.motionKey }), photos.indexOfFirst { it.path == e.path }.coerceAtLeast(0))
@@ -773,6 +777,7 @@ private fun FileBrowserScreen(
                                     else if (e.dir) onNavigate(e.path)
                                     else if (io.openlistdrive.shared.AudioQueueReducer.isAudioFileName(e.name)) onPlayAudio(path, displayed, e)
                                     else if (e.video) onPlayVideo(e)
+                                    else if (e.suffix == "pdf" || io.openlistdrive.shared.BookCatalogRules.isBookFile(e.name)) onOpenBook(e)
                                     else if (e.photo) {
                                         val photos = displayed.filter { !it.dir && it.photo }
                                         onOpenPhotos(Gallery(photos, motions = entries.filter { it.liveMotion }.associateBy { it.motionKey }), photos.indexOfFirst { it.path == e.path }.coerceAtLeast(0))
@@ -1713,7 +1718,7 @@ private fun ThumbImage(
 }
 
 @Composable
-private fun FolderPickerDialog(
+internal fun FolderPickerDialog(
     drive: Drive,
     title: String,
     onDismiss: () -> Unit,

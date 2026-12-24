@@ -26,13 +26,14 @@
                     </Border>
                 </StackPanel>
                 <TextBlock x:Name="CinemaSubtitleText"
-                           Text="仅加载你主动添加的媒体目录（不再打开就全盘检索卡顿）· 自摄视频优先读已有 NFO/海报且绝不联网 · 影视目录自动 TMDB/Bangumi 刮削"
+                           Text="电影/电视剧 2:3 竖版海报墙 · 自摄视频 16:9 横版缩略图免刮削 · 支持先自动规范重命名再调用 TMDB/Bangumi 刮削"
                            Opacity="0.72" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <ToggleButton x:Name="CinemaShowAllToggle" Content="显示全盘索引" IsChecked="False" Height="40" CornerRadius="20" Click="ShowAllToggle_Click"
                               ToolTipService.ToolTip="默认关闭以保持秒开流畅；开启后额外展示已索引全盘中的所有视频" />
                 <Button Content="+ 添加媒体目录" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="AddScope_Click" />
+                <Button Content="先规范重命名再刮削" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="RenameAndScrape_Click" />
                 <Button Content="扫描与刮削" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ScrapeAll_Click" />
                 <Button Content="TMDB / Bangumi 设置" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ScraperSettings_Click" />
             </StackPanel>
@@ -148,12 +149,13 @@
                 </GridView.Header>
                 <GridView.ItemTemplate>
                     <DataTemplate>
-                        <Border Width="174" Height="296" Margin="6" CornerRadius="16"
+                        <!-- 2:3 Portrait Poster Wall Card for Movies / TV / Anime -->
+                        <Border Width="174" Height="304" Margin="6" CornerRadius="16"
                                 Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}"
                                 BorderBrush="#24FFFFFF" BorderThickness="1">
                             <Grid>
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="226" />
+                                    <RowDefinition Height="244" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
                                 <Border CornerRadius="16,16,0,0" Background="#1A202D">
@@ -165,7 +167,84 @@
                                         </Border>
                                     </Grid>
                                 </Border>
-                                <StackPanel Grid.Row="1" Padding="10,7" Spacing="2">
+                                <StackPanel Grid.Row="1" Padding="10,6" Spacing="2">
+                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+                <GridView.Footer>
+                    <!-- 16:9 Landscape Self-Shot Video Strip when viewing All -->
+                    <StackPanel x:Name="PersonalFooterSection" Visibility="Collapsed" Spacing="10" Margin="0,20,0,0">
+                        <TextBlock x:Name="PersonalFooterHeader" Text="🎥 自摄与个人视频（16:9 横版缩略图）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <ItemsRepeater x:Name="PersonalFooterRepeater">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="276" MinItemHeight="214" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="None" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Padding="0" Background="Transparent" BorderThickness="0" Click="PersonalCard_Click" Tag="{Binding}">
+                                        <Border Width="276" Height="214" CornerRadius="16"
+                                                Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}"
+                                                BorderBrush="#24FFFFFF" BorderThickness="1">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="155" />
+                                                    <RowDefinition Height="*" />
+                                                </Grid.RowDefinitions>
+                                                <Border CornerRadius="16,16,0,0" Background="#1A202D">
+                                                    <Grid>
+                                                        <FontIcon Glyph="&#xE714;" FontSize="36" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        <Image Source="{Binding PosterImage}" Stretch="UniformToFill" />
+                                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="7" Padding="7,2" CornerRadius="9" Background="#C40D111A">
+                                                            <TextBlock Text="16:9 自摄" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Grid.Row="1" Padding="10,6" Spacing="2">
+                                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+                </GridView.Footer>
+            </GridView>
+
+            <!-- Dedicated Full-Screen Virtualized 16:9 Landscape GridView when filtering Self-Shot Videos -->
+            <GridView x:Name="PersonalVideoGrid"
+                      Visibility="Collapsed"
+                      SelectionMode="None"
+                      IsItemClickEnabled="True"
+                      Padding="0,0,0,92"
+                      ItemClick="MediaTile_Click"
+                      ContainerContentChanging="CinemaGrid_ContainerContentChanging">
+                <GridView.ItemTemplate>
+                    <DataTemplate>
+                        <Border Width="276" Height="214" Margin="6" CornerRadius="16"
+                                Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}"
+                                BorderBrush="#24FFFFFF" BorderThickness="1">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="155" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Border CornerRadius="16,16,0,0" Background="#1A202D">
+                                    <Grid>
+                                        <FontIcon Glyph="&#xE714;" FontSize="36" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image Source="{Binding PosterImage}" Stretch="UniformToFill" />
+                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="7" Padding="7,2" CornerRadius="9" Background="#C40D111A">
+                                            <TextBlock Text="16:9 自摄" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Row="1" Padding="10,6" Spacing="2">
                                     <TextBlock Text="{Binding DisplayTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>

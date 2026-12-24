@@ -183,6 +183,9 @@ struct MacCinemaCenterView: View {
     @State private var newScopeKind = "movie"
     @State private var newScopeWriteback = true
     @State private var isScraping = false
+    @State private var renamePlan: [[String: Any]] = []
+    @State private var showRenamePreview = false
+    @State private var isRenaming = false
 
     private let videoExts: Set<String> = ["mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts"]
 
@@ -202,11 +205,27 @@ struct MacCinemaCenterView: View {
         }
     }
 
+    private var portraitItems: [RemoteFileItem] {
+        filteredItems.filter { item in
+            let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+            let kind = enr?.kind ?? activeCinemaScopes.first(where: { item.path.hasPrefix($0.rootPath) })?.kind ?? "video_personal"
+            return ["movie", "tv", "anime"].contains(kind)
+        }
+    }
+
+    private var personalItems: [RemoteFileItem] {
+        filteredItems.filter { item in
+            let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+            let kind = enr?.kind ?? activeCinemaScopes.first(where: { item.path.hasPrefix($0.rootPath) })?.kind ?? "video_personal"
+            return !["movie", "tv", "anime"].contains(kind)
+        }
+    }
+
     private var heroItem: RemoteFileItem? {
-        filteredItems.first(where: {
+        portraitItems.first(where: {
             let e = store.enrichments["\(siteIDStr)|\($0.path)"]
             return !(e?.backdropURL.isEmpty ?? true) || !(e?.posterURL.isEmpty ?? true)
-        }) ?? filteredItems.first
+        }) ?? portraitItems.first ?? filteredItems.first
     }
 
     var body: some View {
@@ -228,6 +247,7 @@ struct MacCinemaCenterView: View {
                         .controlSize(.small)
                         .onChange(of: showAllIndexed) { _, _ in Task { await loadFromSharedIndex() } }
                     Button("+ 添加媒体目录") { showAddScope = true }.buttonStyle(.borderedProminent)
+                    Button(isRenaming ? "分析命名…" : "先规范重命名再刮削") { Task { await previewRenameBeforeScrape() } }.disabled(isRenaming || isScraping)
                     Button(isScraping ? "刮削中…" : "扫描刮削") { Task { await scrapeAll() } }.disabled(isScraping)
                     Button("刮削设置") { showSettings = true }
                 }
@@ -292,30 +312,68 @@ struct MacCinemaCenterView: View {
                     .frame(maxWidth: .infinity).padding(40)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 200), spacing: 14)], spacing: 14) {
-                        ForEach(filteredItems) { item in
-                            let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
-                            Button { selectedItem = item } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ZStack(alignment: .topTrailing) {
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.4)).frame(height: 224)
-                                        if let pu = enr?.posterURL, let url = URL(string: pu) {
-                                            AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) }
-                                                .frame(height: 224).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        } else {
-                                            Image(systemName: "film.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: 224)
+                    if !portraitItems.isEmpty {
+                        Text("🎬 影视海报墙（2:3 竖版 · \(portraitItems.count)）").font(.headline)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 164, maximum: 196), spacing: 14)], spacing: 14) {
+                            ForEach(portraitItems) { item in
+                                let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+                                Button { selectedItem = item } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ZStack(alignment: .topTrailing) {
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.4))
+                                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                                            if let pu = enr?.posterURL, !pu.isEmpty, let url = URL(string: pu) {
+                                                AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) }
+                                                    .aspectRatio(2.0 / 3.0, contentMode: .fill)
+                                                    .clipped()
+                                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                            } else {
+                                                Image(systemName: "film.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            }
+                                            Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? (enr?.kind == "anime" ? "番剧" : "影视"))
+                                                .font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3)
+                                                .background(.ultraThinMaterial, in: Capsule()).padding(8)
                                         }
-                                        Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? (enr?.kind == "anime" ? "番剧" : "自摄"))
-                                            .font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3)
-                                            .background(.ultraThinMaterial, in: Capsule()).padding(8)
+                                        Text(enr?.title ?? store.cleanTitle(item.name)).font(.callout.weight(.semibold)).lineLimit(1)
+                                        Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
                                     }
-                                    Text(enr?.title ?? store.cleanTitle(item.name)).font(.callout.weight(.semibold)).lineLimit(1)
-                                    Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
+                                    .padding(8)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }
-                                .padding(8)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if !personalItems.isEmpty {
+                        Text("🎥 自摄与个人视频（16:9 横版缩略图 · \(personalItems.count)）").font(.headline).padding(.top, 6)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 256, maximum: 310), spacing: 14)], spacing: 14) {
+                            ForEach(personalItems) { item in
+                                Button { selectedItem = item } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ZStack(alignment: .topTrailing) {
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.4))
+                                                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                                            if !item.thumb.isEmpty, let url = URL(string: item.thumb) {
+                                                AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "video.fill").font(.largeTitle).foregroundStyle(.secondary) }
+                                                    .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                                                    .clipped()
+                                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                            } else {
+                                                Image(systemName: "video.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            }
+                                            Text("16:9 自摄")
+                                                .font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3)
+                                                .background(.ultraThinMaterial, in: Capsule()).padding(8)
+                                        }
+                                        Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.semibold)).lineLimit(1)
+                                        Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    .padding(8)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
@@ -380,6 +438,26 @@ struct MacCinemaCenterView: View {
                 HStack { Spacer(); Button("保存") { store.save(); showSettings = false }.buttonStyle(.borderedProminent) }
             }.padding(20).frame(width: 440)
         }
+        .sheet(isPresented: $showRenamePreview) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("先规范重命名再刮削（共 \(renamePlan.count) 项）").font(.headline)
+                Text("由统一 Go 后端（移植自 openlist_scraper）自动配对视频与字幕/NFO；自摄目录不会改动。").font(.caption).foregroundStyle(.secondary)
+                List(Array(renamePlan.prefix(80).enumerated()), id: \.offset) { _, row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(row["is_sidecar"] as? Bool == true ? "[附属]" : "[视频]") \(row["src_name"] as? String ?? "")").font(.caption).foregroundStyle(.secondary)
+                        Text("→ \(row["new_name"] as? String ?? "")").font(.callout.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("取消") { showRenamePreview = false }
+                    Button("确认重命名并刮削") {
+                        showRenamePreview = false
+                        Task { await applyRenameAndScrape() }
+                    }.buttonStyle(.borderedProminent)
+                }
+            }.padding(20).frame(width: 560, height: 460)
+        }
     }
 
     private func loadFromSharedIndex() async {
@@ -398,6 +476,85 @@ struct MacCinemaCenterView: View {
             }
         }
         items = collected.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func previewRenameBeforeScrape() async {
+        guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
+        let targetScopes = activeCinemaScopes.filter { ["movie", "tv", "anime"].contains($0.kind) }
+        guard !targetScopes.isEmpty else {
+            coordinator.bannerInfo = "请先添加电影 / 电视剧 / 番剧目录（自摄目录受保护，不会被重命名）"
+            return
+        }
+        let port = await GlassEngineClient.shared.port
+        let token = await GlassEngineClient.shared.token
+        guard port > 0, let url = URL(string: "http://127.0.0.1:\(port)/v1/cinema/rename/preview") else {
+            coordinator.bannerInfo = "本机统一 Go 后端尚未就绪"
+            return
+        }
+        isRenaming = true
+        defer { isRenaming = false }
+        let olToken = await client.currentToken() ?? ""
+        var combined: [[String: Any]] = []
+        for sc in targetScopes {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "openlist_url": client.baseURL.absoluteString,
+                "openlist_token": olToken,
+                "dir_path": sc.rootPath,
+                "kind": sc.kind,
+                "resolve_online": true,
+                "tmdb_api_key": store.scraperConfig.tmdbApiKey,
+                "tmdb_api_base": store.scraperConfig.tmdbApiBase
+            ])
+            if let (data, _) = try? await URLSession.shared.data(for: req),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let arr = obj["items"] as? [[String: Any]] {
+                combined.append(contentsOf: arr)
+            }
+        }
+        if combined.isEmpty {
+            coordinator.bannerInfo = "所有影视文件名均已规范，直接开始刮削…"
+            await scrapeAll()
+        } else {
+            renamePlan = combined
+            showRenamePreview = true
+        }
+    }
+
+    private func applyRenameAndScrape() async {
+        guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
+        let port = await GlassEngineClient.shared.port
+        let token = await GlassEngineClient.shared.token
+        guard port > 0, let url = URL(string: "http://127.0.0.1:\(port)/v1/cinema/rename/apply") else { return }
+        isRenaming = true
+        defer { isRenaming = false }
+        let olToken = await client.currentToken() ?? ""
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "site_id": siteIDStr,
+            "openlist_url": client.baseURL.absoluteString,
+            "openlist_token": olToken,
+            "items": renamePlan,
+            "scrape_after": true,
+            "writeback_nfo": store.scraperConfig.defaultWriteback,
+            "tmdb_api_key": store.scraperConfig.tmdbApiKey,
+            "tmdb_api_base": store.scraperConfig.tmdbApiBase
+        ])
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let rn = obj["renamed"] as? Int ?? 0
+            let sc = obj["scraped"] as? Int ?? 0
+            coordinator.bannerInfo = "已规范重命名 \(rn) 项并刮削 \(sc) 项"
+        }
+        renamePlan = []
+        await loadFromSharedIndex()
+        await scrapeAll()
     }
 
     private func scrapeAll() async {
@@ -747,6 +904,7 @@ struct MacBooksCenterView: View {
     @State private var readerPlainText: String?
     @State private var readerFontSize: CGFloat = 18
     @State private var readerTheme: String = "dark" // light | sepia | dark
+    @State private var readerImmersive = false
     @State private var isLoadingBook = false
     private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr"]
 
@@ -834,56 +992,67 @@ struct MacBooksCenterView: View {
             : Color(red: 0.08, green: 0.09, blue: 0.11)
         let fgColor: Color = readerTheme == "dark" ? Color(white: 0.92) : Color(red: 0.15, green: 0.13, blue: 0.11)
 
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button("← 返回书架") {
-                    activeBookStreamURL = nil
-                    activeBookItem = nil
-                    readerPdfData = nil
-                    readerPlainText = nil
-                }.buttonStyle(.borderedProminent)
-                Text(readerTitle).font(.headline).lineLimit(1)
-                Spacer()
-                if readerPlainText != nil {
-                    Button("A-") { readerFontSize = max(13, readerFontSize - 2) }.buttonStyle(.bordered)
-                    Button("A+") { readerFontSize = min(32, readerFontSize + 2) }.buttonStyle(.bordered)
-                    Picker("", selection: $readerTheme) {
-                        Text("暗黑").tag("dark")
-                        Text("羊皮纸").tag("sepia")
-                        Text("明亮").tag("light")
-                    }.pickerStyle(.segmented).frame(width: 190)
-                }
-            }.padding(12).background(.ultraThinMaterial)
-
-            if let streamURL = activeBookStreamURL, let item = activeBookItem, let readerDir = bundledReaderDir {
-                MacFoliateBookWebView(
-                    readerHTMLURL: readerDir.appendingPathComponent("glass-reader.html"),
-                    readAccessDir: readerDir,
-                    bookStreamURL: streamURL,
-                    fileName: item.name,
-                    savedCfi: "",
-                    onProgress: { _, frac, _ in
-                        Task { @MainActor in
-                            store.bookProgress[item.path] = frac
-                            store.save()
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                if !readerImmersive {
+                    HStack(spacing: 10) {
+                        Button("← 返回书架") {
+                            readerImmersive = false
+                            activeBookStreamURL = nil
+                            activeBookItem = nil
+                            readerPdfData = nil
+                            readerPlainText = nil
+                        }.buttonStyle(.borderedProminent)
+                        Button("沉浸全屏") { readerImmersive = true }.buttonStyle(.bordered)
+                        Text(readerTitle).font(.headline).lineLimit(1)
+                        Spacer()
+                        if readerPlainText != nil {
+                            Button("A-") { readerFontSize = max(13, readerFontSize - 2) }.buttonStyle(.bordered)
+                            Button("A+") { readerFontSize = min(32, readerFontSize + 2) }.buttonStyle(.bordered)
+                            Picker("", selection: $readerTheme) {
+                                Text("暗黑").tag("dark")
+                                Text("羊皮纸").tag("sepia")
+                                Text("明亮").tag("light")
+                            }.pickerStyle(.segmented).frame(width: 190)
                         }
-                    }
-                )
-            } else if let data = readerPdfData {
-                NativeMacPDFView(data: data)
-            } else if let text = readerPlainText {
-                ScrollView {
-                    Text(text)
-                        .font(.system(size: readerFontSize, weight: .regular, design: .serif))
-                        .lineSpacing(8)
-                        .foregroundStyle(fgColor)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: 780, alignment: .leading)
-                        .padding(.horizontal, 36)
-                        .padding(.vertical, 28)
-                        .frame(maxWidth: .infinity)
+                    }.padding(12).background(.ultraThinMaterial)
                 }
-                .background(bgColor)
+
+                if let streamURL = activeBookStreamURL, let item = activeBookItem, let readerDir = bundledReaderDir {
+                    MacFoliateBookWebView(
+                        readerHTMLURL: readerDir.appendingPathComponent("glass-reader.html"),
+                        readAccessDir: readerDir,
+                        bookStreamURL: streamURL,
+                        fileName: item.name,
+                        savedCfi: "",
+                        onProgress: { _, frac, _ in
+                            Task { @MainActor in
+                                store.bookProgress[item.path] = frac
+                                store.save()
+                            }
+                        }
+                    )
+                } else if let data = readerPdfData {
+                    NativeMacPDFView(data: data)
+                } else if let text = readerPlainText {
+                    ScrollView {
+                        Text(text)
+                            .font(.system(size: readerFontSize, weight: .regular, design: .serif))
+                            .lineSpacing(8)
+                            .foregroundStyle(fgColor)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: 780, alignment: .leading)
+                            .padding(.horizontal, 36)
+                            .padding(.vertical, 28)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .background(bgColor)
+                }
+            }
+            if readerImmersive {
+                Button("← 退出沉浸") { readerImmersive = false }
+                    .buttonStyle(.bordered)
+                    .padding(12)
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))

@@ -268,8 +268,24 @@ public sealed partial class BooksPage : Page
         catch (Exception ex) { _coordinator.PostError(ex.Message); }
     }
 
+    private bool _readerImmersive;
+
+    private void ToggleReaderImmersive_Click(object sender, RoutedEventArgs e)
+    {
+        SetReaderImmersive(!_readerImmersive);
+    }
+
+    private void SetReaderImmersive(bool immersive)
+    {
+        _readerImmersive = immersive;
+        ReaderTopBar.Visibility = immersive ? Visibility.Collapsed : Visibility.Visible;
+        ReaderHeaderRowDef.Height = immersive ? new GridLength(0) : new GridLength(46);
+        ExitImmersivePill.Visibility = immersive ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void CloseReader_Click(object sender, RoutedEventArgs e)
     {
+        SetReaderImmersive(false);
         ReaderOverlay.Visibility = Visibility.Collapsed;
         try { ReaderWebView.Source = new Uri("about:blank"); } catch { }
         _activeBook = null;

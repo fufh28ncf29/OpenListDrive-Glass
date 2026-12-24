@@ -141,6 +141,9 @@ struct MobileCinemaCenterView: View {
     @State private var showRootFallback = false
     @State private var selectedEntry: Entry?
     @State private var playingEntry: Entry?
+    @State private var renamePlan: [[String: Any]] = []
+    @State private var showRenamePreview = false
+    @State private var renameStatus: String = ""
 
     private let videoExts: Set<String> = ["mp4", "mkv", "mov", "avi", "m4v", "webm", "ts"]
 
@@ -148,15 +151,28 @@ struct MobileCinemaCenterView: View {
         store.scopes.filter { ["movie", "tv", "anime", "video_personal"].contains($0.kind) }
     }
 
+    private func resolveKind(_ e: Entry) -> String {
+        if let k = store.enrichments[e.id]?.kind, !k.isEmpty { return k }
+        return activeCinemaScopes.first(where: { e.id.hasPrefix($0.rootPath) })?.kind ?? "video_personal"
+    }
+
     private var filteredEntries: [Entry] {
         entries.filter { e in
-            let kind = store.enrichments[e.id]?.kind ?? "video_personal"
+            let kind = resolveKind(e)
             return filter == "all" || kind == filter
         }
     }
 
+    private var portraitEntries: [Entry] {
+        filteredEntries.filter { ["movie", "tv", "anime"].contains(resolveKind($0)) }
+    }
+
+    private var personalEntries: [Entry] {
+        filteredEntries.filter { !["movie", "tv", "anime"].contains(resolveKind($0)) }
+    }
+
     private var heroEntry: Entry? {
-        filteredEntries.first(where: { !(store.enrichments[$0.id]?.posterURL.isEmpty ?? true) }) ?? filteredEntries.first
+        portraitEntries.first(where: { !(store.enrichments[$0.id]?.posterURL.isEmpty ?? true) }) ?? portraitEntries.first ?? filteredEntries.first
     }
 
     var body: some View {
@@ -211,40 +227,101 @@ struct MobileCinemaCenterView: View {
                         .padding(.horizontal)
                     }
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 146, maximum: 190), spacing: 12)], spacing: 12) {
-                        ForEach(filteredEntries, id: \.id) { e in
-                            let enr = store.enrichments[e.id]
-                            Button { selectedEntry = e } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ZStack(alignment: .topTrailing) {
-                                        RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.18)).frame(height: 196)
-                                        if let pu = enr?.posterURL, let u = URL(string: pu) {
-                                            AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.title).foregroundStyle(.secondary) }
-                                                .frame(height: 196).clipShape(RoundedRectangle(cornerRadius: 14))
-                                        } else {
-                                            Image(systemName: "film.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: 196)
-                                        }
-                                        Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? "自摄")
-                                            .font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                                            .background(.ultraThinMaterial, in: Capsule()).padding(6)
-                                    }
-                                    Text(enr?.title ?? store.cleanTitle(e.name)).font(.caption.weight(.semibold)).lineLimit(1)
-                                }
-                                .padding(6)
-                                .liquidGlassCard(cornerRadius: 16)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    if !renameStatus.isEmpty {
+                        Text(renameStatus).font(.caption).foregroundStyle(Color.accentColor).padding(.horizontal)
                     }
-                    .padding(.horizontal)
+
+                    if !portraitEntries.isEmpty {
+                        Text("🎬 影视海报墙（2:3 竖版 · \(portraitEntries.count)）")
+                            .font(.subheadline.bold()).padding(.horizontal)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 158), spacing: 10)], spacing: 10) {
+                            ForEach(portraitEntries, id: \.id) { e in
+                                let enr = store.enrichments[e.id]
+                                Button { selectedEntry = e } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        ZStack(alignment: .topTrailing) {
+                                            RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.18))
+                                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                                            if let pu = enr?.posterURL, !pu.isEmpty, let u = URL(string: pu) {
+                                                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.title).foregroundStyle(.secondary) }
+                                                    .aspectRatio(2.0 / 3.0, contentMode: .fill).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
+                                            } else {
+                                                Image(systemName: "film.fill").font(.title).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            }
+                                            Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? "影视")
+                                                .font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(.ultraThinMaterial, in: Capsule()).padding(6)
+                                        }
+                                        Text(enr?.title ?? store.cleanTitle(e.name)).font(.caption.weight(.semibold)).lineLimit(1)
+                                    }
+                                    .padding(6)
+                                    .liquidGlassCard(cornerRadius: 14)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    if !personalEntries.isEmpty {
+                        Text("🎥 自摄与个人视频（16:9 横版 · \(personalEntries.count)）")
+                            .font(.subheadline.bold()).padding(.horizontal).padding(.top, 4)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 240), spacing: 10)], spacing: 10) {
+                            ForEach(personalEntries, id: \.id) { e in
+                                Button { playingEntry = e } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        ZStack(alignment: .topTrailing) {
+                                            RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.18))
+                                                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                                            if let th = e.thumb, !th.isEmpty, let u = URL(string: th, relativeTo: drive.base) {
+                                                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "video.fill").font(.title2).foregroundStyle(.secondary) }
+                                                    .aspectRatio(16.0 / 9.0, contentMode: .fill).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
+                                            } else {
+                                                Image(systemName: "video.fill").font(.title2).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            }
+                                            Text("16:9 自摄")
+                                                .font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(.ultraThinMaterial, in: Capsule()).padding(6)
+                                        }
+                                        Text((e.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
+                                    }
+                                    .padding(6)
+                                    .liquidGlassCard(cornerRadius: 14)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
                 }
                 .padding(.bottom, 100)
             }
             .navigationTitle("媒体中心")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { Task { await previewRenameBeforeScrape() } } label: { Image(systemName: "wand.and.stars") }
                     Button { showAddScope = true } label: { Image(systemName: "folder.badge.plus") }
                     Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
+                }
+            }
+            .sheet(isPresented: $showRenamePreview) {
+                NavigationStack {
+                    List(Array(renamePlan.prefix(80).enumerated()), id: \.offset) { _, row in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(row["is_sidecar"] as? Bool == true ? "[附属]" : "[视频]") \(row["src_name"] as? String ?? "")").font(.caption).foregroundStyle(.secondary)
+                            Text("→ \(row["new_name"] as? String ?? "")").font(.subheadline.bold()).foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .navigationTitle("规范重命名预览 (\(renamePlan.count))")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { Button("取消") { showRenamePreview = false } }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("执行并刮削") {
+                                showRenamePreview = false
+                                Task { await applyRenameAndScrape() }
+                            }.bold()
+                        }
+                    }
                 }
             }
             .task { await reload() }
@@ -341,6 +418,76 @@ struct MobileCinemaCenterView: View {
         entries = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: videoExts)
     }
 
+    private func previewRenameBeforeScrape() async {
+        let targetScopes = activeCinemaScopes.filter { ["movie", "tv", "anime"].contains($0.kind) }
+        guard !targetScopes.isEmpty else {
+            renameStatus = "请先添加电影 / 剧集 / 番剧目录（自摄目录受保护不重命名）"
+            return
+        }
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/rename/preview") else {
+            renameStatus = "本机统一 Go 后端尚未启动"
+            return
+        }
+        renameStatus = "正在分析规范命名…"
+        var combined: [[String: Any]] = []
+        for sc in targetScopes {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "openlist_url": drive.base.absoluteString,
+                "openlist_token": drive.token,
+                "dir_path": sc.rootPath,
+                "kind": sc.kind,
+                "resolve_online": true,
+                "tmdb_api_key": store.tmdbApiKey,
+                "tmdb_api_base": store.tmdbApiBase
+            ])
+            if let (data, _) = try? await URLSession.shared.data(for: req),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let arr = obj["items"] as? [[String: Any]] {
+                combined.append(contentsOf: arr)
+            }
+        }
+        if combined.isEmpty {
+            renameStatus = "文件名已符合规范"
+        } else {
+            renamePlan = combined
+            showRenamePreview = true
+            renameStatus = ""
+        }
+    }
+
+    private func applyRenameAndScrape() async {
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/rename/apply") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "site_id": "ios",
+            "openlist_url": drive.base.absoluteString,
+            "openlist_token": drive.token,
+            "items": renamePlan,
+            "scrape_after": true,
+            "writeback_nfo": store.defaultWriteback,
+            "tmdb_api_key": store.tmdbApiKey,
+            "tmdb_api_base": store.tmdbApiBase
+        ])
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            renameStatus = "规范重命名 \(obj["renamed"] as? Int ?? 0) 项并刮削 \(obj["scraped"] as? Int ?? 0) 项"
+        }
+        renamePlan = []
+        await reload()
+        for sc in activeCinemaScopes where ["movie", "tv", "anime"].contains(sc.kind) {
+            await reloadAndScrape(scope: sc)
+        }
+    }
+
     private func reloadAndScrape(scope: MobileCenterScope) async {
         await reload()
         for e in entries where e.id.hasPrefix(scope.rootPath) {
@@ -353,10 +500,18 @@ struct MobileCinemaCenterView: View {
 
 struct MobileMusicCenterView: View {
     let drive: Drive
+    @ObservedObject private var store = MobileCentersStore.shared
     @ObservedObject private var audio = MobileAudioPlayerController.shared
     @State private var songs: [Entry] = []
     @State private var tab = 0
+    @State private var showAddScope = false
+    @State private var newMusicPath = "/"
+    @State private var showRootFallback = false
     private let audioExts: Set<String> = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "alac"]
+
+    private var musicScopes: [MobileCenterScope] {
+        store.scopes.filter { $0.kind == "music" }
+    }
 
     var body: some View {
         NavigationStack {
@@ -370,13 +525,53 @@ struct MobileMusicCenterView: View {
 
                 if tab == 1 {
                     lyricsView
+                } else if musicScopes.isEmpty && !showRootFallback {
+                    VStack(spacing: 10) {
+                        Image(systemName: "music.note.list").font(.largeTitle).foregroundStyle(.secondary)
+                        Text("尚未添加音乐目录").font(.headline)
+                        Text("默认不扫描根目录，避免打开卡顿。").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Button("+ 添加音乐目录") { showAddScope = true }.buttonStyle(.borderedProminent)
+                            Button("临时浏览根目录") { showRootFallback = true; Task { await reloadSongs() } }.buttonStyle(.bordered)
+                        }
+                    }
+                    .frame(maxWidth: .infinity).padding(24)
+                    .liquidGlassCard(cornerRadius: 18)
+                    .padding()
+                    Spacer()
                 } else {
                     songsListView
                 }
             }
             .navigationTitle("音乐中心")
-            .task { songs = await scanFolderMedia(drive: drive, roots: ["/"], exts: audioExts) }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showAddScope = true } label: { Image(systemName: "folder.badge.plus") } } }
+            .task { await reloadSongs() }
+            .sheet(isPresented: $showAddScope) {
+                NavigationStack {
+                    Form { TextField("云盘音乐目录（如 /Music）", text: $newMusicPath).textInputAutocapitalization(.never) }
+                        .navigationTitle("添加音乐目录")
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) { Button("取消") { showAddScope = false } }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("添加") {
+                                    store.scopes.append(MobileCenterScope(rootPath: newMusicPath, kind: "music", writebackNfo: false))
+                                    store.save(); showAddScope = false
+                                    Task { await reloadSongs() }
+                                }.bold()
+                            }
+                        }
+                }
+            }
         }
+    }
+
+    private func reloadSongs() async {
+        let roots = musicScopes.map(\.rootPath)
+        if roots.isEmpty && !showRootFallback {
+            songs = []
+            return
+        }
+        songs = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: audioExts)
     }
 
     @ViewBuilder
@@ -482,40 +677,97 @@ private struct MobileBookWebView: UIViewRepresentable {
 
 struct MobileBooksCenterView: View {
     let drive: Drive
+    @ObservedObject private var store = MobileCentersStore.shared
     @State private var books: [Entry] = []
     @State private var openingBook: Entry?
+    @State private var showSources = false
+    @State private var showAddScope = false
+    @State private var newBookPath = "/"
+    @State private var showRootFallback = false
     private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "cbz", "cbr"]
+
+    private var bookScopes: [MobileCenterScope] {
+        store.scopes.filter { $0.kind == "books" }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 184), spacing: 12)], spacing: 12) {
-                    ForEach(books, id: \.id) { item in
-                        let ext = (item.name as NSString).pathExtension.uppercased()
-                        Button { openingBook = item } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(LinearGradient(colors: [.accentColor.opacity(0.65), .indigo.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .frame(height: 168)
-                                    .overlay(VStack(alignment: .leading) {
-                                        Text(ext).font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.35), in: Capsule()).foregroundStyle(.white)
-                                        Spacer()
-                                        Text((item.name as NSString).deletingPathExtension).font(.caption.bold()).foregroundStyle(.white).lineLimit(3)
-                                    }.padding(10), alignment: .leading)
-                                Text((item.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
-                            }
-                            .padding(6)
-                            .liquidGlassCard(cornerRadius: 14)
-                        }.buttonStyle(.plain)
+                if bookScopes.isEmpty && !showRootFallback {
+                    VStack(spacing: 10) {
+                        Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.secondary)
+                        Text("尚未添加图书目录").font(.headline)
+                        Text("默认不扫全盘。支持全屏沉浸阅读 PDF / EPUB / TXT / CBZ 及右上角 Legado 在线书源。").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        HStack(spacing: 10) {
+                            Button("+ 添加图书目录") { showAddScope = true }.buttonStyle(.borderedProminent)
+                            Button("临时浏览根目录") { showRootFallback = true; Task { await reloadBooks() } }.buttonStyle(.bordered)
+                        }
                     }
+                    .frame(maxWidth: .infinity).padding(24)
+                    .liquidGlassCard(cornerRadius: 18)
+                    .padding()
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 170), spacing: 12)], spacing: 12) {
+                        ForEach(books, id: \.id) { item in
+                            let ext = (item.name as NSString).pathExtension.uppercased()
+                            Button { openingBook = item } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(LinearGradient(colors: ext == "PDF" ? [.red.opacity(0.65), .purple.opacity(0.55)] : [.accentColor.opacity(0.65), .indigo.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                                        .overlay(VStack(alignment: .leading) {
+                                            Text(ext).font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.35), in: Capsule()).foregroundStyle(.white)
+                                            Spacer()
+                                            Text((item.name as NSString).deletingPathExtension).font(.caption.bold()).foregroundStyle(.white).lineLimit(3)
+                                        }.padding(10), alignment: .leading)
+                                    Text((item.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
+                                }
+                                .padding(6)
+                                .liquidGlassCard(cornerRadius: 14)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding().padding(.bottom, 100)
                 }
-                .padding().padding(.bottom, 100)
             }
             .navigationTitle("图书中心")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink("在线书源") { SourceLibraryView().navigationTitle("在线书源") } } }
-            .task { books = await scanFolderMedia(drive: drive, roots: ["/"], exts: bookExts) }
-            .fullScreenCover(item: $openingBook) { book in
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("在线书源") { showSources = true }
+                    Button { showAddScope = true } label: { Image(systemName: "folder.badge.plus") }
+                }
+            }
+            .task { await reloadBooks() }
+            .sheet(isPresented: $showAddScope) {
                 NavigationStack {
+                    Form {
+                        TextField("云盘图书目录（如 /Books）", text: $newBookPath).textInputAutocapitalization(.never)
+                    }
+                    .navigationTitle("添加图书目录")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { Button("取消") { showAddScope = false } }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("添加") {
+                                store.scopes.append(MobileCenterScope(rootPath: newBookPath, kind: "books", writebackNfo: false))
+                                store.save(); showAddScope = false
+                                Task { await reloadBooks() }
+                            }.bold()
+                        }
+                    }
+                }
+            }
+            .fullScreenCover(isPresented: $showSources) {
+                ZStack(alignment: .topTrailing) {
+                    SourceLibraryView().ignoresSafeArea()
+                    Button { showSources = false } label: {
+                        Image(systemName: "xmark").font(.callout.bold()).foregroundStyle(.white)
+                            .padding(10).background(.ultraThinMaterial, in: Circle())
+                    }.padding(14)
+                }
+                .statusBarHidden(true)
+            }
+            .fullScreenCover(item: $openingBook) { book in
+                ZStack(alignment: .topLeading) {
                     let savedKey = "mob.book.cfi.\(book.id)"
                     MobileBookWebView(
                         bookStreamURL: book.proxy(drive.base),
@@ -525,12 +777,24 @@ struct MobileBooksCenterView: View {
                             if !cfi.isEmpty { UserDefaults.standard.set(cfi, forKey: savedKey) }
                         }
                     )
-                    .navigationTitle((book.name as NSString).deletingPathExtension)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarLeading) { Button("返回书架") { openingBook = nil } } }
+                    .ignoresSafeArea()
+                    Button { openingBook = nil } label: {
+                        Image(systemName: "chevron.left").font(.callout.bold()).foregroundStyle(.white)
+                            .padding(10).background(.black.opacity(0.45), in: Circle())
+                    }.padding(.leading, 14).padding(.top, 12)
                 }
+                .statusBarHidden(true)
             }
         }
+    }
+
+    private func reloadBooks() async {
+        let roots = bookScopes.map(\.rootPath)
+        if roots.isEmpty && !showRootFallback {
+            books = []
+            return
+        }
+        books = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: bookExts)
     }
 }
 

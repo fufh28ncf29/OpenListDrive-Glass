@@ -1,18 +1,21 @@
 package io.openlistdrive.mobile
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.webkit.JavascriptInterface
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -23,39 +26,134 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import io.openlistdrive.shared.BookCatalogRules
 import io.openlistdrive.shared.MediaTitleParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
-private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "m4v", "webm", "ts")
+private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts")
 private val AUDIO_EXTS = setOf("mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "alac")
+private val BOOK_EXTS = setOf("epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr")
+
+private data class AndroidCenterScope(
+    val rootPath: String,
+    val kind: String // movie | tv | anime | video_personal | music | books
+)
+
+private data class AndroidMediaMeta(
+    val title: String,
+    val overview: String,
+    val posterUrl: String,
+    val rating: Double,
+    val year: String,
+    val kind: String
+)
+
+private object PosterBitmapCache {
+    private val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+
+    suspend fun load(url: String): Bitmap? {
+        if (url.isBlank()) return null
+        cache.get(url)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(url).header("User-Agent", "OpenListDrive-Glass/1.0").build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val bytes = resp.body?.bytes() ?: return@use null
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    var sample = 1
+                    while (opts.outWidth / sample > 640 || opts.outHeight / sample > 960) sample *= 2
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    if (bmp != null) cache.put(url, bmp)
+                    bmp
+                }
+            }.getOrNull()
+        }
+    }
+}
+
+private fun loadScopes(prefs: android.content.SharedPreferences, key: String): List<AndroidCenterScope> {
+    val raw = prefs.getString(key, null) ?: return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val p = o.optString("rootPath").trim()
+                val k = o.optString("kind").trim()
+                if (p.isNotEmpty() && k.isNotEmpty()) add(AndroidCenterScope(p, k))
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveScopes(prefs: android.content.SharedPreferences, key: String, scopes: List<AndroidCenterScope>) {
+    val arr = JSONArray()
+    scopes.forEach { arr.put(JSONObject().put("rootPath", it.rootPath).put("kind", it.kind)) }
+    prefs.edit().putString(key, arr.toString()).apply()
+}
+
+private fun loadMeta(prefs: android.content.SharedPreferences, path: String): AndroidMediaMeta? {
+    val raw = prefs.getString("meta_$path", null) ?: return null
+    return runCatching {
+        val o = JSONObject(raw)
+        AndroidMediaMeta(
+            title = o.optString("title"),
+            overview = o.optString("overview"),
+            posterUrl = o.optString("posterUrl"),
+            rating = o.optDouble("rating", 0.0),
+            year = o.optString("year"),
+            kind = o.optString("kind")
+        )
+    }.getOrNull()
+}
+
+private fun saveMeta(prefs: android.content.SharedPreferences, path: String, meta: AndroidMediaMeta) {
+    val o = JSONObject()
+        .put("title", meta.title)
+        .put("overview", meta.overview)
+        .put("posterUrl", meta.posterUrl)
+        .put("rating", meta.rating)
+        .put("year", meta.year)
+        .put("kind", meta.kind)
+    prefs.edit().putString("meta_$path", o.toString()).apply()
+}
 
 private suspend fun scanEntriesByExts(drive: Drive, roots: List<String>, exts: Set<String>): List<Entry> = withContext(Dispatchers.IO) {
+    if (roots.isEmpty()) return@withContext emptyList()
     val out = mutableListOf<Entry>()
     val seen = mutableSetOf<String>()
-    for (root in roots) {
+    for (root in roots.distinct()) {
         val queue = ArrayDeque<String>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 24) {
+        while (queue.isNotEmpty() && visited < 28) {
             val dir = queue.removeFirst()
             visited++
             val batch = runCatching { drive.list(dir, 1, false) }.getOrNull() ?: continue
             for (e in batch.entries) {
                 if (e.dir) {
-                    if (queue.size < 24) queue.add(e.path)
+                    if (queue.size < 28) queue.add(e.path)
                 } else {
                     val ext = e.name.substringAfterLast('.', "").lowercase()
                     if (ext in exts && seen.add(e.path)) out.add(e)
@@ -63,78 +161,382 @@ private suspend fun scanEntriesByExts(drive: Drive, roots: List<String>, exts: S
             }
         }
     }
-    out
+    out.sortedWith(compareBy { it.name.lowercase() })
 }
 
-// MARK: - 1. Android Cinema Center (Findroid Material 3 Style + TMDB/Bangumi + NFO Writeback)
+@Composable
+private fun EmptyScopesCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onAddFolder: () -> Unit,
+    onBrowseRootTemp: () -> Unit
+) {
+    Box(Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.Center) {
+        ElevatedCard(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(46.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onAddFolder) {
+                        Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("添加目录")
+                    }
+                    OutlinedButton(onClick = onBrowseRootTemp) {
+                        Text("临时浏览根目录")
+                    }
+                }
+            }
+        }
+    }
+}
 
+// MARK: - 1. Android Cinema Center (Poster Wall: 2:3 Portrait for Movie/TV/Anime + 16:9 Landscape for Self-Shot + Unified Auto-Rename Before Scrape)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AndroidCinemaScreen(drive: Drive) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { ctx.getSharedPreferences("android_cinema_v1", Context.MODE_PRIVATE) }
+    val prefs = remember { ctx.getSharedPreferences("android_cinema_v2", Context.MODE_PRIVATE) }
+    val scopeKey = "scopes_${drive.siteId}"
 
+    var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
+    var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<Entry>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("all") }
     var tmdbKey by remember { mutableStateOf(prefs.getString("tmdbKey", "") ?: "") }
-    var scopeRoot by remember { mutableStateOf(prefs.getString("scopeRoot", "/") ?: "/") }
-    var scopeKind by remember { mutableStateOf(prefs.getString("scopeKind", "video_personal") ?: "video_personal") }
-    var statusMsg by remember { mutableStateOf("复用全局目录 · 自摄视频免刮削，选定影视目录自动 TMDB/Bangumi 刮削") }
-    var showConfig by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf("按目录加载 · 电影/剧集 2:3 竖版海报墙 · 自摄视频 16:9 横版免刮削") }
+    var metaVersion by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(drive, scopeRoot) {
-        entries = scanEntriesByExts(drive, listOf(scopeRoot), VIDEO_EXTS)
+    var showFolderPicker by remember { mutableStateOf(false) }
+    var pickedPathForKind by remember { mutableStateOf<String?>(null) }
+    var showScraperSettings by remember { mutableStateOf(false) }
+    var selectedDetailEntry by remember { mutableStateOf<Entry?>(null) }
+
+    // Unified engine-go Auto-Rename preview dialog state
+    var renamePreviewItems by remember { mutableStateOf<List<RenamePlanItemDto>?>(null) }
+    var renameBusy by remember { mutableStateOf(false) }
+
+    fun resolveKind(entry: Entry): String {
+        val m = loadMeta(prefs, entry.path)
+        if (m != null && m.kind.isNotBlank()) return m.kind
+        val best = scopes.filter { entry.path == it.rootPath || entry.path.startsWith(it.rootPath.trimEnd('/') + "/") }
+            .maxByOrNull { it.rootPath.length }
+        return best?.kind ?: "video_personal"
     }
 
-    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    suspend fun reloadEntries() {
+        val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
+        if (roots.isEmpty()) {
+            entries = emptyList()
+            return
+        }
+        loading = true
+        entries = scanEntriesByExts(drive, roots, VIDEO_EXTS)
+        loading = false
+    }
+
+    LaunchedEffect(drive.siteId, scopes, browseRootTemp) {
+        reloadEntries()
+    }
+
+    suspend fun runScrapeForMovieTvScopes() {
+        val onlineScopes = scopes.filter { it.kind in setOf("movie", "tv", "anime") }
+        if (onlineScopes.isEmpty()) {
+            statusMsg = "当前仅有自摄视频目录（免刮削，直接显示横版缩略图）"
+            return
+        }
+        statusMsg = "正在刮削电影 / 剧集 / 番剧海报与简介…"
+        var matched = 0
+        withContext(Dispatchers.IO) {
+            for (sc in onlineScopes) {
+                val scopedFiles = entries.filter { it.path.startsWith(sc.rootPath.trimEnd('/') + "/") }
+                for (e in scopedFiles.take(40)) {
+                    val parsed = MediaTitleParser.parse(e.name)
+                    if (sc.kind == "anime") {
+                        runCatching {
+                            val body = JSONObject().put("keyword", parsed.cleanTitle)
+                                .put("filter", JSONObject().put("type", JSONArray().put(2)))
+                                .toString().toRequestBody("application/json".toMediaType())
+                            val req = Request.Builder().url("https://api.bgm.tv/v0/search/subjects?limit=1")
+                                .header("User-Agent", "OpenListDrive-Glass/1.0").post(body).build()
+                            drive.videoClient.newCall(req).execute().use { resp ->
+                                val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data")?.optJSONObject(0)
+                                val cn = first?.optString("name_cn").orEmpty().ifBlank { first?.optString("name").orEmpty() }
+                                val poster = first?.optJSONObject("images")?.optString("large").orEmpty()
+                                val score = first?.optJSONObject("rating")?.optDouble("score", 0.0) ?: 0.0
+                                val summary = first?.optString("summary").orEmpty()
+                                val yr = first?.optString("date").orEmpty().take(4)
+                                if (cn.isNotBlank()) {
+                                    saveMeta(prefs, e.path, AndroidMediaMeta(cn, summary, poster, score, yr, "anime"))
+                                    matched++
+                                }
+                            }
+                        }
+                    } else if (tmdbKey.isNotBlank()) {
+                        runCatching {
+                            val q = URLEncoder.encode(parsed.cleanTitle, "UTF-8")
+                            val media = if (sc.kind == "movie") "movie" else "tv"
+                            val req = Request.Builder().url("https://api.themoviedb.org/3/search/$media?api_key=$tmdbKey&language=zh-CN&query=$q").build()
+                            drive.videoClient.newCall(req).execute().use { resp ->
+                                val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results")?.optJSONObject(0)
+                                val t = first?.optString(if (media == "movie") "title" else "name").orEmpty()
+                                val pp = first?.optString("poster_path").orEmpty()
+                                val poster = if (pp.isNotBlank()) "https://image.tmdb.org/t/p/w500$pp" else ""
+                                val ov = first?.optString("overview").orEmpty()
+                                val rating = first?.optDouble("vote_average", 0.0) ?: 0.0
+                                val yr = first?.optString(if (media == "movie") "release_date" else "first_air_date").orEmpty().take(4)
+                                if (t.isNotBlank()) {
+                                    saveMeta(prefs, e.path, AndroidMediaMeta(t, ov, poster, rating, yr, sc.kind))
+                                    matched++
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        metaVersion++
+        statusMsg = "刮削完成，已更新 $matched 部影视海报与元数据"
+    }
+
+    val filtered = remember(entries, filter, metaVersion, scopes) {
+        entries.filter { filter == "all" || resolveKind(it) == filter }
+    }
+    val cinemaPortraits = remember(filtered, metaVersion, scopes) {
+        filtered.filter { resolveKind(it) in setOf("movie", "tv", "anime") }
+    }
+    val personalLandscapes = remember(filtered, metaVersion, scopes) {
+        filtered.filter { resolveKind(it) !in setOf("movie", "tv", "anime") }
+    }
+    val heroItem = remember(cinemaPortraits, metaVersion) {
+        cinemaPortraits.firstOrNull { !loadMeta(prefs, it.path)?.posterUrl.isNullOrBlank() } ?: cinemaPortraits.firstOrNull()
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("媒体中心 (${entries.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                Text("媒体中心 (${filtered.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            FilledTonalButton(onClick = { showConfig = true }) { Text("目录与刮削") }
+            IconButton(onClick = { showFolderPicker = true }) { Icon(Icons.Default.CreateNewFolder, "添加媒体目录") }
+            IconButton(onClick = { showScraperSettings = true }) { Icon(Icons.Default.Tune, "TMDB/刮削设置") }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("all" to "全部", "movie" to "电影", "tv" to "剧集", "anime" to "番剧", "video_personal" to "自摄").forEach { (k, label) ->
+        // Active Scope Chips + Auto-Rename-Before-Scrape Action
+        if (scopes.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                scopes.forEach { sc ->
+                    val kindTag = when (sc.kind) { "movie" -> "电影"; "tv" -> "剧集"; "anime" -> "番剧"; else -> "自摄" }
+                    InputChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text("$kindTag · ${sc.rootPath.substringAfterLast('/').ifEmpty { "/" }}") },
+                        trailingIcon = {
+                            Icon(Icons.Default.Close, "移除", modifier = Modifier.size(16.dp).clickable {
+                                scopes = scopes.filterNot { it == sc }
+                                saveScopes(prefs, scopeKey, scopes)
+                            })
+                        }
+                    )
+                }
+                val hasMovieTv = scopes.any { it.kind in setOf("movie", "tv", "anime") }
+                if (hasMovieTv) {
+                    AssistChip(
+                        onClick = {
+                            if (renameBusy) return@AssistChip
+                            renameBusy = true
+                            statusMsg = "正在调用统一 Go 后端分析规范命名…"
+                            scope.launch(Dispatchers.IO) {
+                                val allItems = mutableListOf<RenamePlanItemDto>()
+                                var err: String? = null
+                                for (sc in scopes.filter { it.kind in setOf("movie", "tv", "anime") }) {
+                                    val r = AndroidGlassEngineClient.previewCinemaRename(
+                                        openListUrl = drive.base,
+                                        openListToken = drive.token,
+                                        dirPath = sc.rootPath,
+                                        kind = sc.kind,
+                                        resolveOnline = true,
+                                        tmdbApiKey = tmdbKey
+                                    )
+                                    r.onSuccess { allItems.addAll(it) }.onFailure { err = it.message }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    renameBusy = false
+                                    if (err != null && allItems.isEmpty()) {
+                                        statusMsg = "命名分析失败：$err"
+                                    } else if (allItems.isEmpty()) {
+                                        statusMsg = "所有影视文件名已符合规范，直接开始刮削…"
+                                        scope.launch { runScrapeForMovieTvScopes() }
+                                    } else {
+                                        renamePreviewItems = allItems
+                                        statusMsg = "发现 ${allItems.size} 个可规范重命名的文件，请确认"
+                                    }
+                                }
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (renameBusy) "分析中…" else "先规范重命名再刮削") }
+                    )
+                    AssistChip(
+                        onClick = { scope.launch { runScrapeForMovieTvScopes() } },
+                        leadingIcon = { Icon(Icons.Default.AutoFixHigh, null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("仅刮削") }
+                    )
+                }
+            }
+        }
+
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("all" to "全部", "movie" to "🎬 电影", "tv" to "📺 剧集", "anime" to "🌸 番剧", "video_personal" to "🎥 自摄").forEach { (k, label) ->
                 FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(label) })
             }
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 152.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 96.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            items(entries, key = { it.path }) { item ->
-                val parsed = remember(item.name) { MediaTitleParser.parse(item.name) }
-                val savedTitle = prefs.getString("title_${item.path}", null) ?: parsed.cleanTitle
-                ElevatedCard(
-                    onClick = { PlaybackActivity.video(ctx, drive, item) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column {
-                        Box(
-                            Modifier.fillMaxWidth().height(176.dp)
-                                .background(Brush.linearGradient(listOf(Color(0xFF1C2538), Color(0xFF2B3550)))),
-                            contentAlignment = Alignment.Center
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        if (scopes.isEmpty() && !browseRootTemp) {
+            EmptyScopesCard(
+                icon = Icons.Default.Movie,
+                title = "请添加媒体中心目录",
+                subtitle = "已停止默认扫全盘。你可以分别添加「电影 / 剧集 / 番剧」（2:3 竖版海报墙 + 自动规范重命名刮削）与「自摄视频」（16:9 横版缩略图，绝不联网刮削）。",
+                onAddFolder = { showFolderPicker = true },
+                onBrowseRootTemp = { browseRootTemp = true }
+            )
+        } else {
+            // Two-tier responsive wall: 2:3 Portrait Posters for Movie/TV/Anime + 16:9 Landscape Thumbs for Self-Shot!
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(6),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 96.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                // Hero Spotlight Banner
+                if (heroItem != null && filter != "video_personal") {
+                    item(span = { GridItemSpan(6) }) {
+                        val meta = loadMeta(prefs, heroItem.path)
+                        var posterBmp by remember(meta?.posterUrl) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(meta?.posterUrl) { posterBmp = PosterBitmapCache.load(meta?.posterUrl.orEmpty()) }
+                        Card(
+                            onClick = { selectedDetailEntry = heroItem },
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth().height(196.dp)
                         ) {
-                            Icon(Icons.Default.Movie, null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(44.dp))
-                            if (!parsed.resolutionTag.isNullOrBlank()) {
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                                ) {
-                                    Text(parsed.resolutionTag ?: "", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            Box(Modifier.fillMaxSize().background(Color(0xFF141B2D))) {
+                                posterBmp?.let {
+                                    Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))))
+                                Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        meta?.title?.ifBlank { MediaTitleParser.parse(heroItem.name).cleanTitle } ?: MediaTitleParser.parse(heroItem.name).cleanTitle,
+                                        color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!meta?.overview.isNullOrBlank()) {
+                                        Text(meta!!.overview, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { PlaybackActivity.video(ctx, drive, heroItem) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+                                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("立即播放")
+                                        }
+                                        FilledTonalButton(onClick = { selectedDetailEntry = heroItem }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                                            Text("详情与选集")
+                                        }
+                                    }
                                 }
                             }
                         }
-                        Column(Modifier.padding(10.dp)) {
-                            Text(savedTitle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${item.size / (1024 * 1024)} MB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // Section 1: Movies / TV / Anime -> 2:3 Portrait Poster Wall (3 columns on phone -> span 2 of 6)
+                if (cinemaPortraits.isNotEmpty()) {
+                    item(span = { GridItemSpan(6) }) {
+                        Text("🎬 影视海报墙（2:3 竖版 · ${cinemaPortraits.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    items(cinemaPortraits, key = { "p_${it.path}" }, span = { GridItemSpan(2) }) { item ->
+                        val parsed = remember(item.name) { MediaTitleParser.parse(item.name) }
+                        val meta = loadMeta(prefs, item.path)
+                        var posterBmp by remember(meta?.posterUrl, item.path) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(meta?.posterUrl, item.path) {
+                            posterBmp = PosterBitmapCache.load(meta?.posterUrl.orEmpty())
+                                ?: drive.bitmap(item, large = false, fill = true)
+                        }
+                        ElevatedCard(onClick = { selectedDetailEntry = item }, shape = RoundedCornerShape(14.dp)) {
+                            Column {
+                                Box(
+                                    Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                        .background(Brush.linearGradient(listOf(Color(0xFF1A2236), Color(0xFF283454)))),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (posterBmp != null) {
+                                        Image(posterBmp!!.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Icon(Icons.Default.Movie, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(34.dp))
+                                    }
+                                    val badge = if ((meta?.rating ?: 0.0) > 0.0) "★ ${String.format("%.1f", meta!!.rating)}"
+                                        else parsed.resolutionTag?.takeIf { it.isNotBlank() } ?: ""
+                                    if (badge.isNotBlank()) {
+                                        Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                                            Text(badge, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        }
+                                    }
+                                }
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(meta?.year?.ifBlank { formatBytes(item.size) } ?: formatBytes(item.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 2: Personal / Self-Shot Videos -> 16:9 Landscape Thumbnail Cards (2 columns on phone -> span 3 of 6)
+                if (personalLandscapes.isNotEmpty()) {
+                    item(span = { GridItemSpan(6) }) {
+                        Text("🎥 自摄与个人视频（16:9 横版 · ${personalLandscapes.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    items(personalLandscapes, key = { "l_${it.path}" }, span = { GridItemSpan(3) }) { item ->
+                        var thumbBmp by remember(item.path) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(item.path) {
+                            thumbBmp = drive.bitmap(item, large = false, fill = true)
+                        }
+                        ElevatedCard(onClick = { PlaybackActivity.video(ctx, drive, item) }, shape = RoundedCornerShape(14.dp)) {
+                            Column {
+                                Box(
+                                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                        .background(Brush.linearGradient(listOf(Color(0xFF1E2634), Color(0xFF2B384C)))),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (thumbBmp != null) {
+                                        Image(thumbBmp!!.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Icon(Icons.Default.Videocam, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(34.dp))
+                                    }
+                                    Surface(color = Color.Black.copy(alpha = 0.58f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+                                        Text(formatBytes(item.size), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                    }
+                                }
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(item.name.substringBeforeLast('.'), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.day, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -142,86 +544,233 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         }
     }
 
-    if (showConfig) {
-        var rInput by remember { mutableStateOf(scopeRoot) }
-        var kInput by remember { mutableStateOf(scopeKind) }
-        var keyInput by remember { mutableStateOf(tmdbKey) }
+    // Step 1: Pick Cloud Folder
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            drive = drive,
+            title = "选择要加入媒体中心的目录",
+            onDismiss = { showFolderPicker = false },
+            onSelect = { path ->
+                showFolderPicker = false
+                pickedPathForKind = path
+            }
+        )
+    }
+
+    // Step 2: Choose Scope Kind (Movie / TV / Anime / Self-Shot)
+    pickedPathForKind?.let { chosenPath ->
+        var chosenKind by remember { mutableStateOf("movie") }
         AlertDialog(
-            onDismissRequest = { showConfig = false },
-            title = { Text("媒体目录与 TMDB / Bangumi 刮削") },
+            onDismissRequest = { pickedPathForKind = null },
+            title = { Text("设置目录媒体类型") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(rInput, { rInput = it }, label = { Text("媒体目录（如 /Movies 或 /Anime）") }, singleLine = true)
-                    OutlinedTextField(kInput, { kInput = it }, label = { Text("类型: movie / tv / anime / video_personal") }, singleLine = true)
-                    OutlinedTextField(keyInput, { keyInput = it }, label = { Text("TMDB API Key（Bangumi 番剧免 Key）") }, singleLine = true)
+                    Text("目录：$chosenPath", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    listOf(
+                        "movie" to "🎬 电影（2:3 竖版海报 + 规范重命名 + TMDB）",
+                        "tv" to "📺 电视剧（2:3 竖版海报 + 规范重命名 + TMDB）",
+                        "anime" to "🌸 番剧动漫（2:3 竖版海报 + Bangumi 免 Key）",
+                        "video_personal" to "🎥 自摄/个人视频（16:9 横版缩略图，绝不联网）"
+                    ).forEach { (k, lbl) ->
+                        Row(Modifier.fillMaxWidth().clickable { chosenKind = k }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = chosenKind == k, onClick = { chosenKind = k })
+                            Spacer(Modifier.width(6.dp))
+                            Text(lbl, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    scopeRoot = rInput.ifBlank { "/" }; scopeKind = kInput.ifBlank { "video_personal" }; tmdbKey = keyInput.trim()
-                    prefs.edit().putString("scopeRoot", scopeRoot).putString("scopeKind", scopeKind).putString("tmdbKey", tmdbKey).apply()
-                    showConfig = false
-                    if (scopeKind in setOf("movie", "tv", "anime")) {
-                        scope.launch(Dispatchers.IO) {
-                            var matched = 0
-                            for (e in entries.take(30)) {
-                                val parsed = MediaTitleParser.parse(e.name)
-                                if (scopeKind == "anime") {
-                                    runCatching {
-                                        val body = JSONObject().put("keyword", parsed.cleanTitle).toString()
-                                            .toRequestBody("application/json".toMediaType())
-                                        val req = Request.Builder().url("https://api.bgm.tv/v0/search/subjects?limit=1")
-                                            .header("User-Agent", "OpenListDrive-Glass/1.0").post(body).build()
-                                        drive.videoClient.newCall(req).execute().use { resp ->
-                                            val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data")?.optJSONObject(0)
-                                            val cn = first?.optString("name_cn").orEmpty().ifBlank { first?.optString("name").orEmpty() }
-                                            if (cn.isNotBlank()) { prefs.edit().putString("title_${e.path}", cn).apply(); matched++ }
-                                        }
-                                    }
-                                } else if (tmdbKey.isNotBlank()) {
-                                    runCatching {
-                                        val q = URLEncoder.encode(parsed.cleanTitle, "UTF-8")
-                                        val media = if (scopeKind == "movie") "movie" else "tv"
-                                        val req = Request.Builder().url("https://api.themoviedb.org/3/search/$media?api_key=$tmdbKey&language=zh-CN&query=$q").build()
-                                        drive.videoClient.newCall(req).execute().use { resp ->
-                                            val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results")?.optJSONObject(0)
-                                            val t = first?.optString(if (media == "movie") "title" else "name").orEmpty()
-                                            if (t.isNotBlank()) { prefs.edit().putString("title_${e.path}", t).apply(); matched++ }
-                                        }
-                                    }
-                                }
-                            }
-                            withContext(Dispatchers.Main) { statusMsg = "刮削完成，已匹配 $matched 部影视条目" }
+                Button(onClick = {
+                    val next = (scopes.filterNot { it.rootPath == chosenPath } + AndroidCenterScope(chosenPath, chosenKind))
+                    scopes = next
+                    saveScopes(prefs, scopeKey, next)
+                    browseRootTemp = false
+                    pickedPathForKind = null
+                }) { Text("添加目录") }
+            },
+            dismissButton = { TextButton(onClick = { pickedPathForKind = null }) { Text("取消") } }
+        )
+    }
+
+    // Rename-Before-Scrape Preview & Confirm Dialog (Powered by engine-go openlist_scraper renamer!)
+    renamePreviewItems?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { if (!renameBusy) renamePreviewItems = null },
+            title = { Text("规范重命名预览（共 ${plan.size} 项）") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(plan.take(60)) { item ->
+                        Column {
+                            Text(
+                                (if (item.isSidecar) "[附属] " else "[视频] ") + item.srcName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "→ ${item.newName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            HorizontalDivider(Modifier.padding(top = 4.dp))
                         }
                     }
-                }) { Text("保存并刮削") }
+                }
             },
-            dismissButton = { TextButton(onClick = { showConfig = false }) { Text("取消") } }
+            confirmButton = {
+                Button(enabled = !renameBusy, onClick = {
+                    renameBusy = true
+                    scope.launch(Dispatchers.IO) {
+                        val res = AndroidGlassEngineClient.applyCinemaRename(
+                            siteId = drive.siteId,
+                            openListUrl = drive.base,
+                            openListToken = drive.token,
+                            items = plan,
+                            scrapeAfter = true,
+                            writebackNfo = true,
+                            tmdbApiKey = tmdbKey
+                        )
+                        drive.invalidateListings(clear = true)
+                        withContext(Dispatchers.Main) {
+                            renameBusy = false
+                            renamePreviewItems = null
+                            res.onSuccess { r ->
+                                statusMsg = "规范重命名 ${r.renamed} 项，刮削 ${r.scraped} 项（失败 ${r.failed}）"
+                                scope.launch {
+                                    reloadEntries()
+                                    runScrapeForMovieTvScopes()
+                                }
+                            }.onFailure {
+                                statusMsg = "重命名失败：${it.message}"
+                            }
+                        }
+                    }
+                }) { Text(if (renameBusy) "执行中…" else "确认重命名并刮削") }
+            },
+            dismissButton = { TextButton(enabled = !renameBusy, onClick = { renamePreviewItems = null }) { Text("取消") } }
         )
+    }
+
+    // TMDB API Key Settings Dialog
+    if (showScraperSettings) {
+        var keyInput by remember { mutableStateOf(tmdbKey) }
+        AlertDialog(
+            onDismissRequest = { showScraperSettings = false },
+            title = { Text("刮削数据源设置") },
+            text = {
+                OutlinedTextField(keyInput, { keyInput = it }, label = { Text("TMDB API Key（Bangumi 番剧免 Key）") }, singleLine = true)
+            },
+            confirmButton = {
+                Button(onClick = {
+                    tmdbKey = keyInput.trim()
+                    prefs.edit().putString("tmdbKey", tmdbKey).apply()
+                    showScraperSettings = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showScraperSettings = false }) { Text("取消") } }
+        )
+    }
+
+    // Item Detail Sheet with Sibling Episode Picker
+    selectedDetailEntry?.let { entry ->
+        val meta = loadMeta(prefs, entry.path)
+        val parent = entry.path.substringBeforeLast('/', "/")
+        val siblings = entries.filter { it.path.substringBeforeLast('/', "/") == parent }
+            .sortedBy { it.name.lowercase() }
+        ModalBottomSheet(onDismissRequest = { selectedDetailEntry = null }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(meta?.title?.ifBlank { MediaTitleParser.parse(entry.name).cleanTitle } ?: MediaTitleParser.parse(entry.name).cleanTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${meta?.year.orEmpty()} · ${formatBytes(entry.size)} · ${entry.path}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!meta?.overview.isNullOrBlank()) {
+                    Text(meta!!.overview, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                }
+                Button(onClick = {
+                    selectedDetailEntry = null
+                    PlaybackActivity.video(ctx, drive, entry)
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.PlayArrow, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("立即播放")
+                }
+                if (siblings.size > 1) {
+                    Text("同目录选集（共 ${siblings.size} 集）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    LazyColumn(Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(siblings, key = { it.path }) { ep ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(if (ep.path == entry.path) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                    .clickable {
+                                        selectedDetailEntry = null
+                                        PlaybackActivity.video(ctx, drive, ep)
+                                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.PlayCircleOutline, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(ep.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
     }
 }
 
-// MARK: - 2. Android Music Center (OuterTune Material 3 + Media3 Foreground Session + LRCLIB)
+// MARK: - 2. Android Music Center (Explicit Scopes via FolderPicker + Media3 Foreground Session + LRCLIB/NetEase)
 
 @Composable
 internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioController) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("android_music_v2", Context.MODE_PRIVATE) }
+    val scopeKey = "scopes_${drive.siteId}"
+    var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
+    var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
+    var showFolderPicker by remember { mutableStateOf(false) }
     var songs by remember { mutableStateOf<List<Entry>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(drive) {
-        songs = scanEntriesByExts(drive, listOf("/"), AUDIO_EXTS)
+    LaunchedEffect(drive.siteId, scopes, browseRootTemp) {
+        val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
+        if (roots.isEmpty()) {
+            songs = emptyList()
+            return@LaunchedEffect
+        }
+        loading = true
+        songs = scanEntriesByExts(drive, roots, AUDIO_EXTS)
+        loading = false
     }
 
-    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("音乐中心 (${songs.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Media3 后台服务 · 本地 .lrc + LRCLIB 自动同步歌词", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("按目录加载 · Media3 后台播放 · 网易云逐字/LRCLIB 歌词", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("LRCLIB", style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.width(4.dp))
-                Switch(checked = audioController.lrclibEnabled, onCheckedChange = { audioController.lrclibEnabled = it })
+            IconButton(onClick = { showFolderPicker = true }) { Icon(Icons.Default.CreateNewFolder, "添加音乐目录") }
+            Switch(checked = audioController.lrclibEnabled, onCheckedChange = { audioController.lrclibEnabled = it })
+        }
+
+        if (scopes.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                scopes.forEach { sc ->
+                    InputChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text(sc.rootPath.substringAfterLast('/').ifEmpty { "/" }) },
+                        trailingIcon = {
+                            Icon(Icons.Default.Close, "移除", modifier = Modifier.size(16.dp).clickable {
+                                scopes = scopes.filterNot { it == sc }
+                                saveScopes(prefs, scopeKey, scopes)
+                            })
+                        }
+                    )
+                }
             }
         }
 
@@ -229,6 +778,8 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("全部歌曲") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("✨ 沉浸歌词") })
         }
+
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
         if (tab == 1) {
             val cur = audioController.queueState.currentEntry
@@ -246,16 +797,32 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                     items(audioController.lyrics.indices.toList()) { idx ->
                         val line = audioController.lyrics[idx]
                         val active = idx == audioController.activeLyricIndex
-                        Text(
-                            text = line.text,
-                            color = if (active) Color.White else Color.White.copy(alpha = 0.48f),
-                            style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.fillMaxWidth().clickable { audioController.seekTo(line.timeMs) }
-                        )
+                        Column(Modifier.fillMaxWidth().clickable { audioController.seekTo(line.timeMs) }) {
+                            Text(
+                                text = line.text,
+                                color = if (active) Color.White else Color.White.copy(alpha = 0.48f),
+                                style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            )
+                            if (!line.translation.isNullOrBlank()) {
+                                Text(
+                                    text = line.translation!!,
+                                    color = if (active) Color(0xFFD0E3FF) else Color.White.copy(alpha = 0.35f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
                     }
                 }
             }
+        } else if (scopes.isEmpty() && !browseRootTemp) {
+            EmptyScopesCard(
+                icon = Icons.Default.MusicNote,
+                title = "请添加音乐目录",
+                subtitle = "已停止默认扫全盘，请选择你的无损/音乐文件夹（如 /Music）。",
+                onAddFolder = { showFolderPicker = true },
+                onBrowseRootTemp = { browseRootTemp = true }
+            )
         } else {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
                 items(songs, key = { it.path }) { item ->
@@ -280,129 +847,149 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
             }
         }
     }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            drive = drive,
+            title = "选择要加入音乐中心的目录",
+            onDismiss = { showFolderPicker = false },
+            onSelect = { path ->
+                val next = scopes.filterNot { it.rootPath == path } + AndroidCenterScope(path, "music")
+                scopes = next
+                saveScopes(prefs, scopeKey, next)
+                browseRootTemp = false
+                showFolderPicker = false
+            }
+        )
+    }
 }
 
-// MARK: - 3. Android Books & Comics Center (BookStory + Bundled foliate-js WebView Reader!)
+// MARK: - 3. Android Books & Comics Center (Explicit Scopes + Native Immersive PDF + Foliate-js + Legado Book Sources)
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun AndroidBooksScreen(drive: Drive) {
-    var showSources by remember { mutableStateOf(false) }
-    if (showSources) {
-        androidx.activity.compose.BackHandler { showSources = false }
-        Column(Modifier.fillMaxSize()) {
-            TextButton(onClick = { showSources = false }) { Text("← 返回书架") }
-            val engine = AndroidGlassEngineClient
-            if (engine.port <= 0 || engine.token.isBlank()) {
-                Text("本机图书引擎尚未启动，请稍后重新打开")
-            } else {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.allowFileAccess = false
-                        webViewClient = WebViewClient()
-                        val key = java.security.MessageDigest.getInstance("SHA-256")
-                            .digest(("glass-books:" + engine.token).toByteArray())
-                            .joinToString("") { "%02x".format(it) }
-                        loadUrl("http://127.0.0.1:" + engine.port + "/v1/book-ui#" + key)
-                    }
-                })
-            }
-        }
-        return
-    }
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
+    val scopeKey = "scopes_${drive.siteId}"
+    var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
+    var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
+    var showFolderPicker by remember { mutableStateOf(false) }
     var books by remember { mutableStateOf<List<Entry>>(emptyList()) }
-    var activeBook by remember { mutableStateOf<Entry?>(null) }
+    var loading by remember { mutableStateOf(false) }
 
-    LaunchedEffect(drive) {
-        val all = scanEntriesByExts(drive, listOf("/"), setOf("epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "cbz", "cbr"))
-        books = all.filter { BookCatalogRules.isBookFile(it.name) }
-    }
-
-    if (activeBook != null) {
-        val book = activeBook!!
-        val savedCfi = prefs.getString("cfi_${book.path}", "") ?: ""
-        val bookUrl = drive.link(book).toString()
-        val readerUrl = "file:///android_asset/book-reader/glass-reader.html?url=${URLEncoder.encode(bookUrl, "UTF-8")}&name=${URLEncoder.encode(book.name, "UTF-8")}&cfi=${URLEncoder.encode(savedCfi, "UTF-8")}"
-
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = { activeBook = null }) { Text("← 书架") }
-                Spacer(Modifier.width(10.dp))
-                Text(book.name.substringBeforeLast('.'), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { c ->
-                    WebView(c).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccessFromFileURLs = true
-                        settings.allowUniversalAccessFromFileURLs = true
-                        webViewClient = WebViewClient()
-                        addJavascriptInterface(object {
-                            @JavascriptInterface
-                            fun onProgress(json: String) {
-                                runCatching {
-                                    val o = JSONObject(json)
-                                    val cfi = o.optString("cfi")
-                                    val frac = o.optDouble("fraction", 0.0)
-                                    prefs.edit().putString("cfi_${book.path}", cfi).putFloat("frac_${book.path}", frac.toFloat()).apply()
-                                }
-                            }
-                        }, "AndroidBookBridge")
-                        loadUrl(readerUrl)
-                    }
-                }
-            )
+    LaunchedEffect(drive.siteId, scopes, browseRootTemp) {
+        val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
+        if (roots.isEmpty()) {
+            books = emptyList()
+            return@LaunchedEffect
         }
-        return
+        loading = true
+        val all = scanEntriesByExts(drive, roots, BOOK_EXTS)
+        books = all.filter { it.suffix == "pdf" || BookCatalogRules.isBookFile(it.name) }
+        loading = false
     }
 
-    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FilledTonalButton(onClick = { showSources = true }) { Text("在线书源") }
-        Text("图书与漫画中心 (${books.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("内置 foliate-js 引擎 · 支持 EPUB / MOBI / AZW3 / PDF / TXT / CBZ 漫画", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("图书中心 (${books.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("全屏沉浸阅读 · 原生 PDF 引擎 + foliate-js + Legado 书源", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(onClick = { PlaybackActivity.bookSources(ctx, drive) }) { Text("在线书源") }
+            IconButton(onClick = { showFolderPicker = true }) { Icon(Icons.Default.CreateNewFolder, "添加图书目录") }
+        }
 
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 148.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 96.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            items(books, key = { it.path }) { book ->
-                val ext = book.name.substringAfterLast('.', "").uppercase()
-                val pct = (prefs.getFloat("frac_${book.path}", 0f) * 100f).toInt()
-                ElevatedCard(onClick = { activeBook = book }, modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        Box(
-                            Modifier.fillMaxWidth().height(164.dp)
-                                .background(Brush.linearGradient(listOf(Color(0xFF1F4B8E), Color(0xFF3A2D6E))))
-                                .padding(10.dp)
-                        ) {
-                            Surface(color = Color.Black.copy(alpha = 0.4f), shape = RoundedCornerShape(6.dp)) {
-                                Text(ext, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+        if (scopes.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                scopes.forEach { sc ->
+                    InputChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text(sc.rootPath.substringAfterLast('/').ifEmpty { "/" }) },
+                        trailingIcon = {
+                            Icon(Icons.Default.Close, "移除", modifier = Modifier.size(16.dp).clickable {
+                                scopes = scopes.filterNot { it == sc }
+                                saveScopes(prefs, scopeKey, scopes)
+                            })
+                        }
+                    )
+                }
+            }
+        }
+
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        if (scopes.isEmpty() && !browseRootTemp) {
+            EmptyScopesCard(
+                icon = Icons.Default.MenuBook,
+                title = "请添加电子书 / PDF 目录",
+                subtitle = "已停止默认扫全盘。支持原生高清 PDF 沉浸阅读、EPUB / MOBI / TXT / CBZ 漫画，以及右上角 Legado 在线书源。",
+                onAddFolder = { showFolderPicker = true },
+                onBrowseRootTemp = { browseRootTemp = true }
+            )
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 116.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 96.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(books, key = { it.path }) { book ->
+                    val ext = book.suffix.uppercase()
+                    val pct = (prefs.getFloat("frac_${book.path}", 0f) * 100f).toInt()
+                    ElevatedCard(
+                        onClick = { PlaybackActivity.book(ctx, drive, book) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .background(
+                                        if (ext == "PDF") Brush.linearGradient(listOf(Color(0xFF7B1F2E), Color(0xFF3E1929)))
+                                        else Brush.linearGradient(listOf(Color(0xFF1F4B8E), Color(0xFF3A2D6E)))
+                                    )
+                                    .padding(10.dp)
+                            ) {
+                                Surface(color = Color.Black.copy(alpha = 0.45f), shape = RoundedCornerShape(6.dp)) {
+                                    Text(ext, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
+                                Text(
+                                    book.name.substringBeforeLast('.'),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.align(Alignment.BottomStart)
+                                )
                             }
                             Text(
-                                book.name.substringBeforeLast('.'),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.align(Alignment.BottomStart)
+                                if (pct > 0) "已读 $pct%" else formatBytes(book.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(8.dp)
                             )
                         }
-                        Text(
-                            if (pct > 0) "已读 $pct%" else "${book.size / 1024} KB",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(10.dp)
-                        )
                     }
                 }
             }
         }
+    }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            drive = drive,
+            title = "选择要加入图书中心的目录",
+            onDismiss = { showFolderPicker = false },
+            onSelect = { path ->
+                val next = scopes.filterNot { it.rootPath == path } + AndroidCenterScope(path, "books")
+                scopes = next
+                saveScopes(prefs, scopeKey, next)
+                browseRootTemp = false
+                showFolderPicker = false
+            }
+        )
     }
 }

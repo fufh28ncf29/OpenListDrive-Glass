@@ -35,6 +35,8 @@ public sealed class GlassEngineClient : IDisposable
     public sealed record BookHighlightDto(string Id, string SiteId, string RemotePath, string Cfi, string Color, string Quote, string Note, string Chapter, double CreatedAt);
     public sealed record PagedIndexDto(List<JsonElement> Items, int TotalCount, bool HasMore, string NextCursor);
     public sealed record SyncDeltaExportDto(string CloudPath, long EndSeq, int Count, string Jsonl);
+    public sealed record RenamePlanItemDto(string DirPath, string OldPath, string NewPath, string SrcName, string NewName, bool IsSidecar, string MediaType, string CanonicalTitle, string Year, int Season, int Episode);
+    public sealed record RenameApplyResultDto(int Renamed, int Failed, int Scraped, List<string> Errors);
 
     public GlassEngineClient(AppDataContainer container)
     {
@@ -300,6 +302,83 @@ public sealed class GlassEngineClient : IDisposable
             return resp.IsSuccessStatusCode;
         }
         catch { return false; }
+    }
+
+    public async Task<List<RenamePlanItemDto>> PreviewCinemaRenameAsync(
+        string openListUrl, string openListToken, string dirPath, string kind, bool resolveOnline,
+        string tmdbApiKey = "", string tmdbApiBase = "", CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return new();
+        using var req = CreateRequest(HttpMethod.Post, "/v1/cinema/rename/preview", new
+        {
+            openlist_url = openListUrl,
+            openlist_token = openListToken,
+            dir_path = dirPath,
+            kind,
+            resolve_online = resolveOnline,
+            tmdb_api_key = tmdbApiKey,
+            tmdb_api_base = tmdbApiBase
+        });
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var list = new List<RenamePlanItemDto>();
+        if (doc.RootElement.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                list.Add(new RenamePlanItemDto(
+                    el.TryGetProperty("dir_path", out var dp) ? dp.GetString() ?? "" : "",
+                    el.TryGetProperty("old_path", out var op) ? op.GetString() ?? "" : "",
+                    el.TryGetProperty("new_path", out var np) ? np.GetString() ?? "" : "",
+                    el.TryGetProperty("src_name", out var sn) ? sn.GetString() ?? "" : "",
+                    el.TryGetProperty("new_name", out var nn) ? nn.GetString() ?? "" : "",
+                    el.TryGetProperty("is_sidecar", out var sc) && sc.GetBoolean(),
+                    el.TryGetProperty("media_type", out var mt) ? mt.GetString() ?? "" : "",
+                    el.TryGetProperty("canonical_title", out var ctTitle) ? ctTitle.GetString() ?? "" : "",
+                    el.TryGetProperty("year", out var yr) ? yr.GetString() ?? "" : "",
+                    el.TryGetProperty("season", out var s) ? s.GetInt32() : 0,
+                    el.TryGetProperty("episode", out var ep) ? ep.GetInt32() : 0));
+            }
+        }
+        return list;
+    }
+
+    public async Task<RenameApplyResultDto> ApplyCinemaRenameAsync(
+        string siteId, string openListUrl, string openListToken, List<RenamePlanItemDto> items,
+        bool scrapeAfter, bool writebackNfo, string tmdbApiKey = "", string tmdbApiBase = "", CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return new(0, items.Count, 0, new() { "glass-engine 未启动" });
+        var payloadItems = items.Select(i => new
+        {
+            dir_path = i.DirPath, old_path = i.OldPath, new_path = i.NewPath,
+            src_name = i.SrcName, new_name = i.NewName, is_sidecar = i.IsSidecar,
+            media_type = i.MediaType, canonical_title = i.CanonicalTitle,
+            year = i.Year, season = i.Season, episode = i.Episode
+        }).ToList();
+        using var req = CreateRequest(HttpMethod.Post, "/v1/cinema/rename/apply", new
+        {
+            site_id = siteId,
+            openlist_url = openListUrl,
+            openlist_token = openListToken,
+            items = payloadItems,
+            scrape_after = scrapeAfter,
+            writeback_nfo = writebackNfo,
+            tmdb_api_key = tmdbApiKey,
+            tmdb_api_base = tmdbApiBase
+        });
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var r = doc.RootElement;
+        var errs = new List<string>();
+        if (r.TryGetProperty("errors", out var eArr) && eArr.ValueKind == JsonValueKind.Array)
+            foreach (var e in eArr.EnumerateArray()) errs.Add(e.GetString() ?? "");
+        return new RenameApplyResultDto(
+            r.TryGetProperty("renamed", out var rn) ? rn.GetInt32() : 0,
+            r.TryGetProperty("failed", out var fl) ? fl.GetInt32() : 0,
+            r.TryGetProperty("scraped", out var sc) ? sc.GetInt32() : 0,
+            errs);
     }
 
     public void Stop()

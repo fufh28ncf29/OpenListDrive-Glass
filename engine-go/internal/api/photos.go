@@ -80,13 +80,13 @@ func (s *Server) registerPhotos() {
 		}
 
 		sort.SliceStable(all, func(i, j int) bool {
-			return all[i].ModifiedUnix > all[j].ModifiedUnix
+			return all[i].Modified > all[j].Modified
 		})
 
 		bucketMap := map[string]*PhotoTimeBucket{}
 		var order []string
 		for _, f := range all {
-			ts := time.Unix(f.ModifiedUnix, 0)
+			ts := time.Unix(int64(f.Modified), 0)
 			key, label := formatBucket(ts, gran)
 			b, ok := bucketMap[key]
 			if !ok {
@@ -142,10 +142,10 @@ func (s *Server) registerPhotos() {
 
 		byYear := map[int][]db.IndexedFile{}
 		for _, f := range all {
-			if f.ModifiedUnix <= 0 {
+			if f.Modified <= 0 {
 				continue
 			}
-			lt := time.Unix(f.ModifiedUnix, 0).Local()
+			lt := time.Unix(int64(f.Modified), 0).Local()
 			if int(lt.Month()) == targetMonth && lt.Day() == targetDay && lt.Year() < now.Year() {
 				byYear[lt.Year()] = append(byYear[lt.Year()], f)
 			}

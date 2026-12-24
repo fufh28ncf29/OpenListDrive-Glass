@@ -18,15 +18,17 @@ func TestImmichPhotoBucketsAndMemories(t *testing.T) {
 	}
 	defer store.Close()
 
-	d1 := time.Date(2025, 12, 24, 15, 0, 0, 0, time.Local).Unix()
-	d2 := time.Date(2024, 12, 24, 11, 0, 0, 0, time.Local).Unix()
-	d3 := time.Date(2024, 11, 10, 9, 0, 0, 0, time.Local).Unix()
+	y1 := time.Now().Year() - 1
+	y2 := time.Now().Year() - 2
+	d1 := float64(time.Date(y1, 12, 24, 15, 0, 0, 0, time.Local).Unix())
+	d2 := float64(time.Date(y2, 12, 24, 11, 0, 0, 0, time.Local).Unix())
+	d3 := float64(time.Date(y2, 11, 10, 9, 0, 0, 0, time.Local).Unix())
 
 	if err := store.UpsertIndexedFiles(context.Background(), []db.IndexedFile{
-		{SiteID: "s1", RemotePath: "/Photos/a.jpg", DirPath: "/Photos", Name: "a.jpg", Ext: "jpg", ModifiedUnix: d1},
-		{SiteID: "s1", RemotePath: "/Photos/b.jpg", DirPath: "/Photos", Name: "b.jpg", Ext: "jpg", ModifiedUnix: d1},
-		{SiteID: "s1", RemotePath: "/Photos/c.jpg", DirPath: "/Photos", Name: "c.jpg", Ext: "jpg", ModifiedUnix: d2},
-		{SiteID: "s1", RemotePath: "/Photos/d.jpg", DirPath: "/Photos", Name: "d.jpg", Ext: "jpg", ModifiedUnix: d3},
+		{SiteID: "s1", RemotePath: "/Photos/a.jpg", DirPath: "/Photos", Name: "a.jpg", Modified: d1},
+		{SiteID: "s1", RemotePath: "/Photos/b.jpg", DirPath: "/Photos", Name: "b.jpg", Modified: d1},
+		{SiteID: "s1", RemotePath: "/Photos/c.jpg", DirPath: "/Photos", Name: "c.jpg", Modified: d2},
+		{SiteID: "s1", RemotePath: "/Photos/d.jpg", DirPath: "/Photos", Name: "d.jpg", Modified: d3},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,7 @@ func TestImmichPhotoBucketsAndMemories(t *testing.T) {
 	if err := json.Unmarshal(mw.Body.Bytes(), &mresp); err != nil {
 		t.Fatal(err)
 	}
-	if len(mresp.Memories) != 2 || mresp.Memories[0].Year != 2025 || mresp.Memories[1].Year != 2024 {
+	if len(mresp.Memories) != 2 || mresp.Memories[0].Year != y1 || mresp.Memories[1].Year != y2 {
 		t.Fatalf("unexpected memories: %+v", mresp.Memories)
 	}
 }

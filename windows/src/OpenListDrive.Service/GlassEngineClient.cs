@@ -2,14 +2,15 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using OpenListDrive.Core.Logging;
 using OpenListDrive.Core.Storage;
 
 namespace OpenListDrive.Service;
 
 /// <summary>
-/// Thin Windows client & lifecycle supervisor for the unified Go backend (`engine-go` / `glass-engine.exe`).
-/// Launches bundled `glass-engine.exe` on localhost loopback with an ephemeral bearer token and provides
-/// unified multi-source lyrics (LRCLIB + NetEase + QQ), book highlights, progress, and scraper APIs.
+/// Windows client & watchdog supervisor for the unified local Go backend (`engine-go` / `glass-engine.exe`).
+/// Guarantees independent local execution alongside OpenList, ephemeral bearer-token auth,
+/// exponential-backoff crash recovery, keyset-paginated queries, and `.glass/` serverless sync APIs.
 /// </summary>
 public sealed class GlassEngineClient : IDisposable
 {
@@ -17,21 +18,34 @@ public sealed class GlassEngineClient : IDisposable
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(12) };
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private Process? _process;
+    private volatile bool _stopping;
+    private int _restartAttempts;
+    private const int MaxAutoRestarts = 5;
 
     public int Port { get; private set; }
     public string Token { get; private set; } = "";
+    public int SchemaVersion { get; private set; }
+    public string DeviceId { get; }
     public bool IsRunning => _process is { HasExited: false } && Port > 0;
     public string BaseUrl => Port > 0 ? $"http://127.0.0.1:{Port}" : "";
 
     public sealed record LyricsLineDto(long TimeMs, string Text, string Translation);
     public sealed record LyricsResultDto(string Source, List<LyricsLineDto> Lines);
     public sealed record BookHighlightDto(string Id, string SiteId, string RemotePath, string Cfi, string Color, string Quote, string Note, string Chapter, double CreatedAt);
+    public sealed record PagedIndexDto(List<JsonElement> Items, int TotalCount, bool HasMore, string NextCursor);
+    public sealed record SyncDeltaExportDto(string CloudPath, long EndSeq, int Count, string Jsonl);
 
-    public GlassEngineClient(AppDataContainer container) => _container = container;
+    public GlassEngineClient(AppDataContainer container)
+    {
+        _container = container;
+        DeviceId = $"win-{Environment.MachineName.ToLowerInvariant()}";
+    }
 
     public async Task<bool> EnsureStartedAsync(CancellationToken ct = default)
     {
         if (IsRunning) return true;
+        if (_stopping) return false;
+
         await _startGate.WaitAsync(ct);
         try
         {
@@ -41,7 +55,7 @@ public sealed class GlassEngineClient : IDisposable
 
             var psi = new ProcessStartInfo(exe)
             {
-                Arguments = $"--data \"{_container.RootDirectory}\" --port 0",
+                Arguments = $"--data \"{_container.RootDirectory}\" --port 0 --device \"{DeviceId}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
@@ -49,9 +63,10 @@ public sealed class GlassEngineClient : IDisposable
             };
             var proc = Process.Start(psi);
             if (proc is null) return false;
+            proc.EnableRaisingEvents = true;
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
             while (!proc.HasExited && !timeoutCts.IsCancellationRequested)
             {
                 var line = await proc.StandardOutput.ReadLineAsync(timeoutCts.Token);
@@ -64,14 +79,56 @@ public sealed class GlassEngineClient : IDisposable
                         else if (part.StartsWith("token=", StringComparison.Ordinal)) Token = part[6..];
                     }
                     _process = proc;
+                    _restartAttempts = 0;
+                    proc.Exited += OnEngineExitedUnexpectedly;
+                    DiagnosticLogger.Shared.Info("GlassEngine", $"Started local engine-go on 127.0.0.1:{Port}");
+                    _ = ProbeHealthAsync(CancellationToken.None);
                     return Port > 0;
                 }
             }
             try { proc.Kill(entireProcessTree: true); } catch { }
             return false;
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Warn("GlassEngine", $"Start failed: {ex.Message}");
+            return false;
+        }
         finally { _startGate.Release(); }
+    }
+
+    private void OnEngineExitedUnexpectedly(object? sender, EventArgs e)
+    {
+        if (_stopping) return;
+        Port = 0;
+        var attempt = Interlocked.Increment(ref _restartAttempts);
+        if (attempt > MaxAutoRestarts)
+        {
+            DiagnosticLogger.Shared.Error("GlassEngine", $"Engine crashed {attempt} times; halting auto-restart.");
+            return;
+        }
+        var backoffMs = Math.Min(15000, 500 * (1 << (attempt - 1)));
+        DiagnosticLogger.Shared.Warn("GlassEngine", $"Engine exited unexpectedly; auto-restarting in {backoffMs}ms (attempt {attempt}/{MaxAutoRestarts})");
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(backoffMs);
+            if (!_stopping) await EnsureStartedAsync();
+        });
+    }
+
+    public async Task<bool> ProbeHealthAsync(CancellationToken ct = default)
+    {
+        if (!IsRunning) return false;
+        try
+        {
+            using var resp = await _http.GetAsync(BaseUrl + "/v1/health", ct);
+            if (!resp.IsSuccessStatusCode) return false;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (doc.RootElement.TryGetProperty("schema_version", out var sv))
+                SchemaVersion = sv.GetInt32();
+            return true;
+        }
+        catch { return false; }
     }
 
     private string? FindEngineExecutable()
@@ -93,6 +150,29 @@ public sealed class GlassEngineClient : IDisposable
         if (jsonBody is not null)
             req.Content = new StringContent(JsonSerializer.Serialize(jsonBody), Encoding.UTF8, "application/json");
         return req;
+    }
+
+    public async Task<PagedIndexDto?> QueryIndexPageAsync(string siteId, string prefix, IEnumerable<string> exts, string cursor = "", int limit = 200, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return null;
+        try
+        {
+            var extCsv = string.Join(",", exts);
+            var q = $"/v1/index/query?site_id={Uri.EscapeDataString(siteId)}&prefix={Uri.EscapeDataString(prefix)}&exts={Uri.EscapeDataString(extCsv)}&cursor={Uri.EscapeDataString(cursor)}&limit={limit}";
+            using var req = CreateRequest(HttpMethod.Get, q);
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            var root = doc.RootElement;
+            var items = root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Select(e => e.Clone()).ToList()
+                : new List<JsonElement>();
+            var total = root.TryGetProperty("total_count", out var tc) ? tc.GetInt32() : items.Count;
+            var hasMore = root.TryGetProperty("has_more", out var hm) && hm.GetBoolean();
+            var next = root.TryGetProperty("next_cursor", out var nc) ? nc.GetString() ?? "" : "";
+            return new PagedIndexDto(items, total, hasMore, next);
+        }
+        catch { return null; }
     }
 
     public async Task<LyricsResultDto?> FetchOnlineLyricsAsync(string artist, string title, string fileName, bool enableChineseSources = true, CancellationToken ct = default)
@@ -129,27 +209,56 @@ public sealed class GlassEngineClient : IDisposable
         {
             using var req = CreateRequest(HttpMethod.Post, "/v1/books/highlights", new
             {
-                id = highlight.Id,
-                site_id = highlight.SiteId,
-                remote_path = highlight.RemotePath,
-                cfi = highlight.Cfi,
-                color = highlight.Color,
-                quote = highlight.Quote,
-                note = highlight.Note,
-                chapter = highlight.Chapter,
-                created_at = highlight.CreatedAt
+                id = highlight.Id, site_id = highlight.SiteId, remote_path = highlight.RemotePath,
+                cfi = highlight.Cfi, color = highlight.Color, quote = highlight.Quote,
+                note = highlight.Note, chapter = highlight.Chapter, created_at = highlight.CreatedAt
             });
             using var _ = await _http.SendAsync(req, ct);
         }
         catch { }
     }
 
+    public async Task<SyncDeltaExportDto?> ExportSyncDeltaAsync(long afterSeq, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return null;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, $"/v1/sync/export-delta?after_seq={afterSeq}");
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            var r = doc.RootElement;
+            return new SyncDeltaExportDto(
+                r.GetProperty("cloud_path").GetString() ?? "",
+                r.GetProperty("end_seq").GetInt64(),
+                r.GetProperty("count").GetInt32(),
+                r.GetProperty("jsonl").GetString() ?? "");
+        }
+        catch { return null; }
+    }
+
+    public async Task<bool> ApplyPeerSyncDeltaAsync(string peerDeviceId, string jsonl, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/sync/apply-delta", new { peer_device_id = peerDeviceId, jsonl });
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
     public void Stop()
     {
+        _stopping = true;
         try
         {
             if (_process is { HasExited: false })
+            {
+                _process.Exited -= OnEngineExitedUnexpectedly;
                 _process.Kill(entireProcessTree: true);
+            }
         }
         catch { }
         _process?.Dispose();

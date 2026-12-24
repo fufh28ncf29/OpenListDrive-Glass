@@ -25,6 +25,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  engine-go-tests:
+    name: Unified Go Engine (Migrations, Cursor Paging & .glass Sync Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: Run engine-go unit & integration tests
+        working-directory: engine-go
+        run: |
+          go mod tidy
+          go test -v -count=1 ./...
+
   kmp-shared-core:
     name: KMP Shared Core (JVM Unit Tests)
     runs-on: ubuntu-latest
@@ -100,6 +118,10 @@ jobs:
           fi
       - name: Build Native macOS .app & .dmg Installer
         run: |
+          if command -v go >/dev/null 2>&1; then
+            mkdir -p Vendor/glass-engine
+            (cd engine-go && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go mod tidy && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine/glass-engine ./cmd/glass-engine)
+          fi
           bash ./scripts/build.sh
           cd dist
           shasum -a 256 OpenListDrive-1.0.0-arm64.dmg > SHA256SUMS
@@ -186,6 +208,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: Build unified Go Glass Engine (windows-amd64)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path Vendor/glass-engine-win-x64 | Out-Null
+          Push-Location engine-go
+          $env:CGO_ENABLED = "0"; $env:GOOS = "windows"; $env:GOARCH = "amd64"
+          go mod tidy
+          go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine-win-x64/glass-engine.exe ./cmd/glass-engine
+          Pop-Location
       - name: Download & SHA-256 verify OpenList v4.2.10 (windows-amd64)
         shell: pwsh
         run: |
@@ -249,6 +284,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: Build unified Go Glass Engine (windows-arm64)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path Vendor/glass-engine-win-arm64 | Out-Null
+          Push-Location engine-go
+          $env:CGO_ENABLED = "0"; $env:GOOS = "windows"; $env:GOARCH = "arm64"
+          go mod tidy
+          go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine-win-arm64/glass-engine.exe ./cmd/glass-engine
+          Pop-Location
       - name: Download & SHA-256 verify OpenList v4.2.10 (windows-arm64)
         shell: pwsh
         run: |

@@ -18,14 +18,29 @@ import (
 )
 
 // Single authoritative Cinema Scraper for all 4 platforms.
-// Policy: `video_personal` NEVER hits TMDB/Bangumi; `movie`/`tv`/`anime` uses TMDB + Bangumi (no API key needed)
-// and generates Kodi/Emby-compatible `.nfo` for default cloud write-back.
+// Strict Rules:
+// 1. Personal/self-shot videos (`video_personal`) ALWAYS read existing sibling `.nfo` & local poster first
+//    and NEVER contact TMDB/Bangumi unless explicitly requested via Manual Fix-Match.
+// 2. Manual Fix-Match operates on ONE single remote_path only (never touches sibling files) and marks `manual_locked = true`.
 
 type Config struct {
 	TmdbAPIKey    string `json:"tmdb_api_key"`
 	TmdbAPIBase   string `json:"tmdb_api_base"`
 	TmdbImageBase string `json:"tmdb_image_base"`
 	BangumiBase   string `json:"bangumi_base"`
+}
+
+type MatchCandidate struct {
+	Source        string   `json:"source"` // tmdb | bangumi
+	ExternalID    int      `json:"external_id"`
+	Kind          string   `json:"kind"` // movie | tv | anime
+	Title         string   `json:"title"`
+	OriginalTitle string   `json:"original_title"`
+	Year          *int     `json:"year,omitempty"`
+	Rating        *float64 `json:"rating,omitempty"`
+	Overview      string   `json:"overview"`
+	PosterURL     string   `json:"poster_url"`
+	BackdropURL   string   `json:"backdrop_url"`
 }
 
 type ParsedTitle struct {
@@ -74,6 +89,63 @@ func ParseVideoTitle(fileName string) ParsedTitle {
 	return out
 }
 
+// ParseKodiNFO parses existing Kodi/Emby/Jellyfin `.nfo` XML so personal & pre-scraped videos skip online APIs.
+func ParseKodiNFO(xmlStr, siteID, remotePath, defaultKind string) *db.MediaEnrichment {
+	if !strings.Contains(xmlStr, "<") {
+		return nil
+	}
+	type nfoIn struct {
+		Title         string   `xml:"title"`
+		OriginalTitle string   `xml:"originaltitle"`
+		Year          int      `xml:"year"`
+		Rating        float64  `xml:"rating"`
+		Plot          string   `xml:"plot"`
+		TmdbID        int      `xml:"tmdbid"`
+		BangumiID     int      `xml:"bangumiid"`
+		Season        int      `xml:"season"`
+		Episode       int      `xml:"episode"`
+		Genres        []string `xml:"genre"`
+	}
+	var doc nfoIn
+	if err := xml.Unmarshal([]byte(xmlStr), &doc); err != nil || strings.TrimSpace(doc.Title) == "" {
+		return nil
+	}
+	var yr, tmdb, bgm, sNum, eNum *int
+	var rat *float64
+	if doc.Year > 0 {
+		v := doc.Year
+		yr = &v
+	}
+	if doc.Rating > 0 {
+		v := doc.Rating
+		rat = &v
+	}
+	if doc.TmdbID > 0 {
+		v := doc.TmdbID
+		tmdb = &v
+	}
+	if doc.BangumiID > 0 {
+		v := doc.BangumiID
+		bgm = &v
+	}
+	if doc.Season > 0 {
+		v := doc.Season
+		sNum = &v
+	}
+	if doc.Episode > 0 {
+		v := doc.Episode
+		eNum = &v
+	}
+	return &db.MediaEnrichment{
+		SiteID: siteID, RemotePath: remotePath, Kind: defaultKind,
+		Title: strings.TrimSpace(doc.Title), OriginalTitle: strings.TrimSpace(doc.OriginalTitle),
+		Year: yr, Overview: strings.TrimSpace(doc.Plot), Rating: rat,
+		TmdbID: tmdb, BangumiID: bgm, SeasonNum: sNum, EpisodeNum: eNum,
+		Genres: strings.Join(doc.Genres, " · "), CastJSON: "[]",
+		Source: "cloud_nfo", UpdatedAt: float64(time.Now().Unix()),
+	}
+}
+
 type Scraper struct {
 	Client *http.Client
 	Cfg    Config
@@ -92,10 +164,18 @@ func New(cfg Config) *Scraper {
 	return &Scraper{Client: &http.Client{Timeout: 12 * time.Second}, Cfg: cfg}
 }
 
-func (s *Scraper) ScrapeOne(ctx context.Context, siteID, remotePath, fileName, kind string) *db.MediaEnrichment {
+func (s *Scraper) ScrapeOne(ctx context.Context, siteID, remotePath, fileName, kind, existingNfoXML string) *db.MediaEnrichment {
 	parsed := ParseVideoTitle(fileName)
 	now := float64(time.Now().Unix())
-	// Personal/self-shot videos NEVER call external scraping APIs
+
+	// 1. Always prefer existing sibling `.nfo` first — even for personal/self-shot videos!
+	if strings.TrimSpace(existingNfoXML) != "" {
+		if fromNfo := ParseKodiNFO(existingNfoXML, siteID, remotePath, kind); fromNfo != nil {
+			return fromNfo
+		}
+	}
+
+	// 2. Strict Policy: personal/self-shot videos NEVER call external TMDB/Bangumi APIs!
 	if kind != "movie" && kind != "tv" && kind != "anime" {
 		return &db.MediaEnrichment{
 			SiteID: siteID, RemotePath: remotePath, Kind: "video_personal",
@@ -104,32 +184,70 @@ func (s *Scraper) ScrapeOne(ctx context.Context, siteID, remotePath, fileName, k
 		}
 	}
 
-	var res *db.MediaEnrichment
-	if kind == "anime" {
-		res = s.queryBangumi(ctx, siteID, remotePath, parsed)
+	cands := s.SearchCandidates(ctx, kind, parsed.CleanTitle, parsed.Year)
+	if len(cands) > 0 {
+		return CandidateToEnrichment(siteID, remotePath, cands[0], parsed.Season, parsed.Episode, false)
 	}
-	if res == nil && s.Cfg.TmdbAPIKey != "" {
-		res = s.queryTMDB(ctx, siteID, remotePath, kind, parsed)
+	return &db.MediaEnrichment{
+		SiteID: siteID, RemotePath: remotePath, Kind: kind,
+		Title: parsed.CleanTitle, Year: parsed.Year, SeasonNum: parsed.Season, EpisodeNum: parsed.Episode,
+		CastJSON: "[]", Source: "filename", UpdatedAt: now,
 	}
-	if res == nil && kind != "anime" {
-		res = s.queryBangumi(ctx, siteID, remotePath, parsed)
-	}
-	if res == nil {
-		return &db.MediaEnrichment{
-			SiteID: siteID, RemotePath: remotePath, Kind: kind,
-			Title: parsed.CleanTitle, Year: parsed.Year, SeasonNum: parsed.Season, EpisodeNum: parsed.Episode,
-			CastJSON: "[]", Source: "filename", UpdatedAt: now,
-		}
-	}
-	return res
 }
 
-func (s *Scraper) queryBangumi(ctx context.Context, siteID, remotePath string, p ParsedTitle) *db.MediaEnrichment {
-	payload, _ := json.Marshal(map[string]any{
-		"keyword": p.CleanTitle,
-		"filter":  map[string]any{"type": []int{2}},
-	})
-	endpoint := strings.TrimRight(s.Cfg.BangumiBase, "/") + "/v0/search/subjects?limit=2"
+func (s *Scraper) SearchCandidates(ctx context.Context, kind, query string, year *int) []MatchCandidate {
+	var out []MatchCandidate
+	if kind == "anime" {
+		out = append(out, s.searchBangumi(ctx, query)...)
+		if s.Cfg.TmdbAPIKey != "" {
+			out = append(out, s.searchTMDB(ctx, "tv", query, year)...)
+		}
+	} else {
+		if s.Cfg.TmdbAPIKey != "" {
+			out = append(out, s.searchTMDB(ctx, kind, query, year)...)
+		}
+		if kind == "tv" || len(out) == 0 {
+			out = append(out, s.searchBangumi(ctx, query)...)
+		}
+	}
+	return out
+}
+
+func (s *Scraper) FetchByExplicitID(ctx context.Context, siteID, remotePath, kind string, tmdbID, bangumiID *int) *db.MediaEnrichment {
+	if bangumiID != nil && *bangumiID > 0 {
+		if c := s.fetchBangumiByID(ctx, *bangumiID); c != nil {
+			return CandidateToEnrichment(siteID, remotePath, *c, nil, nil, true)
+		}
+	}
+	if tmdbID != nil && *tmdbID > 0 && s.Cfg.TmdbAPIKey != "" {
+		if c := s.fetchTMDBByID(ctx, kind, *tmdbID); c != nil {
+			return CandidateToEnrichment(siteID, remotePath, *c, nil, nil, true)
+		}
+	}
+	return nil
+}
+
+func CandidateToEnrichment(siteID, remotePath string, c MatchCandidate, season, ep *int, manualLocked bool) *db.MediaEnrichment {
+	var tmdb, bgm *int
+	id := c.ExternalID
+	if c.Source == "tmdb" {
+		tmdb = &id
+	} else if c.Source == "bangumi" {
+		bgm = &id
+	}
+	return &db.MediaEnrichment{
+		SiteID: siteID, RemotePath: remotePath, Kind: c.Kind,
+		Title: c.Title, OriginalTitle: c.OriginalTitle, Year: c.Year, Overview: c.Overview,
+		Rating: c.Rating, TmdbID: tmdb, BangumiID: bgm, SeasonNum: season, EpisodeNum: ep,
+		PosterURL: c.PosterURL, BackdropURL: c.BackdropURL,
+		CastJSON: "[]", Source: c.Source, ManualLocked: manualLocked,
+		UpdatedAt: float64(time.Now().Unix()),
+	}
+}
+
+func (s *Scraper) searchBangumi(ctx context.Context, query string) []MatchCandidate {
+	payload, _ := json.Marshal(map[string]any{"keyword": query, "filter": map[string]any{"type": []int{2}}})
+	endpoint := strings.TrimRight(s.Cfg.BangumiBase, "/") + "/v0/search/subjects?limit=8"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil
@@ -157,43 +275,101 @@ func (s *Scraper) queryBangumi(ctx context.Context, siteID, remotePath string, p
 			} `json:"rating"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &body); err != nil || len(body.Data) == 0 {
+	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil
 	}
-	first := body.Data[0]
-	title := first.NameCN
+	var out []MatchCandidate
+	for _, it := range body.Data {
+		title := it.NameCN
+		if title == "" {
+			title = it.Name
+		}
+		var yr *int
+		if len(it.Date) >= 4 {
+			if y, err := strconv.Atoi(it.Date[:4]); err == nil {
+				yr = &y
+			}
+		}
+		var sc *float64
+		if it.Rating.Score > 0 {
+			v := it.Rating.Score
+			sc = &v
+		}
+		out = append(out, MatchCandidate{
+			Source: "bangumi", ExternalID: it.ID, Kind: "anime",
+			Title: title, OriginalTitle: it.Name, Year: yr, Rating: sc,
+			Overview: it.Summary, PosterURL: it.Images.Large, BackdropURL: it.Images.Large,
+		})
+	}
+	return out
+}
+
+func (s *Scraper) fetchBangumiByID(ctx context.Context, id int) *MatchCandidate {
+	u := fmt.Sprintf("%s/v0/subjects/%d", strings.TrimRight(s.Cfg.BangumiBase, "/"), id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "OpenListDrive-Glass/1.0")
+	resp, err := s.Client.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		return nil
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	var it struct {
+		ID      int    `json:"id"`
+		Name    string `json:"name"`
+		NameCN  string `json:"name_cn"`
+		Summary string `json:"summary"`
+		Date    string `json:"date"`
+		Images  struct {
+			Large string `json:"large"`
+		} `json:"images"`
+		Rating struct {
+			Score float64 `json:"score"`
+		} `json:"rating"`
+	}
+	if err := json.Unmarshal(raw, &it); err != nil || it.ID == 0 {
+		return nil
+	}
+	title := it.NameCN
 	if title == "" {
-		title = first.Name
+		title = it.Name
 	}
 	var yr *int
-	if len(first.Date) >= 4 {
-		if y, err := strconv.Atoi(first.Date[:4]); err == nil {
+	if len(it.Date) >= 4 {
+		if y, err := strconv.Atoi(it.Date[:4]); err == nil {
 			yr = &y
 		}
 	}
-	var score *float64
-	if first.Rating.Score > 0 {
-		sc := first.Rating.Score
-		score = &sc
+	var sc *float64
+	if it.Rating.Score > 0 {
+		v := it.Rating.Score
+		sc = &v
 	}
-	id := first.ID
-	return &db.MediaEnrichment{
-		SiteID: siteID, RemotePath: remotePath, Kind: "anime",
-		Title: title, OriginalTitle: first.Name, Year: yr, Overview: first.Summary,
-		Rating: score, BangumiID: &id, SeasonNum: p.Season, EpisodeNum: p.Episode,
-		PosterURL: first.Images.Large, BackdropURL: first.Images.Large,
-		CastJSON: "[]", Source: "bangumi", UpdatedAt: float64(time.Now().Unix()),
+	return &MatchCandidate{
+		Source: "bangumi", ExternalID: it.ID, Kind: "anime",
+		Title: title, OriginalTitle: it.Name, Year: yr, Rating: sc,
+		Overview: it.Summary, PosterURL: it.Images.Large, BackdropURL: it.Images.Large,
 	}
 }
 
-func (s *Scraper) queryTMDB(ctx context.Context, siteID, remotePath, kind string, p ParsedTitle) *db.MediaEnrichment {
+func (s *Scraper) searchTMDB(ctx context.Context, kind, query string, year *int) []MatchCandidate {
 	mediaType := "tv"
 	if kind == "movie" {
 		mediaType = "movie"
 	}
 	u := fmt.Sprintf("%s/search/%s?api_key=%s&language=zh-CN&query=%s",
 		strings.TrimRight(s.Cfg.TmdbAPIBase, "/"), mediaType,
-		url.QueryEscape(s.Cfg.TmdbAPIKey), url.QueryEscape(p.CleanTitle))
+		url.QueryEscape(s.Cfg.TmdbAPIKey), url.QueryEscape(query))
+	if year != nil && *year > 1900 {
+		if mediaType == "movie" {
+			u += fmt.Sprintf("&year=%d", *year)
+		} else {
+			u += fmt.Sprintf("&first_air_date_year=%d", *year)
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil
@@ -219,10 +395,79 @@ func (s *Scraper) queryTMDB(ctx context.Context, siteID, remotePath, kind string
 			BackdropPath string  `json:"backdrop_path"`
 		} `json:"results"`
 	}
-	if err := json.Unmarshal(raw, &body); err != nil || len(body.Results) == 0 {
+	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil
 	}
-	r := body.Results[0]
+	imgBase := strings.TrimRight(s.Cfg.TmdbImageBase, "/")
+	var out []MatchCandidate
+	for i, r := range body.Results {
+		if i >= 8 {
+			break
+		}
+		title, orig, date := r.Title, r.OrigTitle, r.ReleaseDate
+		if mediaType == "tv" {
+			title, orig, date = r.Name, r.OrigName, r.FirstAirDate
+		}
+		var yr *int
+		if len(date) >= 4 {
+			if y, err := strconv.Atoi(date[:4]); err == nil {
+				yr = &y
+			}
+		}
+		var sc *float64
+		if r.VoteAverage > 0 {
+			v := r.VoteAverage
+			sc = &v
+		}
+		poster, backdrop := "", ""
+		if r.PosterPath != "" {
+			poster = imgBase + r.PosterPath
+		}
+		if r.BackdropPath != "" {
+			backdrop = strings.Replace(imgBase, "/w500", "/w1280", 1) + r.BackdropPath
+		}
+		out = append(out, MatchCandidate{
+			Source: "tmdb", ExternalID: r.ID, Kind: kind,
+			Title: title, OriginalTitle: orig, Year: yr, Rating: sc,
+			Overview: r.Overview, PosterURL: poster, BackdropURL: backdrop,
+		})
+	}
+	return out
+}
+
+func (s *Scraper) fetchTMDBByID(ctx context.Context, kind string, id int) *MatchCandidate {
+	mediaType := "tv"
+	if kind == "movie" {
+		mediaType = "movie"
+	}
+	u := fmt.Sprintf("%s/%s/%d?api_key=%s&language=zh-CN",
+		strings.TrimRight(s.Cfg.TmdbAPIBase, "/"), mediaType, id, url.QueryEscape(s.Cfg.TmdbAPIKey))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := s.Client.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		return nil
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	var r struct {
+		ID           int     `json:"id"`
+		Title        string  `json:"title"`
+		Name         string  `json:"name"`
+		OrigTitle    string  `json:"original_title"`
+		OrigName     string  `json:"original_name"`
+		Overview     string  `json:"overview"`
+		VoteAverage  float64 `json:"vote_average"`
+		ReleaseDate  string  `json:"release_date"`
+		FirstAirDate string  `json:"first_air_date"`
+		PosterPath   string  `json:"poster_path"`
+		BackdropPath string  `json:"backdrop_path"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || r.ID == 0 {
+		return nil
+	}
 	title, orig, date := r.Title, r.OrigTitle, r.ReleaseDate
 	if mediaType == "tv" {
 		title, orig, date = r.Name, r.OrigName, r.FirstAirDate
@@ -233,10 +478,10 @@ func (s *Scraper) queryTMDB(ctx context.Context, siteID, remotePath, kind string
 			yr = &y
 		}
 	}
-	var score *float64
+	var sc *float64
 	if r.VoteAverage > 0 {
-		sc := r.VoteAverage
-		score = &sc
+		v := r.VoteAverage
+		sc = &v
 	}
 	imgBase := strings.TrimRight(s.Cfg.TmdbImageBase, "/")
 	poster, backdrop := "", ""
@@ -246,17 +491,13 @@ func (s *Scraper) queryTMDB(ctx context.Context, siteID, remotePath, kind string
 	if r.BackdropPath != "" {
 		backdrop = strings.Replace(imgBase, "/w500", "/w1280", 1) + r.BackdropPath
 	}
-	id := r.ID
-	return &db.MediaEnrichment{
-		SiteID: siteID, RemotePath: remotePath, Kind: kind,
-		Title: title, OriginalTitle: orig, Year: yr, Overview: r.Overview,
-		Rating: score, TmdbID: &id, SeasonNum: p.Season, EpisodeNum: p.Episode,
-		PosterURL: poster, BackdropURL: backdrop,
-		CastJSON: "[]", Source: "tmdb", UpdatedAt: float64(time.Now().Unix()),
+	return &MatchCandidate{
+		Source: "tmdb", ExternalID: r.ID, Kind: kind,
+		Title: title, OriginalTitle: orig, Year: yr, Rating: sc,
+		Overview: r.Overview, PosterURL: poster, BackdropURL: backdrop,
 	}
 }
 
-// BuildKodiNFO serializes standard Kodi/Emby XML `.nfo` for cloud write-back.
 func BuildKodiNFO(m db.MediaEnrichment) string {
 	type nfoDoc struct {
 		XMLName       xml.Name

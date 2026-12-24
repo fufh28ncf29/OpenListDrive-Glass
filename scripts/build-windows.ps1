@@ -114,6 +114,23 @@ if ($LASTEXITCODE -ne 0) { throw "Cinema verification failed" }
 
 Copy-Item $OpenListExe (Join-Path $AppOutDir "openlist.exe") -Force
 Copy-Item $RcloneExe (Join-Path $AppOutDir "rclone.exe") -Force
+$GlassEngineVendor = Join-Path $RepoRoot "Vendor\glass-engine-$Rid\glass-engine.exe"
+if (-not (Test-Path $GlassEngineVendor) -and (Get-Command go -ErrorAction SilentlyContinue)) {
+    Write-Host "Building unified Go Glass Engine ($Rid)..." -ForegroundColor Cyan
+    New-Item -ItemType Directory -Force -Path (Split-Path $GlassEngineVendor) | Out-Null
+    Push-Location (Join-Path $RepoRoot "engine-go")
+    $env:CGO_ENABLED = "0"
+    $env:GOOS = "windows"
+    $env:GOARCH = if ($Arch -eq "arm64") { "arm64" } else { "amd64" }
+    go build -trimpath -ldflags="-s -w" -o $GlassEngineVendor ./cmd/glass-engine
+    Pop-Location
+}
+if (Test-Path $GlassEngineVendor) {
+    $BinOut = Join-Path $AppOutDir "Binaries"
+    New-Item -ItemType Directory -Force -Path $BinOut | Out-Null
+    Copy-Item $GlassEngineVendor (Join-Path $BinOut "glass-engine.exe") -Force
+    Write-Host "Bundled unified Go backend: Binaries\glass-engine.exe" -ForegroundColor Green
+}
 $KmpDll = Join-Path $RepoRoot "shared-core\build\bin\mingwX64\releaseShared\openlist_shared_core.dll"
 if ($Arch -eq "x64" -and (Test-Path $KmpDll)) {
     Copy-Item $KmpDll (Join-Path $AppOutDir "openlist_shared_core.dll") -Force

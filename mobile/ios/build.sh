@@ -14,6 +14,10 @@ app=Payload/OpenListDrive.app
 cp mobile/ios/Info.plist "$app/"
 test -f vlc/MobileVLCKit.framework/MobileVLCKit || bash mobile/ios/vlc.sh
 cp mobile/LICENSE core/versions.txt mobile/PLAYBACK.txt vlc/COPYING-VLC.txt "$app/"
+if [[ -d shared/book-reader ]]; then
+  rm -rf "$app/BookReader"
+  cp -R shared/book-reader "$app/BookReader"
+fi
 vlcSrc=vlc/MobileVLCKit.framework
 vlcDest="$app/Frameworks/MobileVLCKit.framework"
 mkdir -p "$vlcDest"
@@ -74,6 +78,9 @@ engine="$lc/Frameworks/DriveEngine.framework"
 mkdir -p "$engine"
 cp -R "$vlcDest" "$lc/Frameworks/"
 cp "$app"/{Info.plist,LICENSE,versions.txt,PLAYBACK.txt,COPYING-VLC.txt,AppIcon*.png} "$lc/"
+if [[ -d "$app/BookReader" ]]; then
+  cp -R "$app/BookReader" "$lc/BookReader"
+fi
 plutil -replace CFBundleDisplayName -string "OpenList Drive LC" "$lc/Info.plist"
 cat > "$engine/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

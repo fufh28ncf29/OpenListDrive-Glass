@@ -1,7 +1,8 @@
 import Foundation
 
-/// Thin macOS client & lifecycle supervisor for the unified Go backend (`engine-go` / `glass-engine`).
-/// Starts bundled `Contents/Resources/Binaries/glass-engine` on 127.0.0.1 with bearer token auth.
+/// macOS client & watchdog supervisor for the unified local Go backend (`engine-go` / `glass-engine`).
+/// Starts bundled `Contents/Resources/Binaries/glass-engine` on 127.0.0.1 with ephemeral bearer-token auth
+/// and exponential-backoff crash recovery (up to 5 restarts).
 public actor GlassEngineClient {
     public static let shared = GlassEngineClient()
 
@@ -17,28 +18,40 @@ public actor GlassEngineClient {
     }
 
     private var process: Process?
+    private var lastDataDir: URL?
+    private var stopping = false
+    private var restartAttempts = 0
+    private let maxRestarts = 5
     public private(set) var port: Int = 0
     public private(set) var token: String = ""
+    public let deviceID: String = "mac-\(Host.current().localizedName ?? "apple")"
 
     public var isRunning: Bool { (process?.isRunning ?? false) && port > 0 }
     public var baseURL: String { port > 0 ? "http://127.0.0.1:\(port)" : "" }
 
     public func ensureStarted(dataDirectory: URL) async -> Bool {
         if isRunning { return true }
+        if stopping { return false }
+        lastDataDir = dataDirectory
         guard let bin = findEngineBinary() else { return false }
+
         let proc = Process()
         proc.executableURL = bin
-        proc.arguments = ["--data", dataDirectory.path, "--port", "0"]
+        proc.arguments = ["--data", dataDirectory.path, "--port", "0", "--device", deviceID]
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
+        proc.terminationHandler = { _ in
+            Task { await GlassEngineClient.shared.handleUnexpectedExit() }
+        }
         do {
             try proc.run()
         } catch {
             return false
         }
+
         let handle = pipe.fileHandleForReading
-        let deadline = Date().addingTimeInterval(4.0)
+        let deadline = Date().addingTimeInterval(5.0)
         var buffer = ""
         while proc.isRunning && Date() < deadline {
             let chunk = handle.availableData
@@ -54,6 +67,7 @@ public actor GlassEngineClient {
                         }
                         if port > 0 {
                             process = proc
+                            restartAttempts = 0
                             return true
                         }
                     }
@@ -65,7 +79,22 @@ public actor GlassEngineClient {
         return false
     }
 
+    private func handleUnexpectedExit() async {
+        guard !stopping, let dir = lastDataDir else { return }
+        port = 0
+        process = nil
+        restartAttempts += 1
+        guard restartAttempts <= maxRestarts else { return }
+        let backoffSec = min(15.0, 0.5 * pow(2.0, Double(restartAttempts - 1)))
+        try? await Task.sleep(nanoseconds: UInt64(backoffSec * 1_000_000_000))
+        if !stopping {
+            _ = await ensureStarted(dataDirectory: dir)
+        }
+    }
+
     public func stop() {
+        stopping = true
+        process?.terminationHandler = nil
         process?.terminate()
         process = nil
         port = 0

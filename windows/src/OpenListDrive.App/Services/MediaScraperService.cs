@@ -207,21 +207,29 @@ public sealed class MediaScraperService
             var parsed = ParseFileName(file.Name, parentName);
             progress?.Report($"处理 ({updated + 1}/{files.Count})：{parsed.CleanTitle}");
 
+            // 1. ALWAYS check sibling `.nfo` first (including for self-shot / personal videos!)
+            var nfoPath = OpenListPath.Join(parentDir, Path.GetFileNameWithoutExtension(file.Name) + ".nfo");
+            var parsedNfo = await TryReadCloudNfoAsync(client, nfoPath, ct);
+            if (parsedNfo is not null && !string.IsNullOrWhiteSpace(parsedNfo.Title))
+            {
+                db.UpsertMediaEnrichment(parsedNfo with
+                {
+                    SiteId = siteId,
+                    RemotePath = file.Path,
+                    Kind = allowOnline ? scope.Kind : "video_personal",
+                    SeasonNum = parsed.Season ?? parsedNfo.SeasonNum,
+                    EpisodeNum = parsed.Episode ?? parsedNfo.EpisodeNum
+                });
+                updated++;
+                continue;
+            }
+
+            // 2. Strict Rule: Personal/self-shot videos NEVER call external TMDB/Bangumi APIs!
             if (!allowOnline)
             {
                 db.UpsertMediaEnrichment(new MetadataDatabase.MediaEnrichmentRow(
                     siteId, file.Path, "video_personal", parsed.CleanTitle, "", parsed.Year, "", null, null, null,
                     parsed.Season, parsed.Episode, "", "", "", "[]", "local_index", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-                updated++;
-                continue;
-            }
-
-            // 1. Check sibling .nfo in cloud directory first (skip online API if NFO already exists!)
-            var nfoPath = OpenListPath.Join(parentDir, Path.GetFileNameWithoutExtension(file.Name) + ".nfo");
-            var parsedNfo = await TryReadCloudNfoAsync(client, nfoPath, ct);
-            if (parsedNfo is not null && !string.IsNullOrWhiteSpace(parsedNfo.Title))
-            {
-                db.UpsertMediaEnrichment(parsedNfo with { SiteId = siteId, RemotePath = file.Path, Kind = scope.Kind, SeasonNum = parsed.Season ?? parsedNfo.SeasonNum, EpisodeNum = parsed.Episode ?? parsedNfo.EpisodeNum });
                 updated++;
                 continue;
             }
@@ -374,6 +382,121 @@ public sealed class MediaScraperService
                 parsed.Season, parsed.Episode, posterUrl, backdropUrl, "", "[]", "tmdb", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }
         catch { return null; }
+    }
+
+    public sealed record MediaMatchCandidate(
+        string Source,
+        int ExternalId,
+        string Kind,
+        string Title,
+        string OriginalTitle,
+        int? Year,
+        double? Rating,
+        string Overview,
+        string PosterUrl,
+        string BackdropUrl)
+    {
+        public string DisplayLabel => $"[{(Source == "bangumi" ? "Bangumi" : "TMDB")} #{ExternalId}] {Title}{(Year.HasValue ? $" ({Year})" : "")}{(Rating is > 0 ? $" ★{Rating:0.0}" : "")}";
+    }
+
+    public async Task<List<MediaMatchCandidate>> SearchCandidatesAsync(string kind, string query, int? year = null, CancellationToken ct = default)
+    {
+        var results = new List<MediaMatchCandidate>();
+        if (string.IsNullOrWhiteSpace(query)) return results;
+
+        // 1. TMDB candidates (when API key is configured)
+        if (!string.IsNullOrWhiteSpace(Settings.TmdbApiKey))
+        {
+            try
+            {
+                var apiBase = Settings.TmdbApiBaseUrl.TrimEnd('/');
+                var imgBase = Settings.TmdbImageBaseUrl.TrimEnd('/');
+                var mediaType = kind == "movie" ? "movie" : "tv";
+                var yrParam = year.HasValue ? (mediaType == "tv" ? $"&first_air_date_year={year}" : $"&year={year}") : "";
+                var raw = await _http.GetStringAsync($"{apiBase}/search/{mediaType}?api_key={Uri.EscapeDataString(Settings.TmdbApiKey.Trim())}&language=zh-CN&query={Uri.EscapeDataString(query.Trim())}{yrParam}", ct);
+                if (JsonNode.Parse(raw) is JsonObject root && root["results"] is JsonArray arr)
+                {
+                    foreach (var item in arr.OfType<JsonObject>().Take(8))
+                    {
+                        var id = item["id"]?.GetValue<int>() ?? 0;
+                        var title = (mediaType == "tv" ? item["name"]?.GetValue<string>() : item["title"]?.GetValue<string>()) ?? query;
+                        var orig = (mediaType == "tv" ? item["original_name"]?.GetValue<string>() : item["original_title"]?.GetValue<string>()) ?? "";
+                        var dateStr = (mediaType == "tv" ? item["first_air_date"]?.GetValue<string>() : item["release_date"]?.GetValue<string>()) ?? "";
+                        int? dy = dateStr.Length >= 4 && int.TryParse(dateStr[..4], out var y) ? y : null;
+                        var pp = item["poster_path"]?.GetValue<string>() ?? "";
+                        var bp = item["backdrop_path"]?.GetValue<string>() ?? pp;
+                        results.Add(new MediaMatchCandidate(
+                            "tmdb", id, kind, title, orig, dy, item["vote_average"]?.GetValue<double>(),
+                            item["overview"]?.GetValue<string>() ?? "",
+                            string.IsNullOrWhiteSpace(pp) ? "" : imgBase + pp,
+                            string.IsNullOrWhiteSpace(bp) ? "" : imgBase.Replace("/w500", "/w1280") + bp));
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // 2. Bangumi candidates (no API key needed; great for anime & Japanese/Chinese series)
+        try
+        {
+            var baseUrl = Settings.BangumiApiBaseUrl.TrimEnd('/');
+            var payload = JsonSerializer.Serialize(new { keyword = query.Trim(), filter = new { type = new[] { 2 } } });
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v0/search/subjects?limit=6")
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            using var resp = await _http.SendAsync(req, ct);
+            if (resp.IsSuccessStatusCode && JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) is JsonObject root && root["data"] is JsonArray arr)
+            {
+                foreach (var subject in arr.OfType<JsonObject>())
+                {
+                    var id = subject["id"]?.GetValue<int>() ?? 0;
+                    var cn = subject["name_cn"]?.GetValue<string>() ?? "";
+                    var orig = subject["name"]?.GetValue<string>() ?? "";
+                    var date = subject["date"]?.GetValue<string>() ?? "";
+                    int? dy = date.Length >= 4 && int.TryParse(date[..4], out var y) ? y : null;
+                    var poster = subject["images"]?["large"]?.GetValue<string>() ?? "";
+                    results.Add(new MediaMatchCandidate(
+                        "bangumi", id, "anime", string.IsNullOrWhiteSpace(cn) ? orig : cn, orig, dy,
+                        subject["rating"]?["score"]?.GetValue<double>(),
+                        subject["summary"]?.GetValue<string>() ?? "", poster, poster));
+                }
+            }
+        }
+        catch { }
+
+        return results;
+    }
+
+    public async Task<MetadataDatabase.MediaEnrichmentRow?> FetchSingleByExplicitIdAsync(
+        Guid siteId, RemoteFileItem file, string kind, int? tmdbId, int? bangumiId, CancellationToken ct = default)
+    {
+        var parsed = ParseFileName(file.Name, OpenListPath.Parent(file.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "");
+        var customParsed = parsed with { ExplicitTmdbId = tmdbId, ExplicitBangumiId = bangumiId };
+        if (bangumiId is > 0)
+            return await QueryBangumiAsync(siteId, file.Path, customParsed, ct);
+        if (tmdbId is > 0)
+            return await QueryTmdbAsync(siteId, file.Path, kind, customParsed, ct);
+        return null;
+    }
+
+    /// <summary>
+    /// Updates ONLY the single target file in SQLite (and optionally writes ONLY its sibling `.nfo` + `-poster.jpg`).
+    /// Never touches any other file in the directory!
+    /// </summary>
+    public async Task ApplySingleFileMatchAsync(
+        MetadataDatabase db,
+        Guid siteId,
+        OpenListClient client,
+        RemoteFileItem file,
+        MetadataDatabase.MediaEnrichmentRow match,
+        bool writebackToCloud,
+        CancellationToken ct = default)
+    {
+        var exact = match with { SiteId = siteId, RemotePath = file.Path, UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+        db.UpsertMediaEnrichment(exact);
+        if (writebackToCloud)
+            await TryWriteBackNfoAndPosterAsync(client, file, exact, ct);
     }
 
     private async Task TryWriteBackNfoAndPosterAsync(OpenListClient client, RemoteFileItem videoFile, MetadataDatabase.MediaEnrichmentRow row, CancellationToken ct)

@@ -81,6 +81,18 @@ else
   echo "WARNING: Vendor/rclone/rclone not found; building without bundled rclone." >&2
 fi
 
+GLASS_ENGINE_SRC="$ROOT_DIR/Vendor/glass-engine/glass-engine"
+if [[ ! -x "$GLASS_ENGINE_SRC" && -d "$ROOT_DIR/engine-go" ]] && command -v go >/dev/null 2>&1; then
+  echo "    Building unified Go Glass Engine (darwin/${ARCH})..."
+  mkdir -p "$ROOT_DIR/Vendor/glass-engine"
+  (cd "$ROOT_DIR/engine-go" && CGO_ENABLED=0 GOOS=darwin GOARCH="$ARCH" go build -trimpath -ldflags="-s -w" -o "$GLASS_ENGINE_SRC" ./cmd/glass-engine)
+fi
+if [[ -x "$GLASS_ENGINE_SRC" ]]; then
+  cp "$GLASS_ENGINE_SRC" "$APP_BUNDLE/Contents/Resources/Binaries/glass-engine"
+  chmod +x "$APP_BUNDLE/Contents/Resources/Binaries/glass-engine"
+  echo "    Embedded unified Go backend: Binaries/glass-engine"
+fi
+
 python3 "$ROOT_DIR/scripts/package-cinema.py" "$APP_BUNDLE/Contents/Resources" "$ARCH"
 
 echo "==> [5/6] Signing bundle (identity: ${SIGN_IDENTITY})..."

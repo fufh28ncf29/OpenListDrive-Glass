@@ -320,31 +320,88 @@ public sealed partial class CinemaPage : Page
         var client = site is null ? null : _coordinator.GetClient(site.Id);
         if (site is null || client is null) return;
 
-        var titleBox = new TextBox { Header = "手动指定精准片名（用于重新刮削 TMDB / Bangumi）", Text = tile.DisplayTitle };
-        var kindCombo = new ComboBox { Header = "媒体分类", HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = tile.Kind == "anime" ? 2 : tile.Kind == "tv" ? 1 : 0 };
-        kindCombo.Items.Add(new ComboBoxItem { Content = "🎬 电影 (TMDB)", Tag = "movie" });
-        kindCombo.Items.Add(new ComboBoxItem { Content = "📺 电视剧 (TMDB)", Tag = "tv" });
-        kindCombo.Items.Add(new ComboBoxItem { Content = "🌸 番剧动漫 (Bangumi + TMDB)", Tag = "anime" });
-        var wbCheck = new CheckBox { Content = "刮削成功后自动写回 .nfo 与海报到云端同目录", IsChecked = true };
-        var p = new StackPanel { Spacing = 10 };
+        var titleBox = new TextBox { Header = "片名关键词（仅匹配当前单文件）", Text = tile.DisplayTitle };
+        var yearBox = new TextBox { Header = "年份（可选）", Text = tile.Enrichment?.Year?.ToString() ?? "", Width = 120 };
+        var tmdbBox = new TextBox { Header = "TMDB ID（可选直查）", Text = tile.Enrichment?.TmdbId?.ToString() ?? "", Width = 150 };
+        var bgmBox = new TextBox { Header = "Bangumi ID（可选直查）", Text = tile.Enrichment?.BangumiId?.ToString() ?? "", Width = 150 };
+        var kindCombo = new ComboBox { Header = "分类", SelectedIndex = tile.Kind == "anime" ? 2 : tile.Kind == "tv" ? 1 : 0, MinWidth = 140 };
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🎬 电影", Tag = "movie" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "📺 剧集", Tag = "tv" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🌸 番剧", Tag = "anime" });
+
+        var candidates = new List<MediaScraperService.MediaMatchCandidate>();
+        var candidateList = new ListView { MaxHeight = 200, SelectionMode = ListViewSelectionMode.Single };
+        var statusTxt = new TextBlock { Text = $"目标单文件：{tile.File.Path}（绝不影响同目录其他文件）", FontSize = 11, Opacity = 0.72, TextWrapping = TextWrapping.Wrap };
+        var searchBtn = new Button { Content = "🔍 搜索候选结果", Style = (Style)Application.Current.Resources["AccentButtonStyle"], CornerRadius = 18 };
+        searchBtn.Click += async (_, _) =>
+        {
+            var kind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "movie";
+            int? yr = int.TryParse(yearBox.Text.Trim(), out var y) ? y : null;
+            statusTxt.Text = "正在从 TMDB / Bangumi 检索候选条目…";
+            candidates = await MediaScraperService.Shared.SearchCandidatesAsync(kind, titleBox.Text.Trim(), yr);
+            candidateList.ItemsSource = candidates.Select(c => c.DisplayLabel).ToList();
+            if (candidates.Count > 0) candidateList.SelectedIndex = 0;
+            statusTxt.Text = candidates.Count > 0
+                ? $"找到 {candidates.Count} 个候选条目（选中一项后点击「应用到当前文件」）"
+                : "未找到在线候选；可直接填 TMDB/Bangumi ID 或直接保存自定义片名";
+        };
+
+        var wbCheck = new CheckBox { Content = "仅将当前文件的同名 .nfo 与海报写回云端目录", IsChecked = MediaScraperService.Shared.Settings.DefaultWritebackToCloud };
+
+        var row1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row1.Children.Add(kindCombo);
+        row1.Children.Add(yearBox);
+        row1.Children.Add(searchBtn);
+
+        var row2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row2.Children.Add(tmdbBox);
+        row2.Children.Add(bgmBox);
+
+        var p = new StackPanel { Spacing = 8, MinWidth = 480 };
         p.Children.Add(titleBox);
-        p.Children.Add(kindCombo);
+        p.Children.Add(row1);
+        p.Children.Add(row2);
+        p.Children.Add(statusTxt);
+        p.Children.Add(candidateList);
         p.Children.Add(wbCheck);
 
-        var dlg = new ContentDialog { Title = "手动修正影片匹配", Content = p, PrimaryButtonText = "立即重刮削", CloseButtonText = "取消", XamlRoot = XamlRoot };
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(titleBox.Text)) return;
+        var dlg = new ContentDialog { Title = "单文件精确匹配", Content = p, PrimaryButtonText = "应用到当前文件", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
         var newKind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "movie";
-        var fakeFile = tile.File with { Name = titleBox.Text.Trim() + Path.GetExtension(tile.File.Name) };
-        var scope = new MetadataDatabase.LibraryScopeRow(
-            Guid.NewGuid().ToString("N"), site.Id, OpenListPath.Parent(tile.File.Path), newKind,
-            newKind == "anime" ? "bangumi" : "tmdb", wbCheck.IsChecked == true, "ManualFix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        // Clear existing enrichment so ScrapeScopeAsync re-fetches cleanly
-        _coordinator.Database.UpsertMediaEnrichment(new MetadataDatabase.MediaEnrichmentRow(
-            site.Id, tile.File.Path, newKind, titleBox.Text.Trim(), "", null, "", null, null, null,
-            null, null, "", "", "", "[]", "local", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-        await MediaScraperService.Shared.ScrapeScopeAsync(_coordinator.Database, site.Id, client, scope);
-        _coordinator.PostInfo($"已重新匹配「{titleBox.Text.Trim()}」并更新媒体库");
+        int? customYear = int.TryParse(yearBox.Text.Trim(), out var py) ? py : null;
+        int? explicitTmdb = int.TryParse(tmdbBox.Text.Trim(), out var tid) ? tid : null;
+        int? explicitBgm = int.TryParse(bgmBox.Text.Trim(), out var bid) ? bid : null;
+        bool writeback = wbCheck.IsChecked == true;
+
+        MetadataDatabase.MediaEnrichmentRow? resolved = null;
+        if (candidateList.SelectedIndex >= 0 && candidateList.SelectedIndex < candidates.Count)
+        {
+            var c = candidates[candidateList.SelectedIndex];
+            var parsed = MediaScraperService.ParseFileName(tile.File.Name);
+            resolved = new MetadataDatabase.MediaEnrichmentRow(
+                site.Id, tile.File.Path, c.Kind, c.Title, c.OriginalTitle, c.Year ?? customYear, c.Overview, c.Rating,
+                c.Source == "tmdb" ? c.ExternalId : null, c.Source == "bangumi" ? c.ExternalId : null,
+                parsed.Season, parsed.Episode, c.PosterUrl, c.BackdropUrl, "", "[]", c.Source, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+        else if (explicitTmdb is > 0 || explicitBgm is > 0)
+        {
+            resolved = await MediaScraperService.Shared.FetchSingleByExplicitIdAsync(site.Id, tile.File, newKind, explicitTmdb, explicitBgm);
+        }
+
+        if (resolved is null && !string.IsNullOrWhiteSpace(titleBox.Text))
+        {
+            var parsed = MediaScraperService.ParseFileName(tile.File.Name);
+            resolved = new MetadataDatabase.MediaEnrichmentRow(
+                site.Id, tile.File.Path, newKind, titleBox.Text.Trim(), "", customYear ?? parsed.Year,
+                tile.Enrichment?.Overview ?? "", tile.Enrichment?.Rating, explicitTmdb, explicitBgm,
+                parsed.Season, parsed.Episode, tile.Enrichment?.PosterUrl ?? "", tile.Enrichment?.BackdropUrl ?? "",
+                tile.Enrichment?.Genres ?? "", "[]", "manual", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+
+        if (resolved is null) return;
+        await MediaScraperService.Shared.ApplySingleFileMatchAsync(_coordinator.Database, site.Id, client, tile.File, resolved, writeback);
+        _coordinator.PostInfo($"已精确更新单文件「{resolved.Title}」（未影响其他文件）");
         await LoadCinemaAsync();
     }
 

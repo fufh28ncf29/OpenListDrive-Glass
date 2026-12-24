@@ -184,6 +184,9 @@ public final class AppCoordinator {
         databaseBackups = processManager.configManager.listBackups()
         mountedWebDAVVolumes = WebDAVMountManager.listMountedWebDAVVolumes()
         lanIPAddress = WebDAVMountManager.localLANIPAddress()
+        Task.detached { [root = container.rootURL] in
+            _ = await GlassEngineClient.shared.ensureStarted(dataDirectory: root)
+        }
 
         await processManager.setCallbacks(
             onStateChange: { [weak self] newState in

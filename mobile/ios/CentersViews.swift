@@ -334,13 +334,48 @@ struct MobileMusicCenterView: View {
     }
 }
 
-// MARK: - 3. iOS / iPhone Duo / iPad mini 8 Books & Comics Center (WKWebView Reader)
+// MARK: - 3. iOS / iPhone Duo / iPad mini 8 Books & Comics Center (Shared Cross-Platform foliate-js Readest-Grade WKWebView!)
 
 private struct MobileBookWebView: UIViewRepresentable {
-    let url: URL
+    let bookStreamURL: URL
+    let fileName: String
+    let savedCfi: String
+    let onProgress: (String, Double) -> Void
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        let onProgress: (String, Double) -> Void
+        init(onProgress: @escaping (String, Double) -> Void) { self.onProgress = onProgress }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let text = message.body as? String,
+                  let data = text.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            onProgress(json["cfi"] as? String ?? "", json["fraction"] as? Double ?? 0)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onProgress: onProgress) }
+
     func makeUIView(context: Context) -> WKWebView {
-        let wv = WKWebView()
-        wv.load(URLRequest(url: url))
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(context.coordinator, name: "bookBridge")
+        cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        if ext != "pdf",
+           let readerDir = Bundle.main.resourceURL?.appendingPathComponent("BookReader"),
+           FileManager.default.fileExists(atPath: readerDir.appendingPathComponent("glass-reader.html").path) {
+            var comps = URLComponents(url: readerDir.appendingPathComponent("glass-reader.html"), resolvingAgainstBaseURL: false)
+            comps?.queryItems = [
+                URLQueryItem(name: "url", value: bookStreamURL.absoluteString),
+                URLQueryItem(name: "name", value: fileName),
+                URLQueryItem(name: "cfi", value: savedCfi)
+            ]
+            if let finalURL = comps?.url {
+                wv.loadFileURL(finalURL, allowingReadAccessTo: readerDir)
+                return wv
+            }
+        }
+        wv.load(URLRequest(url: bookStreamURL))
         return wv
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -381,10 +416,18 @@ struct MobileBooksCenterView: View {
             .task { books = await scanFolderMedia(drive: drive, roots: ["/"], exts: bookExts) }
             .fullScreenCover(item: $openingBook) { book in
                 NavigationStack {
-                    MobileBookWebView(url: book.proxy(drive.base))
-                        .navigationTitle((book.name as NSString).deletingPathExtension)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("返回书架") { openingBook = nil } } }
+                    let savedKey = "mob.book.cfi.\(book.id)"
+                    MobileBookWebView(
+                        bookStreamURL: book.proxy(drive.base),
+                        fileName: book.name,
+                        savedCfi: UserDefaults.standard.string(forKey: savedKey) ?? "",
+                        onProgress: { cfi, _ in
+                            if !cfi.isEmpty { UserDefaults.standard.set(cfi, forKey: savedKey) }
+                        }
+                    )
+                    .navigationTitle((book.name as NSString).deletingPathExtension)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { Button("返回书架") { openingBook = nil } } }
                 }
             }
         }

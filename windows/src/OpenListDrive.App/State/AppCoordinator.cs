@@ -317,6 +317,7 @@ public sealed class AppCoordinator
         Sites = await ConfigStore.LoadSitesAsync();
         InstalledKernelVersion = await ProcessManager.GetInstalledKernelVersionAsync();
         DatabaseBackups = ProcessManager.ConfigManager.ListBackups();
+        _ = GlassEngine.EnsureStartedAsync();
 
         ProcessManager.StateChanged += s => { LocalServiceState = s; RaiseStateChanged(); };
         ProcessManager.LogLineReceived += line =>
@@ -426,6 +427,7 @@ public sealed class AppCoordinator
         VirtualDriveManager.Dispose();
         ShareService.Dispose();
         MediaStreamProxy.Dispose();
+        GlassEngine.Dispose();
         ShellIpcBridge.Dispose();
         await ProcessManager.StopAsync();
         Database.Dispose();

@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,14 +16,17 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store is the single authoritative SQLite WAL backend for all 4 platforms
-// (Windows, macOS, iOS/LiveContainer, Android). It reuses the canonical
-// `dir_index_entries` table with zero duplicate file databases.
+// Store is the single authoritative SQLite WAL backend for engine-go.
+// IMPORTANT: engine-go owns its dedicated `glass-engine.db` file so legacy native
+// SQLite writers (`metadata.db`) can NEVER collide or corrupt schema/WAL state.
+// On first boot, Store can import existing data read-only from legacy `metadata.db`.
 type Store struct {
 	mu   sync.RWMutex
 	db   *sql.DB
 	path string
 }
+
+const CurrentSchemaVersion = 3
 
 type IndexedFile struct {
 	SiteID     string  `json:"site_id"`
@@ -35,6 +41,14 @@ type IndexedFile struct {
 	FileType   int     `json:"file_type"`
 	Provider   string  `json:"provider"`
 	CanWrite   bool    `json:"can_write"`
+	StableID   string  `json:"stable_id"`
+}
+
+type PagedFiles struct {
+	Items      []IndexedFile `json:"items"`
+	TotalCount int           `json:"total_count"`
+	HasMore    bool          `json:"has_more"`
+	NextCursor string        `json:"next_cursor,omitempty"`
 }
 
 type LibraryScope struct {
@@ -66,32 +80,8 @@ type MediaEnrichment struct {
 	Genres        string   `json:"genres"`
 	CastJSON      string   `json:"cast_json"`
 	Source        string   `json:"source"`
+	ManualLocked  bool     `json:"manual_locked"`
 	UpdatedAt     float64  `json:"updated_at"`
-}
-
-type PlaybackProgress struct {
-	SiteID        string  `json:"site_id"`
-	RemotePath    string  `json:"remote_path"`
-	Kind          string  `json:"kind"` // video | music | book
-	PositionSec   float64 `json:"position_sec"`
-	DurationSec   float64 `json:"duration_sec"`
-	CfiOrPage     string  `json:"cfi_or_page"`
-	BookmarksJSON string  `json:"bookmarks_json"`
-	SubtitlePref  string  `json:"subtitle_pref"`
-	AudioPref     string  `json:"audio_pref"`
-	UpdatedAt     float64 `json:"updated_at"`
-}
-
-type BookHighlight struct {
-	ID         string  `json:"id"`
-	SiteID     string  `json:"site_id"`
-	RemotePath string  `json:"remote_path"`
-	CFI        string  `json:"cfi"`
-	Color      string  `json:"color"` // yellow | green | blue | pink
-	Quote      string  `json:"quote"`
-	Note       string  `json:"note"`
-	Chapter    string  `json:"chapter"`
-	CreatedAt  float64 `json:"created_at"`
 }
 
 type AssetTag struct {
@@ -108,129 +98,49 @@ type AssetTag struct {
 	UpdatedAt   float64  `json:"updated_at"`
 }
 
-const schemaSQL = `
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA busy_timeout = 5000;
-
-CREATE TABLE IF NOT EXISTS dir_index_entries (
-    site_id TEXT NOT NULL,
-    dir_path TEXT NOT NULL,
-    remote_path TEXT NOT NULL,
-    name TEXT NOT NULL,
-    is_dir INTEGER NOT NULL,
-    size INTEGER NOT NULL,
-    modified REAL,
-    created REAL,
-    sign TEXT NOT NULL DEFAULT '',
-    thumb TEXT NOT NULL DEFAULT '',
-    file_type INTEGER NOT NULL DEFAULT 0,
-    provider TEXT,
-    can_write INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY(site_id, remote_path)
-);
-CREATE INDEX IF NOT EXISTS idx_dir_entries_parent
-    ON dir_index_entries(site_id, dir_path, is_dir DESC, name COLLATE NOCASE ASC);
-CREATE INDEX IF NOT EXISTS idx_dir_entries_name
-    ON dir_index_entries(site_id, name COLLATE NOCASE);
-
-CREATE TABLE IF NOT EXISTS library_scopes (
-    scope_id TEXT PRIMARY KEY,
-    site_id TEXT NOT NULL,
-    root_path TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    scrape_provider TEXT NOT NULL DEFAULT 'tmdb',
-    writeback_nfo INTEGER NOT NULL DEFAULT 1,
-    label TEXT NOT NULL DEFAULT '',
-    created_at REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS media_enrichment (
-    site_id TEXT NOT NULL,
-    remote_path TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    title TEXT NOT NULL,
-    original_title TEXT NOT NULL DEFAULT '',
-    year INTEGER,
-    overview TEXT NOT NULL DEFAULT '',
-    rating REAL,
-    tmdb_id INTEGER,
-    bangumi_id INTEGER,
-    season_num INTEGER,
-    episode_num INTEGER,
-    poster_url TEXT NOT NULL DEFAULT '',
-    backdrop_url TEXT NOT NULL DEFAULT '',
-    genres TEXT NOT NULL DEFAULT '',
-    cast_json TEXT NOT NULL DEFAULT '[]',
-    source TEXT NOT NULL DEFAULT 'local',
-    updated_at REAL NOT NULL,
-    PRIMARY KEY(site_id, remote_path)
-) WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS asset_tags (
-    site_id TEXT NOT NULL,
-    remote_path TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    title TEXT NOT NULL DEFAULT '',
-    artist TEXT NOT NULL DEFAULT '',
-    album TEXT NOT NULL DEFAULT '',
-    track_num INTEGER,
-    duration_sec REAL,
-    cover_ref TEXT NOT NULL DEFAULT '',
-    extra_json TEXT NOT NULL DEFAULT '{}',
-    updated_at REAL NOT NULL,
-    PRIMARY KEY(site_id, remote_path)
-) WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS playback_progress (
-    site_id TEXT NOT NULL,
-    remote_path TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    position_sec REAL NOT NULL DEFAULT 0,
-    duration_sec REAL NOT NULL DEFAULT 0,
-    cfi_or_page TEXT NOT NULL DEFAULT '',
-    bookmarks_json TEXT NOT NULL DEFAULT '[]',
-    subtitle_pref TEXT NOT NULL DEFAULT '',
-    audio_pref TEXT NOT NULL DEFAULT '',
-    updated_at REAL NOT NULL,
-    PRIMARY KEY(site_id, remote_path)
-) WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS book_highlights (
-    id TEXT PRIMARY KEY,
-    site_id TEXT NOT NULL,
-    remote_path TEXT NOT NULL,
-    cfi TEXT NOT NULL,
-    color TEXT NOT NULL DEFAULT 'yellow',
-    quote TEXT NOT NULL DEFAULT '',
-    note TEXT NOT NULL DEFAULT '',
-    chapter TEXT NOT NULL DEFAULT '',
-    created_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_book_highlights_file
-    ON book_highlights(site_id, remote_path, created_at DESC);
-`
-
-func Open(dbPath string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return nil, err
-	}
-	conn, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		return nil, err
-	}
-	conn.SetMaxOpenConns(1)
-	if _, err := conn.Exec(schemaSQL); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("migrate sqlite schema: %w", err)
-	}
-	return &Store{db: conn, path: dbPath}, nil
+type PlaybackProgress struct {
+	SiteID        string  `json:"site_id"`
+	RemotePath    string  `json:"remote_path"`
+	Kind          string  `json:"kind"` // video | music | book
+	PositionSec   float64 `json:"position_sec"`
+	DurationSec   float64 `json:"duration_sec"`
+	CfiOrPage     string  `json:"cfi_or_page"`
+	BookmarksJSON string  `json:"bookmarks_json"`
+	SubtitlePref  string  `json:"subtitle_pref"`
+	AudioPref     string  `json:"audio_pref"`
+	DeviceID      string  `json:"device_id"`
+	UpdatedAt     float64 `json:"updated_at"`
 }
 
-func (s *Store) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.db.Close()
+type BookHighlight struct {
+	ID         string  `json:"id"`
+	SiteID     string  `json:"site_id"`
+	RemotePath string  `json:"remote_path"`
+	CFI        string  `json:"cfi"`
+	Color      string  `json:"color"` // yellow | green | blue | pink
+	Quote      string  `json:"quote"`
+	Note       string  `json:"note"`
+	Chapter    string  `json:"chapter"`
+	Deleted    bool    `json:"deleted"`
+	CreatedAt  float64 `json:"created_at"`
+	UpdatedAt  float64 `json:"updated_at"`
+}
+
+type SyncOutboxRow struct {
+	Seq        int64   `json:"seq"`
+	EntityType string  `json:"entity_type"` // progress | highlight | favorite | playlist | enrichment | scope
+	EntityKey  string  `json:"entity_key"`
+	Payload    string  `json:"payload"`
+	Deleted    bool    `json:"deleted"`
+	DeviceID   string  `json:"device_id"`
+	UpdatedAt  float64 `json:"updated_at"`
+}
+
+// ComputeStableFileID builds a deterministic cross-device file identifier that survives re-indexing.
+func ComputeStableFileID(remotePath string, size int64, contentHashOrMtime string) string {
+	raw := fmt.Sprintf("%s|%d|%s", NormalizePath(remotePath), size, strings.TrimSpace(contentHashOrMtime))
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:16])
 }
 
 func NormalizePath(p string) string {
@@ -247,6 +157,398 @@ func NormalizePath(p string) string {
 	return strings.TrimRight(p, "/")
 }
 
+func Open(dbPath string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		return nil, err
+	}
+	conn, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;`); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("configure sqlite pragmas: %w", err)
+	}
+	st := &Store{db: conn, path: dbPath}
+	if err := st.RunMigrations(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.db.Close()
+}
+
+func (s *Store) SchemaVersion() (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.currentSchemaVersionLocked()
+}
+
+func (s *Store) currentSchemaVersionLocked() (int, error) {
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS engine_schema_migrations (
+		version INTEGER PRIMARY KEY,
+		description TEXT NOT NULL,
+		applied_at REAL NOT NULL
+	);`); err != nil {
+		return 0, err
+	}
+	var v sql.NullInt64
+	if err := s.db.QueryRow(`SELECT MAX(version) FROM engine_schema_migrations`).Scan(&v); err != nil {
+		return 0, err
+	}
+	if !v.Valid {
+		return 0, nil
+	}
+	return int(v.Int64), nil
+}
+
+func (s *Store) createPreMigrationBackupLocked(fromVersion int) (string, error) {
+	info, err := os.Stat(s.path)
+	if err != nil || info.Size() == 0 {
+		return "", nil
+	}
+	// Flush WAL so backup file is self-contained
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`)
+	bakPath := fmt.Sprintf("%s.bak-v%d-%d", s.path, fromVersion, time.Now().Unix())
+	src, err := os.Open(s.path)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	dst, err := os.Create(bakPath)
+	if err != nil {
+		return "", err
+	}
+	defer dst.Close()
+	if _, err := io.Copy(dst, src); err != nil {
+		return "", err
+	}
+	return bakPath, nil
+}
+
+func (s *Store) columnExistsTx(tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(name, column) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func (s *Store) ensureColumnTx(tx *sql.Tx, table, column, alterDDL string) error {
+	exists, err := s.columnExistsTx(tx, table, column)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = tx.Exec(alterDDL)
+	return err
+}
+
+// RunMigrations applies ordered, transactional schema migrations (v1 -> v2 -> v3)
+// with automatic pre-migration backups and rollback on failure.
+func (s *Store) RunMigrations() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cur, err := s.currentSchemaVersionLocked()
+	if err != nil {
+		return err
+	}
+	if cur >= CurrentSchemaVersion {
+		return nil
+	}
+	if cur > 0 {
+		if _, err := s.createPreMigrationBackupLocked(cur); err != nil {
+			return fmt.Errorf("backup before migration v%d: %w", cur, err)
+		}
+	}
+
+	type migration struct {
+		version int
+		desc    string
+		apply   func(tx *sql.Tx) error
+	}
+	migrations := []migration{
+		{
+			version: 1,
+			desc:    "Baseline dir_index_entries and 3-center tables",
+			apply: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS dir_index_entries (
+						site_id TEXT NOT NULL,
+						dir_path TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						name TEXT NOT NULL,
+						is_dir INTEGER NOT NULL,
+						size INTEGER NOT NULL,
+						modified REAL,
+						created REAL,
+						sign TEXT NOT NULL DEFAULT '',
+						thumb TEXT NOT NULL DEFAULT '',
+						file_type INTEGER NOT NULL DEFAULT 0,
+						provider TEXT,
+						can_write INTEGER NOT NULL DEFAULT 1,
+						PRIMARY KEY(site_id, remote_path)
+					);
+					CREATE INDEX IF NOT EXISTS idx_dir_entries_parent
+						ON dir_index_entries(site_id, dir_path, is_dir DESC, name COLLATE NOCASE ASC);
+					CREATE INDEX IF NOT EXISTS idx_dir_entries_name
+						ON dir_index_entries(site_id, name COLLATE NOCASE);
+					CREATE TABLE IF NOT EXISTS library_scopes (
+						scope_id TEXT PRIMARY KEY,
+						site_id TEXT NOT NULL,
+						root_path TEXT NOT NULL,
+						kind TEXT NOT NULL,
+						scrape_provider TEXT NOT NULL DEFAULT 'tmdb',
+						writeback_nfo INTEGER NOT NULL DEFAULT 1,
+						label TEXT NOT NULL DEFAULT '',
+						created_at REAL NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS media_enrichment (
+						site_id TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						kind TEXT NOT NULL,
+						title TEXT NOT NULL,
+						original_title TEXT NOT NULL DEFAULT '',
+						year INTEGER,
+						overview TEXT NOT NULL DEFAULT '',
+						rating REAL,
+						tmdb_id INTEGER,
+						bangumi_id INTEGER,
+						season_num INTEGER,
+						episode_num INTEGER,
+						poster_url TEXT NOT NULL DEFAULT '',
+						backdrop_url TEXT NOT NULL DEFAULT '',
+						genres TEXT NOT NULL DEFAULT '',
+						cast_json TEXT NOT NULL DEFAULT '[]',
+						source TEXT NOT NULL DEFAULT 'local',
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(site_id, remote_path)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS asset_tags (
+						site_id TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						kind TEXT NOT NULL,
+						title TEXT NOT NULL DEFAULT '',
+						artist TEXT NOT NULL DEFAULT '',
+						album TEXT NOT NULL DEFAULT '',
+						track_num INTEGER,
+						duration_sec REAL,
+						cover_ref TEXT NOT NULL DEFAULT '',
+						extra_json TEXT NOT NULL DEFAULT '{}',
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(site_id, remote_path)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS playback_progress (
+						site_id TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						kind TEXT NOT NULL,
+						position_sec REAL NOT NULL DEFAULT 0,
+						duration_sec REAL NOT NULL DEFAULT 0,
+						cfi_or_page TEXT NOT NULL DEFAULT '',
+						bookmarks_json TEXT NOT NULL DEFAULT '[]',
+						subtitle_pref TEXT NOT NULL DEFAULT '',
+						audio_pref TEXT NOT NULL DEFAULT '',
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(site_id, remote_path)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS book_highlights (
+						id TEXT PRIMARY KEY,
+						site_id TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						cfi TEXT NOT NULL,
+						color TEXT NOT NULL DEFAULT 'yellow',
+						quote TEXT NOT NULL DEFAULT '',
+						note TEXT NOT NULL DEFAULT '',
+						chapter TEXT NOT NULL DEFAULT '',
+						created_at REAL NOT NULL
+					);
+					CREATE INDEX IF NOT EXISTS idx_book_highlights_file
+						ON book_highlights(site_id, remote_path, created_at DESC);
+				`)
+				return err
+			},
+		},
+		{
+			version: 2,
+			desc:    "Add manual_locked, device_id, highlight tombstones, stable_id via safe ALTER TABLE",
+			apply: func(tx *sql.Tx) error {
+				if err := s.ensureColumnTx(tx, "dir_index_entries", "stable_id",
+					`ALTER TABLE dir_index_entries ADD COLUMN stable_id TEXT NOT NULL DEFAULT '';`); err != nil {
+					return err
+				}
+				if err := s.ensureColumnTx(tx, "media_enrichment", "manual_locked",
+					`ALTER TABLE media_enrichment ADD COLUMN manual_locked INTEGER NOT NULL DEFAULT 0;`); err != nil {
+					return err
+				}
+				if err := s.ensureColumnTx(tx, "playback_progress", "device_id",
+					`ALTER TABLE playback_progress ADD COLUMN device_id TEXT NOT NULL DEFAULT '';`); err != nil {
+					return err
+				}
+				if err := s.ensureColumnTx(tx, "book_highlights", "deleted",
+					`ALTER TABLE book_highlights ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;`); err != nil {
+					return err
+				}
+				if err := s.ensureColumnTx(tx, "book_highlights", "updated_at",
+					`ALTER TABLE book_highlights ADD COLUMN updated_at REAL NOT NULL DEFAULT 0;`); err != nil {
+					return err
+				}
+				return nil
+			},
+		},
+		{
+			version: 3,
+			desc:    "Add serverless .glass/ cloud metadata sync outbox, peers, config, playlists & favorites",
+			apply: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS favorites (
+						site_id TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						deleted INTEGER NOT NULL DEFAULT 0,
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(site_id, remote_path)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS music_playlists (
+						playlist_id TEXT PRIMARY KEY,
+						site_id TEXT NOT NULL,
+						name TEXT NOT NULL,
+						tracks_json TEXT NOT NULL DEFAULT '[]',
+						deleted INTEGER NOT NULL DEFAULT 0,
+						updated_at REAL NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS sync_outbox (
+						seq INTEGER PRIMARY KEY AUTOINCREMENT,
+						entity_type TEXT NOT NULL,
+						entity_key TEXT NOT NULL,
+						payload TEXT NOT NULL,
+						deleted INTEGER NOT NULL DEFAULT 0,
+						device_id TEXT NOT NULL,
+						updated_at REAL NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS sync_peers (
+						device_id TEXT PRIMARY KEY,
+						last_pulled_seq INTEGER NOT NULL DEFAULT 0,
+						last_seen_at REAL NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS sync_config (
+						id INTEGER PRIMARY KEY CHECK(id = 1),
+						enabled INTEGER NOT NULL DEFAULT 0,
+						device_id TEXT NOT NULL,
+						cloud_root TEXT NOT NULL DEFAULT '/.glass',
+						scopes_json TEXT NOT NULL DEFAULT '{"media_index":true,"photo_index":true,"thumbnails":true,"playback_progress":true,"music_playlists":true,"favorites":true,"book_progress_and_notes":true}',
+						last_pushed_seq INTEGER NOT NULL DEFAULT 0,
+						updated_at REAL NOT NULL
+					);
+					CREATE INDEX IF NOT EXISTS idx_dir_entries_site_remote
+						ON dir_index_entries(site_id, is_dir, remote_path);
+				`)
+				return err
+			},
+		},
+	}
+
+	for _, m := range migrations {
+		if m.version <= cur {
+			continue
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return fmt.Errorf("begin migration v%d: %w", m.version, err)
+		}
+		if err := m.apply(tx); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("apply migration v%d (%s) rolled back: %w", m.version, m.desc, err)
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO engine_schema_migrations(version, description, applied_at) VALUES (?, ?, ?)`,
+			m.version, m.desc, float64(time.Now().Unix()),
+		); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("record migration v%d rolled back: %w", m.version, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit migration v%d: %w", m.version, err)
+		}
+	}
+	return nil
+}
+
+// ImportFromLegacyDatabaseReadOnly safely imports existing rows from an older `metadata.db`
+// in READ-ONLY mode without ever modifying or locking the legacy database for writes.
+func (s *Store) ImportFromLegacyDatabaseReadOnly(ctx context.Context, legacyPath string) (int, error) {
+	if _, err := os.Stat(legacyPath); err != nil {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	legacyConn, err := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyPath)+"?mode=ro")
+	if err != nil {
+		return 0, err
+	}
+	defer legacyConn.Close()
+
+	imported := 0
+	rows, err := legacyConn.QueryContext(ctx, `
+		SELECT site_id, dir_path, remote_path, name, is_dir, size, COALESCE(modified,0),
+		       COALESCE(sign,''), COALESCE(thumb,''), COALESCE(file_type,0), COALESCE(provider,''), COALESCE(can_write,1)
+		FROM dir_index_entries`)
+	if err == nil {
+		defer rows.Close()
+		tx, txErr := s.db.BeginTx(ctx, nil)
+		if txErr != nil {
+			return 0, txErr
+		}
+		stmt, _ := tx.PrepareContext(ctx, `
+			INSERT OR IGNORE INTO dir_index_entries
+			(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		for rows.Next() {
+			var sid, dp, rp, nm, sg, th, prov string
+			var isDir, ft, cw int
+			var sz int64
+			var mod float64
+			if err := rows.Scan(&sid, &dp, &rp, &nm, &isDir, &sz, &mod, &sg, &th, &ft, &prov, &cw); err != nil {
+				continue
+			}
+			stableID := ComputeStableFileID(rp, sz, fmt.Sprintf("%.0f", mod))
+			if stmt != nil {
+				if res, e := stmt.ExecContext(ctx, sid, NormalizePath(dp), NormalizePath(rp), nm, isDir, sz, mod, mod, sg, th, ft, prov, cw, stableID); e == nil {
+					if n, _ := res.RowsAffected(); n > 0 {
+						imported++
+					}
+				}
+			}
+		}
+		if stmt != nil {
+			_ = stmt.Close()
+		}
+		_ = tx.Commit()
+	}
+	return imported, nil
+}
+
 func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -258,8 +560,8 @@ func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) err
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR REPLACE INTO dir_index_entries
-		(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -273,9 +575,13 @@ func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) err
 		if f.CanWrite {
 			canWrite = 1
 		}
+		sid := f.StableID
+		if sid == "" {
+			sid = ComputeStableFileID(f.RemotePath, f.Size, fmt.Sprintf("%.0f", f.Modified))
+		}
 		if _, err := stmt.ExecContext(ctx,
 			f.SiteID, NormalizePath(f.DirPath), NormalizePath(f.RemotePath), f.Name,
-			isDir, f.Size, f.Modified, f.Modified, f.Sign, f.Thumb, f.FileType, f.Provider, canWrite,
+			isDir, f.Size, f.Modified, f.Modified, f.Sign, f.Thumb, f.FileType, f.Provider, canWrite, sid,
 		); err != nil {
 			return err
 		}
@@ -283,21 +589,24 @@ func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) err
 	return tx.Commit()
 }
 
-// QueryIndexedByExtensions filters directly in SQL BEFORE LIMIT using the canonical `dir_path` column.
-func (s *Store) QueryIndexedByExtensions(ctx context.Context, siteID, prefix string, exts []string, limit int) ([]IndexedFile, error) {
+// QueryIndexedPaged executes full keyset cursor pagination + exact TotalCount — ZERO silent truncation!
+func (s *Store) QueryIndexedPaged(ctx context.Context, siteID, prefix string, exts []string, afterPath string, limit int) (PagedFiles, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	if limit <= 0 {
-		limit = 3000
+		limit = 200
+	}
+	if limit > 1000 {
+		limit = 1000
 	}
 	norm := NormalizePath(prefix)
-	where := []string{"site_id = ?", "is_dir = 0"}
-	args := []any{siteID}
+	baseWhere := []string{"site_id = ?", "is_dir = 0"}
+	baseArgs := []any{siteID}
 
 	if norm != "/" {
-		where = append(where, "(remote_path = ? OR remote_path LIKE ?)")
-		args = append(args, norm, norm+"/%")
+		baseWhere = append(baseWhere, "(remote_path = ? OR remote_path LIKE ?)")
+		baseArgs = append(baseArgs, norm, norm+"/%")
 	}
 
 	var extClauses []string
@@ -307,40 +616,71 @@ func (s *Store) QueryIndexedByExtensions(ctx context.Context, siteID, prefix str
 			continue
 		}
 		extClauses = append(extClauses, "LOWER(name) LIKE ?")
-		args = append(args, "%."+e)
+		baseArgs = append(baseArgs, "%."+e)
 	}
 	if len(extClauses) > 0 {
-		where = append(where, "("+strings.Join(extClauses, " OR ")+")")
+		baseWhere = append(baseWhere, "("+strings.Join(extClauses, " OR ")+")")
 	}
-	args = append(args, limit)
+
+	var totalCount int
+	countQ := fmt.Sprintf(`SELECT COUNT(*) FROM dir_index_entries WHERE %s`, strings.Join(baseWhere, " AND "))
+	if err := s.db.QueryRowContext(ctx, countQ, baseArgs...).Scan(&totalCount); err != nil {
+		return PagedFiles{}, err
+	}
+
+	pageWhere := append([]string{}, baseWhere...)
+	pageArgs := append([]any{}, baseArgs...)
+	if strings.TrimSpace(afterPath) != "" {
+		pageWhere = append(pageWhere, "remote_path > ?")
+		pageArgs = append(pageArgs, NormalizePath(afterPath))
+	}
+	// Fetch limit+1 rows to determine exact HasMore cleanly
+	pageArgs = append(pageArgs, limit+1)
 
 	q := fmt.Sprintf(`
 		SELECT site_id, dir_path, remote_path, name, is_dir, size, COALESCE(modified,0),
-		       sign, thumb, file_type, COALESCE(provider,''), can_write
+		       sign, thumb, file_type, COALESCE(provider,''), can_write, COALESCE(stable_id,'')
 		FROM dir_index_entries
 		WHERE %s
 		ORDER BY remote_path ASC
-		LIMIT ?`, strings.Join(where, " AND "))
+		LIMIT ?`, strings.Join(pageWhere, " AND "))
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.db.QueryContext(ctx, q, pageArgs...)
 	if err != nil {
-		return nil, err
+		return PagedFiles{}, err
 	}
 	defer rows.Close()
 
-	var out []IndexedFile
+	items := make([]IndexedFile, 0, limit)
 	for rows.Next() {
 		var f IndexedFile
 		var isDir, canWrite int
 		if err := rows.Scan(&f.SiteID, &f.DirPath, &f.RemotePath, &f.Name, &isDir, &f.Size,
-			&f.Modified, &f.Sign, &f.Thumb, &f.FileType, &f.Provider, &canWrite); err != nil {
-			return nil, err
+			&f.Modified, &f.Sign, &f.Thumb, &f.FileType, &f.Provider, &canWrite, &f.StableID); err != nil {
+			return PagedFiles{}, err
 		}
 		f.IsDir = isDir != 0
 		f.CanWrite = canWrite != 0
-		out = append(out, f)
+		items = append(items, f)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return PagedFiles{}, err
+	}
+
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	nextCursor := ""
+	if hasMore && len(items) > 0 {
+		nextCursor = items[len(items)-1].RemotePath
+	}
+	return PagedFiles{
+		Items:      items,
+		TotalCount: totalCount,
+		HasMore:    hasMore,
+		NextCursor: nextCursor,
+	}, nil
 }
 
 func (s *Store) UpsertScope(ctx context.Context, sc LibraryScope) error {
@@ -413,94 +753,18 @@ func (s *Store) UpsertEnrichment(ctx context.Context, row MediaEnrichment) error
 	if row.CastJSON == "" {
 		row.CastJSON = "[]"
 	}
+	locked := 0
+	if row.ManualLocked {
+		locked = 1
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT OR REPLACE INTO media_enrichment
 		(site_id, remote_path, kind, title, original_title, year, overview, rating,
-		 tmdb_id, bangumi_id, season_num, episode_num, poster_url, backdrop_url, genres, cast_json, source, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 tmdb_id, bangumi_id, season_num, episode_num, poster_url, backdrop_url, genres, cast_json, source, manual_locked, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.SiteID, NormalizePath(row.RemotePath), row.Kind, row.Title, row.OriginalTitle, row.Year,
 		row.Overview, row.Rating, row.TmdbID, row.BangumiID, row.SeasonNum, row.EpisodeNum,
-		row.PosterURL, row.BackdropURL, row.Genres, row.CastJSON, row.Source, row.UpdatedAt)
-	return err
-}
-
-func (s *Store) UpsertProgress(ctx context.Context, p PlaybackProgress) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if p.UpdatedAt == 0 {
-		p.UpdatedAt = float64(time.Now().Unix())
-	}
-	if p.BookmarksJSON == "" {
-		p.BookmarksJSON = "[]"
-	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO playback_progress
-		(site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.SiteID, NormalizePath(p.RemotePath), p.Kind, p.PositionSec, p.DurationSec,
-		p.CfiOrPage, p.BookmarksJSON, p.SubtitlePref, p.AudioPref, p.UpdatedAt)
-	return err
-}
-
-func (s *Store) GetProgress(ctx context.Context, siteID, remotePath string) (*PlaybackProgress, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var p PlaybackProgress
-	err := s.db.QueryRowContext(ctx, `
-		SELECT site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, updated_at
-		FROM playback_progress WHERE site_id = ? AND remote_path = ?`,
-		siteID, NormalizePath(remotePath)).Scan(
-		&p.SiteID, &p.RemotePath, &p.Kind, &p.PositionSec, &p.DurationSec,
-		&p.CfiOrPage, &p.BookmarksJSON, &p.SubtitlePref, &p.AudioPref, &p.UpdatedAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return &p, err
-}
-
-func (s *Store) UpsertHighlight(ctx context.Context, h BookHighlight) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if h.CreatedAt == 0 {
-		h.CreatedAt = float64(time.Now().Unix())
-	}
-	if h.Color == "" {
-		h.Color = "yellow"
-	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO book_highlights
-		(id, site_id, remote_path, cfi, color, quote, note, chapter, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		h.ID, h.SiteID, NormalizePath(h.RemotePath), h.CFI, h.Color, h.Quote, h.Note, h.Chapter, h.CreatedAt)
-	return err
-}
-
-func (s *Store) ListHighlights(ctx context.Context, siteID, remotePath string) ([]BookHighlight, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, site_id, remote_path, cfi, color, quote, note, chapter, created_at
-		FROM book_highlights WHERE site_id = ? AND remote_path = ? ORDER BY created_at DESC`,
-		siteID, NormalizePath(remotePath))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []BookHighlight
-	for rows.Next() {
-		var h BookHighlight
-		if err := rows.Scan(&h.ID, &h.SiteID, &h.RemotePath, &h.CFI, &h.Color, &h.Quote, &h.Note, &h.Chapter, &h.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) DeleteHighlight(ctx context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM book_highlights WHERE id = ?", id)
+		row.PosterURL, row.BackdropURL, row.Genres, row.CastJSON, row.Source, locked, row.UpdatedAt)
 	return err
 }
 
@@ -509,7 +773,7 @@ func (s *Store) ListEnrichments(ctx context.Context, siteID string) (map[string]
 	defer s.mu.RUnlock()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT site_id, remote_path, kind, title, original_title, year, overview, rating,
-		       tmdb_id, bangumi_id, season_num, episode_num, poster_url, backdrop_url, genres, cast_json, source, updated_at
+		       tmdb_id, bangumi_id, season_num, episode_num, poster_url, backdrop_url, genres, cast_json, source, manual_locked, updated_at
 		FROM media_enrichment WHERE site_id = ?`, siteID)
 	if err != nil {
 		return nil, err
@@ -518,11 +782,13 @@ func (s *Store) ListEnrichments(ctx context.Context, siteID string) (map[string]
 	out := map[string]MediaEnrichment{}
 	for rows.Next() {
 		var m MediaEnrichment
+		var locked int
 		if err := rows.Scan(&m.SiteID, &m.RemotePath, &m.Kind, &m.Title, &m.OriginalTitle, &m.Year,
 			&m.Overview, &m.Rating, &m.TmdbID, &m.BangumiID, &m.SeasonNum, &m.EpisodeNum,
-			&m.PosterURL, &m.BackdropURL, &m.Genres, &m.CastJSON, &m.Source, &m.UpdatedAt); err != nil {
+			&m.PosterURL, &m.BackdropURL, &m.Genres, &m.CastJSON, &m.Source, &locked, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
+		m.ManualLocked = locked != 0
 		out[m.RemotePath] = m
 	}
 	return out, rows.Err()
@@ -568,14 +834,48 @@ func (s *Store) ListAssetTags(ctx context.Context, siteID, kind string) (map[str
 	return out, rows.Err()
 }
 
+func (s *Store) UpsertProgress(ctx context.Context, p PlaybackProgress) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.UpdatedAt == 0 {
+		p.UpdatedAt = float64(time.Now().Unix())
+	}
+	if p.BookmarksJSON == "" {
+		p.BookmarksJSON = "[]"
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO playback_progress
+		(site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, device_id, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.SiteID, NormalizePath(p.RemotePath), p.Kind, p.PositionSec, p.DurationSec,
+		p.CfiOrPage, p.BookmarksJSON, p.SubtitlePref, p.AudioPref, p.DeviceID, p.UpdatedAt)
+	return err
+}
+
+func (s *Store) GetProgress(ctx context.Context, siteID, remotePath string) (*PlaybackProgress, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var p PlaybackProgress
+	err := s.db.QueryRowContext(ctx, `
+		SELECT site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, device_id, updated_at
+		FROM playback_progress WHERE site_id = ? AND remote_path = ?`,
+		siteID, NormalizePath(remotePath)).Scan(
+		&p.SiteID, &p.RemotePath, &p.Kind, &p.PositionSec, &p.DurationSec,
+		&p.CfiOrPage, &p.BookmarksJSON, &p.SubtitlePref, &p.AudioPref, &p.DeviceID, &p.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return &p, err
+}
+
 func (s *Store) ListRecentProgress(ctx context.Context, siteID, kind string, limit int) ([]PlaybackProgress, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if limit <= 0 {
-		limit = 100
+		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, updated_at
+		SELECT site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, device_id, updated_at
 		FROM playback_progress WHERE site_id = ? AND kind = ? ORDER BY updated_at DESC LIMIT ?`, siteID, kind, limit)
 	if err != nil {
 		return nil, err
@@ -585,10 +885,133 @@ func (s *Store) ListRecentProgress(ctx context.Context, siteID, kind string, lim
 	for rows.Next() {
 		var p PlaybackProgress
 		if err := rows.Scan(&p.SiteID, &p.RemotePath, &p.Kind, &p.PositionSec, &p.DurationSec,
-			&p.CfiOrPage, &p.BookmarksJSON, &p.SubtitlePref, &p.AudioPref, &p.UpdatedAt); err != nil {
+			&p.CfiOrPage, &p.BookmarksJSON, &p.SubtitlePref, &p.AudioPref, &p.DeviceID, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) UpsertHighlight(ctx context.Context, h BookHighlight) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := float64(time.Now().Unix())
+	if h.CreatedAt == 0 {
+		h.CreatedAt = now
+	}
+	if h.UpdatedAt == 0 {
+		h.UpdatedAt = now
+	}
+	if h.Color == "" {
+		h.Color = "yellow"
+	}
+	del := 0
+	if h.Deleted {
+		del = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO book_highlights
+		(id, site_id, remote_path, cfi, color, quote, note, chapter, deleted, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		h.ID, h.SiteID, NormalizePath(h.RemotePath), h.CFI, h.Color, h.Quote, h.Note, h.Chapter, del, h.CreatedAt, h.UpdatedAt)
+	return err
+}
+
+func (s *Store) ListHighlights(ctx context.Context, siteID, remotePath string) ([]BookHighlight, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, site_id, remote_path, cfi, color, quote, note, chapter, deleted, created_at, updated_at
+		FROM book_highlights WHERE site_id = ? AND remote_path = ? AND deleted = 0 ORDER BY created_at DESC`,
+		siteID, NormalizePath(remotePath))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BookHighlight
+	for rows.Next() {
+		var h BookHighlight
+		var del int
+		if err := rows.Scan(&h.ID, &h.SiteID, &h.RemotePath, &h.CFI, &h.Color, &h.Quote, &h.Note, &h.Chapter, &del, &h.CreatedAt, &h.UpdatedAt); err != nil {
+			return nil, err
+		}
+		h.Deleted = del != 0
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteHighlight(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Tombstone soft-delete so cross-device .glass/ sync propagates deletions cleanly!
+	_, err := s.db.ExecContext(ctx, "UPDATE book_highlights SET deleted = 1, updated_at = ? WHERE id = ?", float64(time.Now().Unix()), id)
+	return err
+}
+
+func (s *Store) AppendSyncOutbox(ctx context.Context, row SyncOutboxRow) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if row.UpdatedAt == 0 {
+		row.UpdatedAt = float64(time.Now().Unix())
+	}
+	del := 0
+	if row.Deleted {
+		del = 1
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO sync_outbox(entity_type, entity_key, payload, deleted, device_id, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		row.EntityType, row.EntityKey, row.Payload, del, row.DeviceID, row.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) ReadSyncOutboxSince(ctx context.Context, afterSeq int64, limit int) ([]SyncOutboxRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT seq, entity_type, entity_key, payload, deleted, device_id, updated_at
+		FROM sync_outbox WHERE seq > ? ORDER BY seq ASC LIMIT ?`, afterSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SyncOutboxRow
+	for rows.Next() {
+		var r SyncOutboxRow
+		var del int
+		if err := rows.Scan(&r.Seq, &r.EntityType, &r.EntityKey, &r.Payload, &del, &r.DeviceID, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.Deleted = del != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetPeerSeq(ctx context.Context, deviceID string) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT last_pulled_seq FROM sync_peers WHERE device_id = ?`, deviceID).Scan(&seq)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return seq, err
+}
+
+func (s *Store) SetPeerSeq(ctx context.Context, deviceID string, seq int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO sync_peers(device_id, last_pulled_seq, last_seen_at)
+		VALUES (?, ?, ?)`, deviceID, seq, float64(time.Now().Unix()))
+	return err
 }

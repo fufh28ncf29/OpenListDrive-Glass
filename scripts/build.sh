@@ -107,6 +107,9 @@ fi
 if [[ -x "$APP_BUNDLE/Contents/Resources/Binaries/rclone" ]]; then
   codesign "${SIGN_OPTS[@]}" "$APP_BUNDLE/Contents/Resources/Binaries/rclone"
 fi
+if [[ -x "$APP_BUNDLE/Contents/Resources/Binaries/glass-engine" ]]; then
+  codesign "${SIGN_OPTS[@]}" "$APP_BUNDLE/Contents/Resources/Binaries/glass-engine"
+fi
 
 codesign "${SIGN_OPTS[@]}" --entitlements "$APP_ENTITLEMENTS" "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
@@ -122,12 +125,25 @@ trap 'rm -rf "$DMG_STAGING"' EXIT
 cp -R "$APP_BUNDLE" "$DMG_STAGING/"
 ln -s /Applications "$DMG_STAGING/Applications"
 
-hdiutil create \
-  -volname "OpenList Drive" \
-  -srcfolder "$DMG_STAGING" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH"
+DMG_CREATED=0
+for attempt in 1 2 3 4 5; do
+  rm -f "$DMG_PATH"
+  if hdiutil create \
+    -volname "OpenList Drive" \
+    -srcfolder "$DMG_STAGING" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH"; then
+    DMG_CREATED=1
+    break
+  fi
+  echo "hdiutil create attempt $attempt failed (likely runner Spotlight lock); retrying in 8s..."
+  sleep 8
+done
+if [[ "$DMG_CREATED" != "1" ]]; then
+  echo "ERROR: hdiutil create failed after 5 attempts." >&2
+  exit 1
+fi
 
 echo ""
 echo "BUILD SUCCEEDED!"

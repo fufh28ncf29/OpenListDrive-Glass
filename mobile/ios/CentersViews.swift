@@ -270,40 +270,66 @@ struct MobileMusicCenterView: View {
                 .padding(.horizontal)
 
                 if tab == 1 {
-                    ScrollView {
-                        VStack(spacing: 14) {
-                            Toggle("LRCLIB 在线同步歌词自动补齐", isOn: $audio.lrclibAutoFetchEnabled).padding(.horizontal)
-                            Text(audio.currentEntry?.title ?? "请先从歌曲列表点一首歌").font(.title3.bold())
-                            Text(audio.lyricSourceLabel).font(.caption).foregroundStyle(.secondary)
-                            ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
-                                Button { audio.seek(to: Double(line.timeMs) / 1000.0) } label: {
-                                    Text(line.text)
-                                        .font(idx == audio.activeLyricIndex ? .title3.bold() : .body)
-                                        .foregroundStyle(idx == audio.activeLyricIndex ? .primary : .secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain)
-                            }
-                        }.padding().padding(.bottom, 100)
-                    }
+                    lyricsView
                 } else {
-                    List(songs, id: \.id) { item in
-                        Button {
-                            audio.playFromFolder(drive: drive, folderPath: item.folder, entries: songs, startEntry: item)
-                            tab = 1
-                        } label: {
-                            HStack {
-                                Image(systemName: "music.note").foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading) {
-                                    Text((item.name as NSString).deletingPathExtension).font(.subheadline.weight(.medium)).lineLimit(1)
-                                    Text(item.folder).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                        }
-                    }
+                    songsListView
                 }
             }
             .navigationTitle("音乐中心")
             .task { songs = await scanFolderMedia(drive: drive, roots: ["/"], exts: audioExts) }
+        }
+    }
+
+    @ViewBuilder
+    private var lyricsView: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                Toggle("LRCLIB 在线同步歌词自动补齐", isOn: $audio.lrclibAutoFetchEnabled)
+                    .padding(.horizontal)
+                Text(audio.currentEntry?.title ?? "请先从歌曲列表点一首歌")
+                    .font(.title3.bold())
+                Text(audio.lyricSourceLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
+                    let isActive = idx == audio.activeLyricIndex
+                    Button {
+                        audio.seek(to: Double(line.timeMs) / 1000.0)
+                    } label: {
+                        Text(line.text)
+                            .font(isActive ? .title3.bold() : .body)
+                            .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+            .padding(.bottom, 100)
+        }
+    }
+
+    @ViewBuilder
+    private var songsListView: some View {
+        List(songs, id: \.id) { item in
+            Button {
+                audio.playFromFolder(drive: drive, folderPath: item.folder, entries: songs, startEntry: item)
+                tab = 1
+            } label: {
+                HStack {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading) {
+                        Text((item.name as NSString).deletingPathExtension)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                        Text(item.folder)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
         }
     }
 }

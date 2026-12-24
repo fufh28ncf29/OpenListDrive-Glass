@@ -333,82 +333,148 @@ struct MacMusicCenterView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            HStack {
-                Image(systemName: "music.note.list").font(.title2).foregroundStyle(Color.accentColor)
-                Text("音乐中心").font(.title2.weight(.bold))
-                Text("\(songs.count) 首歌曲").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
-                Spacer()
-                Toggle("LRCLIB 在线同步歌词", isOn: Binding(get: { audio.lrclibAutoFetchEnabled }, set: { audio.lrclibAutoFetchEnabled = $0 })).toggleStyle(.switch)
-                Picker("", selection: $tab) {
-                    Text("✨ 沉浸歌词").tag(0); Text("全部歌曲").tag(1); Text("📁 文件夹").tag(2)
-                }.pickerStyle(.segmented).frame(width: 270)
-                TextField("搜索歌曲…", text: $search).textFieldStyle(.roundedBorder).frame(width: 180)
-            }
-
+            headerBar
             if tab == 0 {
-                HStack(spacing: 28) {
-                    VStack(spacing: 14) {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(LinearGradient(colors: [.accentColor.opacity(0.6), .purple.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 240, height: 240)
-                            .overlay(Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.85)))
-                        Text(audio.currentEntry?.title ?? "从「全部歌曲」点选一首开始播放").font(.title3.weight(.bold)).lineLimit(2)
-                        Text(audio.lyricSourceLabel.isEmpty ? "支持本地 .lrc + LRCLIB 自动匹配" : audio.lyricSourceLabel).font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 16) {
-                            Button { audio.previous() } label: { Image(systemName: "backward.fill").font(.title3) }.buttonStyle(.bordered)
-                            Button { audio.togglePlayPause() } label: { Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill").font(.title2) }.buttonStyle(.borderedProminent)
-                            Button { audio.next(userInitiated: true) } label: { Image(systemName: "forward.fill").font(.title3) }.buttonStyle(.bordered)
-                        }
-                    }.frame(width: 300)
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if audio.lyrics.isEmpty {
-                                Text("暂无同步歌词（播放歌曲后自动读取同目录 .lrc 或请求 LRCLIB）").foregroundStyle(.secondary).padding(.top, 40)
-                            } else {
-                                ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
-                                    Button { audio.seek(to: Double(line.timeMs) / 1000.0) } label: {
-                                        Text(line.text)
-                                            .font(idx == audio.activeLyricIndex ? .title2.weight(.bold) : .title3)
-                                            .foregroundStyle(idx == audio.activeLyricIndex ? .primary : .secondary.opacity(0.65))
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }.padding(16)
-                    }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                immersiveStage
             } else {
-                List(filtered) { item in
-                    HStack {
-                        Image(systemName: "music.note").foregroundStyle(Color.accentColor)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.medium))
-                            Text((item.path as NSString).deletingLastPathComponent).font(.caption2).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(Formatters.byteCount(item.size)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        audio.playFromFolder(coordinator: coordinator, items: filtered, startItem: item)
-                        tab = 0
-                    }
-                }
-                .scrollContentBackground(.hidden)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                songsListView
             }
         }
-        .padding(20).padding(.bottom, 86)
+        .padding(20)
+        .padding(.bottom, 86)
         .task {
-            guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: audioExts) {
-                songs = hits
-                if !audio.hasActiveTrack && !songs.isEmpty { tab = 1 }
+            await loadSongs()
+        }
+    }
+
+    @ViewBuilder
+    private var headerBar: some View {
+        HStack {
+            Image(systemName: "music.note.list")
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+            Text("音乐中心")
+                .font(.title2.weight(.bold))
+            Text("\(songs.count) 首歌曲")
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .liquidGlassCapsule(interactive: false)
+            Spacer()
+            Toggle("LRCLIB 在线同步歌词", isOn: Binding(
+                get: { audio.lrclibAutoFetchEnabled },
+                set: { audio.lrclibAutoFetchEnabled = $0 }
+            ))
+            .toggleStyle(.switch)
+            Picker("", selection: $tab) {
+                Text("✨ 沉浸歌词").tag(0)
+                Text("全部歌曲").tag(1)
+                Text("📁 文件夹").tag(2)
             }
+            .pickerStyle(.segmented)
+            .frame(width: 270)
+            TextField("搜索歌曲…", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 180)
+        }
+    }
+
+    @ViewBuilder
+    private var immersiveStage: some View {
+        HStack(spacing: 28) {
+            VStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(LinearGradient(colors: [.accentColor.opacity(0.6), .purple.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 240, height: 240)
+                    .overlay(Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.85)))
+                Text(audio.currentEntry?.title ?? "从「全部歌曲」点选一首开始播放")
+                    .font(.title3.weight(.bold))
+                    .lineLimit(2)
+                Text(audio.lyricSourceLabel.isEmpty ? "支持本地 .lrc + LRCLIB 自动匹配" : audio.lyricSourceLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 16) {
+                    Button { audio.previous() } label: { Image(systemName: "backward.fill").font(.title3) }
+                        .buttonStyle(.bordered)
+                    Button { audio.togglePlayPause() } label: { Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill").font(.title2) }
+                        .buttonStyle(.borderedProminent)
+                    Button { audio.next(userInitiated: true) } label: { Image(systemName: "forward.fill").font(.title3) }
+                        .buttonStyle(.bordered)
+                }
+            }
+            .frame(width: 300)
+
+            lyricsScrollView
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var lyricsScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if audio.lyrics.isEmpty {
+                    Text("暂无同步歌词（播放歌曲后自动读取同目录 .lrc 或请求 LRCLIB）")
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 40)
+                } else {
+                    ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
+                        lyricRowButton(index: idx, line: line)
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func lyricRowButton(index idx: Int, line: SharedCoreBridge.LyricLine) -> some View {
+        let isActive = idx == audio.activeLyricIndex
+        return Button {
+            audio.seek(to: Double(line.timeMs) / 1000.0)
+        } label: {
+            Text(line.text)
+                .font(isActive ? .title2.weight(.bold) : .title3)
+                .foregroundStyle(isActive ? Color.primary : Color.secondary.opacity(0.65))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var songsListView: some View {
+        List(filtered) { item in
+            HStack {
+                Image(systemName: "music.note")
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text((item.name as NSString).deletingPathExtension)
+                        .font(.callout.weight(.medium))
+                    Text((item.path as NSString).deletingLastPathComponent)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(Formatters.byteCount(item.size))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                audio.playFromFolder(coordinator: coordinator, items: filtered, startItem: item)
+                tab = 0
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func loadSongs() async {
+        guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
+        if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: audioExts) {
+            songs = hits
+            if !audio.hasActiveTrack && !songs.isEmpty { tab = 1 }
         }
     }
 }

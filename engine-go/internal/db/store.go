@@ -24,7 +24,7 @@ type Store struct {
 	path string
 }
 
-const CurrentSchemaVersion = 3
+const CurrentSchemaVersion = 4
 
 type IndexedFile struct {
 	SiteID     string  `json:"site_id"`
@@ -462,6 +462,31 @@ func (s *Store) RunMigrations() error {
 						ON dir_index_entries(site_id, is_dir, remote_path);
 				`)
 				return err
+			},
+		},
+		{
+			version: 4,
+			desc:    "Add NeoPlayer skip_configs and kind columns on favorites & playlists",
+			apply: func(tx *sql.Tx) error {
+				if _, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS skip_configs (
+						scope_key TEXT PRIMARY KEY,
+						intro_sec INTEGER NOT NULL DEFAULT 0,
+						outro_sec INTEGER NOT NULL DEFAULT 0,
+						updated_at REAL NOT NULL
+					);
+				`); err != nil {
+					return err
+				}
+				if err := s.ensureColumnTx(tx, "favorites", "kind",
+					`ALTER TABLE favorites ADD COLUMN kind TEXT NOT NULL DEFAULT 'video';`); err != nil {
+					return err
+				}
+				if err := s.ensureColumnTx(tx, "music_playlists", "kind",
+					`ALTER TABLE music_playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'music';`); err != nil {
+					return err
+				}
+				return nil
 			},
 		},
 	}
@@ -1011,5 +1036,200 @@ func (s *Store) SetPeerSeq(ctx context.Context, deviceID string, seq int64) erro
 	_, err := s.db.ExecContext(ctx, `
 		INSERT OR REPLACE INTO sync_peers(device_id, last_pulled_seq, last_seen_at)
 		VALUES (?, ?, ?)`, deviceID, seq, float64(time.Now().Unix()))
+	return err
+}
+
+// --- NeoPlayer & P1 unified persistence: Skip Intro/Outro, Favorites, Playlists ---
+
+type SkipConfigRow struct {
+	ScopeKey  string  `json:"scope_key"`
+	IntroSec  int     `json:"intro_sec"`
+	OutroSec  int     `json:"outro_sec"`
+	UpdatedAt float64 `json:"updated_at"`
+}
+
+func (s *Store) UpsertSkipConfig(ctx context.Context, cfg SkipConfigRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cfg.UpdatedAt == 0 {
+		cfg.UpdatedAt = float64(time.Now().Unix())
+	}
+	if cfg.IntroSec < 0 {
+		cfg.IntroSec = 0
+	}
+	if cfg.OutroSec < 0 {
+		cfg.OutroSec = 0
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO skip_configs(scope_key, intro_sec, outro_sec, updated_at)
+		VALUES (?, ?, ?, ?)`, NormalizePath(cfg.ScopeKey), cfg.IntroSec, cfg.OutroSec, cfg.UpdatedAt)
+	return err
+}
+
+func (s *Store) GetSkipConfig(ctx context.Context, scopeKey string) (*SkipConfigRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var row SkipConfigRow
+	err := s.db.QueryRowContext(ctx, `
+		SELECT scope_key, intro_sec, outro_sec, updated_at
+		FROM skip_configs WHERE scope_key = ?`, NormalizePath(scopeKey)).
+		Scan(&row.ScopeKey, &row.IntroSec, &row.OutroSec, &row.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return &row, err
+}
+
+func (s *Store) ListSkipConfigs(ctx context.Context) ([]SkipConfigRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT scope_key, intro_sec, outro_sec, updated_at
+		FROM skip_configs ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SkipConfigRow{}
+	for rows.Next() {
+		var r SkipConfigRow
+		if err := rows.Scan(&r.ScopeKey, &r.IntroSec, &r.OutroSec, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type FavoriteRow struct {
+	SiteID     string  `json:"site_id"`
+	RemotePath string  `json:"remote_path"`
+	Kind       string  `json:"kind"` // video | music | book | photo
+	Deleted    bool    `json:"deleted"`
+	UpdatedAt  float64 `json:"updated_at"`
+}
+
+func (s *Store) SetFavorite(ctx context.Context, fav FavoriteRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fav.UpdatedAt == 0 {
+		fav.UpdatedAt = float64(time.Now().Unix())
+	}
+	if strings.TrimSpace(fav.Kind) == "" {
+		fav.Kind = "video"
+	}
+	del := 0
+	if fav.Deleted {
+		del = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO favorites(site_id, remote_path, kind, deleted, updated_at)
+		VALUES (?, ?, ?, ?, ?)`, fav.SiteID, NormalizePath(fav.RemotePath), fav.Kind, del, fav.UpdatedAt)
+	return err
+}
+
+func (s *Store) ListFavorites(ctx context.Context, siteID, kind string) ([]FavoriteRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	where := []string{"deleted = 0"}
+	args := []any{}
+	if strings.TrimSpace(siteID) != "" {
+		where = append(where, "site_id = ?")
+		args = append(args, siteID)
+	}
+	if strings.TrimSpace(kind) != "" {
+		where = append(where, "kind = ?")
+		args = append(args, kind)
+	}
+	q := fmt.Sprintf(`SELECT site_id, remote_path, COALESCE(kind,'video'), deleted, updated_at
+		FROM favorites WHERE %s ORDER BY updated_at DESC`, strings.Join(where, " AND "))
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []FavoriteRow{}
+	for rows.Next() {
+		var r FavoriteRow
+		var del int
+		if err := rows.Scan(&r.SiteID, &r.RemotePath, &r.Kind, &del, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.Deleted = del != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type PlaylistRow struct {
+	PlaylistID string  `json:"playlist_id"`
+	SiteID     string  `json:"site_id"`
+	Name       string  `json:"name"`
+	Kind       string  `json:"kind"` // video | music
+	TracksJSON string  `json:"tracks_json"`
+	Deleted    bool    `json:"deleted"`
+	UpdatedAt  float64 `json:"updated_at"`
+}
+
+func (s *Store) UpsertPlaylist(ctx context.Context, pl PlaylistRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pl.UpdatedAt == 0 {
+		pl.UpdatedAt = float64(time.Now().Unix())
+	}
+	if strings.TrimSpace(pl.Kind) == "" {
+		pl.Kind = "music"
+	}
+	if strings.TrimSpace(pl.TracksJSON) == "" {
+		pl.TracksJSON = "[]"
+	}
+	del := 0
+	if pl.Deleted {
+		del = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO music_playlists(playlist_id, site_id, name, kind, tracks_json, deleted, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, pl.PlaylistID, pl.SiteID, pl.Name, pl.Kind, pl.TracksJSON, del, pl.UpdatedAt)
+	return err
+}
+
+func (s *Store) ListPlaylists(ctx context.Context, siteID, kind string) ([]PlaylistRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	where := []string{"deleted = 0"}
+	args := []any{}
+	if strings.TrimSpace(siteID) != "" {
+		where = append(where, "site_id = ?")
+		args = append(args, siteID)
+	}
+	if strings.TrimSpace(kind) != "" {
+		where = append(where, "kind = ?")
+		args = append(args, kind)
+	}
+	q := fmt.Sprintf(`SELECT playlist_id, site_id, name, COALESCE(kind,'music'), tracks_json, deleted, updated_at
+		FROM music_playlists WHERE %s ORDER BY updated_at DESC`, strings.Join(where, " AND "))
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PlaylistRow{}
+	for rows.Next() {
+		var r PlaylistRow
+		var del int
+		if err := rows.Scan(&r.PlaylistID, &r.SiteID, &r.Name, &r.Kind, &r.TracksJSON, &del, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.Deleted = del != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeletePlaylist(ctx context.Context, playlistID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE music_playlists SET deleted = 1, updated_at = ? WHERE playlist_id = ?`,
+		float64(time.Now().Unix()), playlistID)
 	return err
 }

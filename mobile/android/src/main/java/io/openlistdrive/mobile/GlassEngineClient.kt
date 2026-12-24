@@ -31,9 +31,77 @@ internal data class RenameApplyResultDto(
     val errors: List<String>
 )
 
+internal data class WyzieSubtitleDto(
+    val id: String,
+    val url: String,
+    val format: String,
+    val language: String,
+    val display: String,
+    val source: String
+)
+
+internal data class DanmakuEpisodeDto(
+    val animeId: Long,
+    val animeTitle: String,
+    val episodeId: Long,
+    val episodeTitle: String,
+    val type: String
+)
+
+internal data class DanmakuCommentDto(
+    val timeSec: Double,
+    val mode: Int,
+    val color: Int,
+    val text: String
+)
+
+internal data class SkipConfigDto(
+    val scopeKey: String,
+    val introSec: Int,
+    val outroSec: Int
+)
+
+/**
+ * Local zero-latency technical badge extraction mirroring engine-go `neoplayer.ExtractMediaBadges`
+ * (adapted from user's NeoPlayer 1.7.3 VideoCardUiConfig).
+ */
+internal fun extractNeoMediaBadges(fileName: String): List<String> {
+    val s = fileName.lowercase()
+    val pills = mutableListOf<String>()
+    when {
+        Regex("""\b(2160p|4k|uhd)\b""").containsMatchIn(s) -> pills += "4K"
+        Regex("""\b(1080[pi])\b""").containsMatchIn(s) -> pills += "1080p"
+        Regex("""\b(720p)\b""").containsMatchIn(s) -> pills += "720p"
+    }
+    when {
+        Regex("""\b(dv|dovi|dolby[ ._-]?vision)\b""").containsMatchIn(s) -> pills += "DV"
+        Regex("""\b(hdr10\+|hdr10plus)\b""").containsMatchIn(s) -> pills += "HDR10+"
+        Regex("""\b(hdr10|hdr)\b""").containsMatchIn(s) -> pills += "HDR10"
+        Regex("""\b(10bit|hi10p)\b""").containsMatchIn(s) -> pills += "10bit"
+    }
+    when {
+        Regex("""\b(av1)\b""").containsMatchIn(s) -> pills += "AV1"
+        Regex("""\b(hevc|x265|h\.?265)\b""").containsMatchIn(s) -> pills += "HEVC"
+        Regex("""\b(x264|h\.?264|avc)\b""").containsMatchIn(s) -> pills += "H.264"
+    }
+    when {
+        Regex("""\b(atmos)\b""").containsMatchIn(s) -> pills += "Atmos"
+        Regex("""\b(truehd)\b""").containsMatchIn(s) -> pills += "TrueHD"
+        Regex("""\b(dts-?hd|dts:x|dtsx)\b""").containsMatchIn(s) -> pills += "DTS-HD"
+        Regex("""\b(ddp5\.?1|eac3)\b""").containsMatchIn(s) -> pills += "DDP5.1"
+    }
+    when {
+        Regex("""\b(remux)\b""").containsMatchIn(s) -> pills += "REMUX"
+        Regex("""\b(blu-?ray|bdrip)\b""").containsMatchIn(s) -> pills += "BluRay"
+        Regex("""\b(web-?dl|webrip)\b""").containsMatchIn(s) -> pills += "WEB-DL"
+    }
+    return pills
+}
+
 /**
  * Thin Android client for the unified Go backend (`engine-go/mobile`).
- * Keeps media renaming, scraping, lyrics, and book-source logic in ONE single Go backend across all 4 platforms.
+ * Keeps media renaming, scraping, lyrics, Wyzie subtitles, DandanPlay danmaku,
+ * Skip Intro/Outro, Favorites, and book-source logic in ONE single Go backend across all 4 platforms.
  */
 internal object AndroidGlassEngineClient {
     @Volatile var port: Int = 0
@@ -53,14 +121,13 @@ internal object AndroidGlassEngineClient {
         return b
     }
 
+    private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
     fun fetchOnlineLyrics(artist: String, title: String, fileName: String): Pair<List<LrcLine>, String>? {
         val p = port
         if (p <= 0) return null
         return runCatching {
-            val url = "/v1/music/lyrics" +
-                "?artist=${URLEncoder.encode(artist, "UTF-8")}" +
-                "&title=${URLEncoder.encode(title, "UTF-8")}" +
-                "&filename=${URLEncoder.encode(fileName, "UTF-8")}&netease=1"
+            val url = "/v1/music/lyrics?artist=${enc(artist)}&title=${enc(title)}&filename=${enc(fileName)}&netease=1"
             http.newCall(reqBuilder(url).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val obj = JSONObject(resp.body?.string() ?: return@use null)
@@ -177,5 +244,143 @@ internal object AndroidGlassEngineClient {
                 errors = errs
             )
         }
+    }
+
+    fun searchWyzieSubtitles(query: String, season: Int = 0, episode: Int = 0, lang: String = "zh"): Result<List<WyzieSubtitleDto>> = runCatching {
+        check(port > 0) { "统一 Go 后端尚未就绪" }
+        val url = "/v1/cinema/subtitles/search?query=${enc(query)}&season=$season&episode=$episode&lang=${enc(lang)}"
+        http.newCall(reqBuilder(url).build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "字幕检索失败 (${resp.code})" }
+            val arr = JSONObject(raw).optJSONArray("subtitles") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(WyzieSubtitleDto(
+                        id = o.optString("id"),
+                        url = o.optString("url"),
+                        format = o.optString("format", "srt"),
+                        language = o.optString("language", lang),
+                        display = o.optString("display").ifBlank { o.optString("file_name", "字幕") },
+                        source = o.optString("source")
+                    ))
+                }
+            }
+        }
+    }
+
+    fun downloadSubtitleToCloud(
+        subtitleUrl: String,
+        videoRemotePath: String,
+        lang: String,
+        format: String,
+        openListUrl: String,
+        openListToken: String
+    ): Result<String> = runCatching {
+        check(port > 0) { "统一 Go 后端尚未就绪" }
+        val body = JSONObject()
+            .put("subtitle_url", subtitleUrl)
+            .put("video_remote_path", videoRemotePath)
+            .put("lang", lang)
+            .put("format", format)
+            .put("openlist_url", openListUrl)
+            .put("openlist_token", openListToken)
+            .toString().toRequestBody(jsonType)
+        http.newCall(reqBuilder("/v1/cinema/subtitles/download-to-cloud").post(body).build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "字幕写回云盘失败 (${resp.code}): $raw" }
+            JSONObject(raw).optString("saved_path", "已保存")
+        }
+    }
+
+    fun searchDanmakuEpisodes(anime: String, episode: String = ""): Result<List<DanmakuEpisodeDto>> = runCatching {
+        check(port > 0) { "统一 Go 后端尚未就绪" }
+        val url = "/v1/cinema/danmaku/search?anime=${enc(anime)}&episode=${enc(episode)}"
+        http.newCall(reqBuilder(url).build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "弹幕搜索失败 (${resp.code})" }
+            val arr = JSONObject(raw).optJSONArray("episodes") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(DanmakuEpisodeDto(
+                        animeId = o.optLong("anime_id"),
+                        animeTitle = o.optString("anime_title"),
+                        episodeId = o.optLong("episode_id"),
+                        episodeTitle = o.optString("episode_title"),
+                        type = o.optString("type")
+                    ))
+                }
+            }
+        }
+    }
+
+    fun fetchDanmakuComments(episodeId: Long): Result<List<DanmakuCommentDto>> = runCatching {
+        check(port > 0) { "统一 Go 后端尚未就绪" }
+        http.newCall(reqBuilder("/v1/cinema/danmaku/comments?episode_id=$episodeId").build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "弹幕拉取失败 (${resp.code})" }
+            val arr = JSONObject(raw).optJSONArray("comments") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(DanmakuCommentDto(
+                        timeSec = o.optDouble("time_sec", 0.0),
+                        mode = o.optInt("mode", 1),
+                        color = o.optInt("color", 0xFFFFFF),
+                        text = o.optString("text")
+                    ))
+                }
+            }
+        }
+    }
+
+    fun getSkipConfig(scopeKey: String): SkipConfigDto? {
+        if (port <= 0) return null
+        return runCatching {
+            http.newCall(reqBuilder("/v1/cinema/skip-config?scope_key=${enc(scopeKey)}").build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val o = JSONObject(resp.body?.string() ?: return@use null).optJSONObject("config") ?: return@use null
+                SkipConfigDto(o.optString("scope_key", scopeKey), o.optInt("intro_sec", 0), o.optInt("outro_sec", 0))
+            }
+        }.getOrNull()
+    }
+
+    fun saveSkipConfig(scopeKey: String, introSec: Int, outroSec: Int): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = JSONObject()
+                .put("scope_key", scopeKey)
+                .put("intro_sec", introSec)
+                .put("outro_sec", outroSec)
+                .toString().toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/cinema/skip-config").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    fun listFavorites(siteId: String, kind: String): Set<String> {
+        if (port <= 0) return emptySet()
+        return runCatching {
+            http.newCall(reqBuilder("/v1/favorites?site_id=${enc(siteId)}&kind=${enc(kind)}").build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptySet()
+                val arr = JSONObject(resp.body?.string() ?: return@use emptySet()).optJSONArray("favorites") ?: return@use emptySet()
+                buildSet {
+                    for (i in 0 until arr.length()) add(arr.getJSONObject(i).optString("remote_path"))
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun setFavorite(siteId: String, remotePath: String, kind: String, favorited: Boolean): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = JSONObject()
+                .put("site_id", siteId)
+                .put("remote_path", remotePath)
+                .put("kind", kind)
+                .put("deleted", !favorited)
+                .toString().toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/favorites").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
     }
 }

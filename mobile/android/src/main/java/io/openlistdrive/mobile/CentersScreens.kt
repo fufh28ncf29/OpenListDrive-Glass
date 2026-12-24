@@ -221,6 +221,17 @@ internal fun AndroidCinemaScreen(drive: Drive) {
     var showScraperSettings by remember { mutableStateOf(false) }
     var selectedDetailEntry by remember { mutableStateOf<Entry?>(null) }
 
+    // NeoPlayer 1.7.3 Favorites & Continue Watching state
+    var favorites by remember(drive.siteId) { mutableStateOf<Set<String>>(emptySet()) }
+    var recentProgress by remember(drive.siteId) { mutableStateOf<Map<String, VideoProgressRecord>>(emptyMap()) }
+    LaunchedEffect(drive.siteId, metaVersion) {
+        recentProgress = NeoProgressStore.listRecent(ctx, drive.siteId)
+        withContext(Dispatchers.IO) {
+            val favs = AndroidGlassEngineClient.listFavorites(drive.siteId, "video")
+            withContext(Dispatchers.Main) { favorites = favs }
+        }
+    }
+
     // Unified engine-go Auto-Rename preview dialog state
     var renamePreviewItems by remember { mutableStateOf<List<RenamePlanItemDto>?>(null) }
     var renameBusy by remember { mutableStateOf(false) }
@@ -308,8 +319,17 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         statusMsg = "刮削完成，已更新 $matched 部影视海报与元数据"
     }
 
-    val filtered = remember(entries, filter, metaVersion, scopes) {
-        entries.filter { filter == "all" || resolveKind(it) == filter }
+    val filtered = remember(entries, filter, metaVersion, scopes, favorites) {
+        when (filter) {
+            "all" -> entries
+            "favorites" -> entries.filter { it.path in favorites }
+            else -> entries.filter { resolveKind(it) == filter }
+        }
+    }
+    val continueWatching = remember(entries, recentProgress) {
+        entries.mapNotNull { e -> recentProgress[e.path]?.let { r -> if (r.posMs > 5_000L && r.fraction < 0.95f) e to r else null } }
+            .sortedByDescending { it.second.updatedAt }
+            .take(10)
     }
     val cinemaPortraits = remember(filtered, metaVersion, scopes) {
         filtered.filter { resolveKind(it) in setOf("movie", "tv", "anime") }
@@ -400,7 +420,7 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         }
 
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("all" to "全部", "movie" to "🎬 电影", "tv" to "📺 剧集", "anime" to "🌸 番剧", "video_personal" to "🎥 自摄").forEach { (k, label) ->
+            listOf("all" to "全部", "favorites" to "❤️ 收藏 (${favorites.size})", "movie" to "🎬 电影", "tv" to "📺 剧集", "anime" to "🌸 番剧", "video_personal" to "🎥 自摄").forEach { (k, label) ->
                 FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(label) })
             }
         }
@@ -440,7 +460,17 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                                     Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 }
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))))
-                                Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val heroBadges = remember(heroItem.name) { extractNeoMediaBadges(heroItem.name) }
+                                    if (heroBadges.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            heroBadges.take(4).forEach { pill ->
+                                                Surface(color = Color.White.copy(alpha = 0.22f), shape = RoundedCornerShape(6.dp)) {
+                                                    Text(pill, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                }
+                                            }
+                                        }
+                                    }
                                     Text(
                                         meta?.title?.ifBlank { MediaTitleParser.parse(heroItem.name).cleanTitle } ?: MediaTitleParser.parse(heroItem.name).cleanTitle,
                                         color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -455,7 +485,55 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                                             Text("立即播放")
                                         }
                                         FilledTonalButton(onClick = { selectedDetailEntry = heroItem }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                                            Text("详情与选集")
+                                            Text("详情 / 字幕 / 弹幕")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // NeoPlayer Continue Watching 16:9 Lane with Progress Bars
+                if (continueWatching.isNotEmpty() && filter == "all") {
+                    item(span = { GridItemSpan(6) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("▶ 继续观看（${continueWatching.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                continueWatching.forEach { (item, prog) ->
+                                    val meta = loadMeta(prefs, item.path)
+                                    var thumbBmp by remember(item.path, meta?.posterUrl) { mutableStateOf<Bitmap?>(null) }
+                                    LaunchedEffect(item.path, meta?.posterUrl) {
+                                        thumbBmp = PosterBitmapCache.load(meta?.posterUrl.orEmpty()) ?: drive.bitmap(item, large = false, fill = true)
+                                    }
+                                    ElevatedCard(
+                                        onClick = { PlaybackActivity.video(ctx, drive, item) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.width(188.dp)
+                                    ) {
+                                        Column {
+                                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF1A2236))) {
+                                                thumbBmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                                                Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(6.dp), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                                                    Text("${(prog.fraction * 100).toInt()}%", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                                }
+                                                LinearProgressIndicator(
+                                                    progress = { prog.fraction },
+                                                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                                                    color = Color(0xFF0A84FF),
+                                                    trackColor = Color.White.copy(alpha = 0.25f)
+                                                )
+                                            }
+                                            Text(
+                                                meta?.title?.ifBlank { MediaTitleParser.parse(item.name).cleanTitle } ?: MediaTitleParser.parse(item.name).cleanTitle,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -489,12 +567,21 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                                     } else {
                                         Icon(Icons.Default.Movie, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(34.dp))
                                     }
+                                    val badges = remember(item.name) { extractNeoMediaBadges(item.name) }
                                     val badge = if ((meta?.rating ?: 0.0) > 0.0) "★ ${String.format("%.1f", meta!!.rating)}"
-                                        else parsed.resolutionTag?.takeIf { it.isNotBlank() } ?: ""
+                                        else badges.firstOrNull() ?: ""
                                     if (badge.isNotBlank()) {
                                         Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
                                             Text(badge, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                         }
+                                    }
+                                    if (badges.isNotEmpty() && (meta?.rating ?: 0.0) > 0.0) {
+                                        Surface(color = Color(0xCC0A84FF), shape = RoundedCornerShape(6.dp), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
+                                            Text(badges.first(), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                        }
+                                    }
+                                    if (item.path in favorites) {
+                                        Icon(Icons.Default.Favorite, null, tint = Color(0xFFFF375F), modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(16.dp))
                                     }
                                 }
                                 Column(Modifier.padding(8.dp)) {
@@ -674,18 +761,62 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         )
     }
 
-    // Item Detail Sheet with Sibling Episode Picker
+    // NeoPlayer Enhanced Item Detail Sheet (MediaInfo Pills, Favorite, Wyzie Subtitles, DandanPlay Danmaku, Skip Intro/Outro & Episodes)
     selectedDetailEntry?.let { entry ->
         val meta = loadMeta(prefs, entry.path)
+        val parsed = remember(entry.name) { MediaTitleParser.parse(entry.name) }
+        val badges = remember(entry.name) { extractNeoMediaBadges(entry.name) }
         val parent = entry.path.substringBeforeLast('/', "/")
         val siblings = entries.filter { it.path.substringBeforeLast('/', "/") == parent }
             .sortedBy { it.name.lowercase() }
+        val isFav = entry.path in favorites
+
+        var detailStatus by remember(entry.path) { mutableStateOf<String?>(null) }
+        var subResults by remember(entry.path) { mutableStateOf<List<WyzieSubtitleDto>>(emptyList()) }
+        var danmuResults by remember(entry.path) { mutableStateOf<List<DanmakuEpisodeDto>>(emptyList()) }
+        var showSkipEditor by remember(entry.path) { mutableStateOf(false) }
+        var introInput by remember(entry.path) { mutableStateOf("0") }
+        var outroInput by remember(entry.path) { mutableStateOf("0") }
+
+        LaunchedEffect(entry.path) {
+            withContext(Dispatchers.IO) {
+                val cfg = AndroidGlassEngineClient.getSkipConfig(parent)
+                withContext(Dispatchers.Main) {
+                    introInput = (cfg?.introSec ?: 0).toString()
+                    outroInput = (cfg?.outroSec ?: 0).toString()
+                }
+            }
+        }
+
         ModalBottomSheet(onDismissRequest = { selectedDetailEntry = null }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(meta?.title?.ifBlank { MediaTitleParser.parse(entry.name).cleanTitle } ?: MediaTitleParser.parse(entry.name).cleanTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle,
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(onClick = {
+                        val nextFav = !isFav
+                        favorites = if (nextFav) favorites + entry.path else favorites - entry.path
+                        scope.launch(Dispatchers.IO) { AndroidGlassEngineClient.setFavorite(drive.siteId, entry.path, "video", nextFav) }
+                    }) {
+                        Icon(
+                            if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            "收藏", tint = if (isFav) Color(0xFFFF375F) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (badges.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        badges.forEach { pill ->
+                            AssistChip(onClick = {}, label = { Text(pill, style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                }
                 Text("${meta?.year.orEmpty()} · ${formatBytes(entry.size)} · ${entry.path}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!meta?.overview.isNullOrBlank()) {
-                    Text(meta!!.overview, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    Text(meta!!.overview, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
                 Button(onClick = {
                     selectedDetailEntry = null
@@ -695,9 +826,113 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                     Spacer(Modifier.width(6.dp))
                     Text("立即播放")
                 }
+
+                // NeoPlayer Action Strip: Wyzie Online Subtitles | DandanPlay Danmaku | Skip Intro/Outro
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = {
+                        detailStatus = "正在从 Wyzie 检索中文字幕…"
+                        danmuResults = emptyList()
+                        scope.launch(Dispatchers.IO) {
+                            val r = AndroidGlassEngineClient.searchWyzieSubtitles(
+                                meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle,
+                                parsed.season ?: 0, parsed.episode ?: 0, "zh"
+                            )
+                            withContext(Dispatchers.Main) {
+                                r.onSuccess {
+                                    subResults = it
+                                    detailStatus = if (it.isEmpty()) "未找到在线中文字幕" else "找到 ${it.size} 条字幕，点击直接写入云盘同目录"
+                                }.onFailure { detailStatus = "字幕检索失败：${it.message}" }
+                            }
+                        }
+                    }) { Text("🔍 在线搜字幕") }
+
+                    FilledTonalButton(onClick = {
+                        detailStatus = "正在从弹弹play检索番剧弹幕…"
+                        subResults = emptyList()
+                        scope.launch(Dispatchers.IO) {
+                            val r = AndroidGlassEngineClient.searchDanmakuEpisodes(
+                                meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle,
+                                parsed.episode?.toString().orEmpty()
+                            )
+                            withContext(Dispatchers.Main) {
+                                r.onSuccess {
+                                    danmuResults = it
+                                    detailStatus = if (it.isEmpty()) "未找到弹弹play匹配" else "找到 ${it.size} 集弹幕，点击绑定后播放即加载"
+                                }.onFailure { detailStatus = "弹幕检索失败：${it.message}" }
+                            }
+                        }
+                    }) { Text("💬 弹幕匹配") }
+
+                    FilledTonalButton(onClick = { showSkipEditor = !showSkipEditor }) {
+                        Text("⏭ 片头片尾 (${introInput}s/${outroInput}s)")
+                    }
+                }
+
+                detailStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+
+                if (showSkipEditor) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(introInput, { introInput = it.filter(Char::isDigit) }, label = { Text("片头(秒)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(outroInput, { outroInput = it.filter(Char::isDigit) }, label = { Text("片尾(秒)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        Button(onClick = {
+                            val iSec = introInput.toIntOrNull() ?: 0
+                            val oSec = outroInput.toIntOrNull() ?: 0
+                            scope.launch(Dispatchers.IO) {
+                                val ok = AndroidGlassEngineClient.saveSkipConfig(parent, iSec, oSec)
+                                withContext(Dispatchers.Main) {
+                                    showSkipEditor = false
+                                    detailStatus = if (ok) "已保存目录片头 ${iSec}s / 片尾 ${oSec}s 自动跳过" else "保存失败（引擎未就绪）"
+                                }
+                            }
+                        }) { Text("保存") }
+                    }
+                }
+
+                if (subResults.isNotEmpty()) {
+                    LazyColumn(Modifier.heightIn(max = 140.dp)) {
+                        items(subResults.take(10)) { sub ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    detailStatus = "正在下载并写回云盘…"
+                                    scope.launch(Dispatchers.IO) {
+                                        val res = AndroidGlassEngineClient.downloadSubtitleToCloud(sub.url, entry.path, sub.language, sub.format, drive.base, drive.token)
+                                        withContext(Dispatchers.Main) {
+                                            detailStatus = res.fold({ "已保存到云盘：$it" }, { "保存失败：${it.message}" })
+                                        }
+                                    }
+                                }.padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("[${sub.format.uppercase()}] ${sub.display}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                if (danmuResults.isNotEmpty()) {
+                    LazyColumn(Modifier.heightIn(max = 140.dp)) {
+                        items(danmuResults.take(12)) { ep ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    NeoProgressStore.saveMatchedDanmakuEpisode(ctx, entry.path, ep.episodeId)
+                                    detailStatus = "已绑定弹幕：${ep.animeTitle} · ${ep.episodeTitle}（播放时点「弹幕」即可开启）"
+                                    danmuResults = emptyList()
+                                }.padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Subtitles, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${ep.animeTitle} · ${ep.episodeTitle}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
                 if (siblings.size > 1) {
                     Text("同目录选集（共 ${siblings.size} 集）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    LazyColumn(Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(siblings, key = { it.path }) { ep ->
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -774,14 +1009,27 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
             }
         }
 
+        val groupedAlbums = remember(songs) {
+            songs.groupBy { it.path.substringBeforeLast('/', "/").substringAfterLast('/').ifBlank { "未分类专辑" } }
+                .entries.sortedByDescending { it.value.size }
+        }
+        val groupedArtists = remember(songs) {
+            songs.groupBy {
+                val base = it.name.substringBeforeLast('.')
+                if (base.contains(" - ")) base.substringBefore(" - ").trim().ifBlank { "未知歌手" } else "未知歌手"
+            }.entries.sortedByDescending { it.value.size }
+        }
+
         TabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("全部歌曲") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("✨ 沉浸歌词") })
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("歌曲", maxLines = 1) })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("💿 专辑", maxLines = 1) })
+            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("🎤 歌手", maxLines = 1) })
+            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("✨ 歌词", maxLines = 1) })
         }
 
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-        if (tab == 1) {
+        if (tab == 3) {
             val cur = audioController.queueState.currentEntry
             Column(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
@@ -789,7 +1037,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(cur?.title ?: "从「全部歌曲」点选一首歌开始播放", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(cur?.title ?: "从「歌曲」点选一首歌开始播放", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (audioController.lyricSourceLabel.isNotBlank()) {
                     Text(audioController.lyricSourceLabel, color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
                 }
@@ -823,6 +1071,60 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                 onAddFolder = { showFolderPicker = true },
                 onBrowseRootTemp = { browseRootTemp = true }
             )
+        } else if (tab == 1) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 148.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 96.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(groupedAlbums, key = { it.key }) { (albumName, tracks) ->
+                    ElevatedCard(
+                        onClick = {
+                            val first = tracks.first()
+                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first)
+                            tab = 3
+                        },
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF283A5E), Color(0xFF5A2B68)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Album, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(44.dp))
+                            }
+                            Text(albumName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${tracks.size} 首歌曲", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        } else if (tab == 2) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+                items(groupedArtists, key = { it.key }) { (artistName, tracks) ->
+                    ElevatedCard(
+                        onClick = {
+                            val first = tracks.first()
+                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first)
+                            tab = 3
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(artistName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${tracks.size} 首歌曲 · 点击立即连播", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Default.PlayArrow, null)
+                        }
+                    }
+                }
+            }
         } else {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
                 items(songs, key = { it.path }) { item ->
@@ -830,7 +1132,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                         onClick = {
                             val folder = item.path.substringBeforeLast('/', "/")
                             audioController.playFromFolder(drive, folder, songs, item)
-                            tab = 1
+                            tab = 3
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

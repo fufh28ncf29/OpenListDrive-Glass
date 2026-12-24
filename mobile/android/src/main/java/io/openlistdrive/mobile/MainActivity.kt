@@ -374,16 +374,11 @@ private fun HomeScaffold(
                 Column {
                     AndroidLiquidGlassMiniPlayer(controller = audioController)
                     if (!isWideScreen) {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            navTabs.forEach { (idx, title, icon) ->
-                                NavigationBarItem(
-                                    selected = tab == idx,
-                                    onClick = { tab = idx },
-                                    icon = { Icon(icon, title) },
-                                    label = { Text(title, maxLines = 1) }
-                                )
-                            }
-                        }
+                        GlassPillNavigationBar(
+                            tabs = navTabs,
+                            selectedTab = tab,
+                            onTabSelected = { tab = it }
+                        )
                     }
                 }
             }

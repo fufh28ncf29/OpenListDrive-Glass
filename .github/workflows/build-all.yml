@@ -30,10 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.23'
           cache: false
@@ -52,14 +52,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.11.1'
       - name: Run KMP shared-core JVM tests
@@ -70,14 +70,14 @@ jobs:
     runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.11.1'
       - name: Build KMP shared-core (OpenListSharedCore.xcframework for macOS + iOS)
@@ -120,7 +120,7 @@ jobs:
           else
             swift test --enable-swift-testing --disable-xctest
           fi
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.3'
           cache: false
@@ -132,7 +132,7 @@ jobs:
           cd dist
           shasum -a 256 OpenListDrive-1.0.0-arm64.dmg > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenListDrive-Glass-macOS-arm64-b${{ github.run_number }}
           path: |
@@ -141,7 +141,7 @@ jobs:
           if-no-files-found: error
 
       # --- Part 2: iOS ARM64 & LiveContainer (.ipa + Apple SQLite CGO + MobileVLCKit) ---
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: OpenListTeam/OpenList-Mobile
           ref: 74d1977d2bdcf6d5c6abc03c661486c0bcff1a52
@@ -149,12 +149,12 @@ jobs:
           persist-credentials: false
       - name: Include iOS LiveContainer bootstrap guard in binding
         run: cp mobile/ios/Core/drive_boot*.go bindings/openlist-lib/openlistlib/
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: lib
         with:
           path: core
           key: glass-v2-ios-${{ hashFiles('mobile/core.sh','mobile/shared/**','engine-go/**','bindings/openlist-lib/**') }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.lib.outputs.cache-hit != 'true'
         with:
           go-version: '1.27.3'
@@ -168,7 +168,7 @@ jobs:
         if: steps.lib.outputs.cache-hit != 'true'
         working-directory: bindings/openlist-lib
         run: go test -mod=mod -tags=openlist_embedded,sqlite_cgo_compat,libsqlite3,sqlite_omit_load_extension -count=1 -run '^TestDrive(Guard|Move|Bootstrap)$' ./openlistlib
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: vlc
         with:
           key: vlc-arm64-${{ hashFiles('mobile/ios/vlc.sh') }}
@@ -178,13 +178,13 @@ jobs:
         run: bash mobile/ios/vlc.sh
       - name: Package Standard IPA & LiveContainer IPA
         run: bash mobile/ios/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenListDrive-Glass-ios-b${{ github.run_number }}
           path: out/
           if-no-files-found: error
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenListDrive-Glass-ios-livecontainer-b${{ github.run_number }}
           path: out-lc/
@@ -196,14 +196,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.11.1'
       - name: Build & test KMP shared-core Windows native DLL (mingwX64)
@@ -211,10 +211,10 @@ jobs:
         run: |
           gradle -p shared-core mingwX64Test linkReleaseSharedMingwX64
           Get-Item shared-core/build/bin/mingwX64/releaseShared/openlist_shared_core.dll
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.23'
           cache: false
@@ -270,7 +270,7 @@ jobs:
       - name: Publish Self-Contained App & Build Setup.exe + Portable ZIP
         shell: pwsh
         run: .\scripts\build-windows.ps1 -Arch x64 -Configuration Release -Version 1.0.0 -SkipTests
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenListDrive-Glass-win-x64-b${{ github.run_number }}
           path: |
@@ -284,13 +284,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.23'
           cache: false
@@ -318,7 +318,7 @@ jobs:
       - name: Cross-Compile & Package Windows ARM64 Portable
         shell: pwsh
         run: .\scripts\build-windows.ps1 -Arch arm64 -Configuration Release -Version 1.0.0 -SkipTests -SkipInstaller
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenListDrive-Glass-win-arm64-b${{ github.run_number }}
           path: |
@@ -331,25 +331,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: OpenListTeam/OpenList-Mobile
           ref: 74d1977d2bdcf6d5c6abc03c661486c0bcff1a52
           path: bindings
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: lib
         with:
           path: core
           key: glass-v2-android-${{ hashFiles('mobile/core.sh','mobile/shared/**','engine-go/**','bindings/openlist-lib/**') }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.lib.outputs.cache-hit != 'true'
         with:
           go-version: '1.27.3'
@@ -365,7 +365,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.11.1'
       - name: Build & test Android APK (with KMP shared-core & Liquid Glass theme)
@@ -374,7 +374,7 @@ jobs:
         env:
           OPENLIST_ANDROID_SIGNING: ${{ secrets.OPENLIST_ANDROID_SIGNING }}
         run: bash mobile/android/sign.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenListDrive-Glass-android-b${{ github.run_number }}
           path: out/

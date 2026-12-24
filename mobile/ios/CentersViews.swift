@@ -57,6 +57,35 @@ final class MobileCentersStore: ObservableObject {
         return s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    func extractMediaBadges(_ fileName: String) -> [String] {
+        var pills: [String] = []
+        let match: (String) -> Bool = { pattern in
+            fileName.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        if match(#"\b(2160p|4k|uhd)\b"#) { pills.append("4K") }
+        else if match(#"\b(1080[pi])\b"#) { pills.append("1080p") }
+        else if match(#"\b(720p)\b"#) { pills.append("720p") }
+
+        if match(#"\b(dv|dovi|dolby[ ._-]?vision)\b"#) { pills.append("DV") }
+        else if match(#"\b(hdr10\+|hdr10plus)\b"#) { pills.append("HDR10+") }
+        else if match(#"\b(hdr10|hdr)\b"#) { pills.append("HDR10") }
+        else if match(#"\b(10bit|hi10p)\b"#) { pills.append("10bit") }
+
+        if match(#"\b(av1)\b"#) { pills.append("AV1") }
+        else if match(#"\b(hevc|x265|h\.?265)\b"#) { pills.append("HEVC") }
+        else if match(#"\b(x264|h\.?264|avc)\b"#) { pills.append("H.264") }
+
+        if match(#"\b(atmos)\b"#) { pills.append("Atmos") }
+        else if match(#"\b(truehd)\b"#) { pills.append("TrueHD") }
+        else if match(#"\b(dts-?hd|dts:x|dtsx)\b"#) { pills.append("DTS-HD") }
+        else if match(#"\b(ddp5\.?1|eac3)\b"#) { pills.append("DDP5.1") }
+
+        if match(#"\b(remux)\b"#) { pills.append("REMUX") }
+        else if match(#"\b(blu-?ray|bdrip)\b"#) { pills.append("BluRay") }
+        else if match(#"\b(web-?dl|webrip)\b"#) { pills.append("WEB-DL") }
+        return pills
+    }
+
     func scrapeBangumiOrTmdb(entry: Entry, kind: String, writeback: Bool, drive: Drive) async {
         guard ["movie", "tv", "anime"].contains(kind) else { return }
         let title = cleanTitle(entry.name)
@@ -141,6 +170,7 @@ struct MobileCinemaCenterView: View {
     @State private var showRootFallback = false
     @State private var selectedEntry: Entry?
     @State private var playingEntry: Entry?
+    @State private var favorites: Set<String> = []
     @State private var renamePlan: [[String: Any]] = []
     @State private var showRenamePreview = false
     @State private var renameStatus: String = ""
@@ -158,6 +188,7 @@ struct MobileCinemaCenterView: View {
 
     private var filteredEntries: [Entry] {
         entries.filter { e in
+            if filter == "favorites" { return favorites.contains(e.id) }
             let kind = resolveKind(e)
             return filter == "all" || kind == filter
         }
@@ -191,6 +222,16 @@ struct MobileCinemaCenterView: View {
                             LinearGradient(colors: [.black.opacity(0.84), .clear], startPoint: .bottom, endPoint: .top)
                                 .clipShape(RoundedRectangle(cornerRadius: 20))
                             VStack(alignment: .leading, spacing: 6) {
+                                let badges = store.extractMediaBadges(hero.name)
+                                if !badges.isEmpty {
+                                    HStack(spacing: 5) {
+                                        ForEach(badges.prefix(3), id: \.self) { pill in
+                                            Text(pill).font(.caption2.bold()).foregroundStyle(.white)
+                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(Color.white.opacity(0.24), in: Capsule())
+                                        }
+                                    }
+                                }
                                 Text(enr?.title ?? store.cleanTitle(hero.name)).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
                                 if let ov = enr?.overview, !ov.isEmpty {
                                     Text(ov).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
@@ -198,7 +239,7 @@ struct MobileCinemaCenterView: View {
                                 HStack(spacing: 10) {
                                     Button { playingEntry = hero } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()) }
                                         .buttonStyle(.borderedProminent)
-                                    Button { selectedEntry = hero } label: { Label("详情与选集", systemImage: "list.bullet").font(.caption) }
+                                    Button { selectedEntry = hero } label: { Label("详情 / 字幕 / 弹幕", systemImage: "list.bullet").font(.caption) }
                                         .buttonStyle(.bordered).tint(.white)
                                 }
                             }.padding(14)
@@ -207,7 +248,7 @@ struct MobileCinemaCenterView: View {
                     }
 
                     Picker("分类", selection: $filter) {
-                        Text("全部").tag("all"); Text("电影").tag("movie"); Text("剧集").tag("tv"); Text("番剧").tag("anime"); Text("自摄").tag("video_personal")
+                        Text("全部").tag("all"); Text("收藏").tag("favorites"); Text("电影").tag("movie"); Text("剧集").tag("tv"); Text("番剧").tag("anime"); Text("自摄").tag("video_personal")
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
@@ -251,6 +292,18 @@ struct MobileCinemaCenterView: View {
                                             Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? "影视")
                                                 .font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
                                                 .background(.ultraThinMaterial, in: Capsule()).padding(6)
+                                            if let pill = store.extractMediaBadges(e.name).first {
+                                                Text(pill).font(.caption2.bold()).foregroundStyle(.white)
+                                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                                    .background(Color.accentColor.opacity(0.85), in: Capsule())
+                                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                                                    .padding(6)
+                                            }
+                                            if favorites.contains(e.id) {
+                                                Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                                    .padding(6)
+                                            }
                                         }
                                         Text(enr?.title ?? store.cleanTitle(e.name)).font(.caption.weight(.semibold)).lineLimit(1)
                                     }
@@ -326,42 +379,22 @@ struct MobileCinemaCenterView: View {
             }
             .task { await reload() }
             .sheet(item: $selectedEntry) { entry in
-                let enr = store.enrichments[entry.id]
                 let siblings = entries.filter { $0.folder == entry.folder }
                     .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                NavigationStack {
-                    List {
-                        Section {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(enr?.title ?? store.cleanTitle(entry.name)).font(.title3.bold())
-                                if let ov = enr?.overview, !ov.isEmpty { Text(ov).font(.subheadline).foregroundStyle(.secondary) }
-                                Button {
-                                    selectedEntry = nil
-                                    playingEntry = entry
-                                } label: {
-                                    Label("立即播放", systemImage: "play.fill").frame(maxWidth: .infinity)
-                                }.buttonStyle(.borderedProminent)
-                            }
-                        }
-                        if siblings.count > 1 {
-                            Section("同目录选集（共 \(siblings.count) 集）") {
-                                ForEach(siblings, id: \.id) { ep in
-                                    Button {
-                                        selectedEntry = nil
-                                        playingEntry = ep
-                                    } label: {
-                                        HStack {
-                                            Image(systemName: ep.id == entry.id ? "play.circle.fill" : "play.circle")
-                                            Text(ep.name).lineLimit(1)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .navigationTitle("影片详情")
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { selectedEntry = nil } } }
-                }
+                MobileCinemaDetailSheet(
+                    drive: drive,
+                    entry: entry,
+                    siblings: siblings,
+                    isFavorited: favorites.contains(entry.id),
+                    onToggleFavorite: { nextFav in
+                        if nextFav { favorites.insert(entry.id) } else { favorites.remove(entry.id) }
+                    },
+                    onPlay: { ep in
+                        selectedEntry = nil
+                        playingEntry = ep
+                    },
+                    onDismiss: { selectedEntry = nil }
+                )
             }
             .fullScreenCover(item: $playingEntry) { entry in
                 NavigationStack {
@@ -416,6 +449,19 @@ struct MobileCinemaCenterView: View {
             return
         }
         entries = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: videoExts)
+        await loadFavorites()
+    }
+
+    private func loadFavorites() async {
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/favorites?site_id=ios&kind=video") else { return }
+        var req = URLRequest(url: url)
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = obj["favorites"] as? [[String: Any]] {
+            favorites = Set(arr.compactMap { $0["remote_path"] as? String })
+        }
     }
 
     private func previewRenameBeforeScrape() async {
@@ -496,6 +542,206 @@ struct MobileCinemaCenterView: View {
     }
 }
 
+private struct MobileCinemaDetailSheet: View {
+    let drive: Drive
+    let entry: Entry
+    let siblings: [Entry]
+    let isFavorited: Bool
+    let onToggleFavorite: (Bool) -> Void
+    let onPlay: (Entry) -> Void
+    let onDismiss: () -> Void
+
+    @ObservedObject private var store = MobileCentersStore.shared
+    @State private var favState = false
+    @State private var statusText = ""
+    @State private var subs: [[String: Any]] = []
+    @State private var danmu: [[String: Any]] = []
+    @State private var introSec = "0"
+    @State private var outroSec = "0"
+
+    var body: some View {
+        let enr = store.enrichments[entry.id]
+        let badges = store.extractMediaBadges(entry.name)
+        let title = enr?.title ?? store.cleanTitle(entry.name)
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(title).font(.title3.bold())
+                            Spacer()
+                            Button {
+                                favState.toggle()
+                                onToggleFavorite(favState)
+                                Task { await pushFav(favState) }
+                            } label: {
+                                Image(systemName: favState ? "heart.fill" : "heart").foregroundStyle(favState ? .pink : .secondary)
+                            }
+                        }
+                        if !badges.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(badges, id: \.self) { p in
+                                        Text(p).font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 3)
+                                            .background(Color.accentColor.opacity(0.18), in: Capsule())
+                                    }
+                                }
+                            }
+                        }
+                        if let ov = enr?.overview, !ov.isEmpty { Text(ov).font(.subheadline).foregroundStyle(.secondary) }
+                        Button { onPlay(entry) } label: {
+                            Label("立即播放", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent)
+                    }
+                }
+
+                Section("NeoPlayer 字幕 / 弹幕 / 跳过") {
+                    Button { Task { await searchSubs(title) } } label: { Label("Wyzie 在线搜字幕存云盘", systemImage: "captions.bubble") }
+                    Button { Task { await searchDanmu(title) } } label: { Label("弹弹play 弹幕匹配", systemImage: "text.bubble") }
+                    HStack {
+                        Text("片头(s)").font(.caption)
+                        TextField("0", text: $introSec).keyboardType(.numberPad).frame(width: 54)
+                        Text("片尾(s)").font(.caption)
+                        TextField("0", text: $outroSec).keyboardType(.numberPad).frame(width: 54)
+                        Spacer()
+                        Button("保存") { Task { await saveSkip() } }.buttonStyle(.bordered)
+                    }
+                    if !statusText.isEmpty { Text(statusText).font(.caption).foregroundStyle(Color.accentColor) }
+                }
+
+                if !subs.isEmpty {
+                    Section("中文字幕（点选写入云盘同目录）") {
+                        ForEach(Array(subs.prefix(10).enumerated()), id: \.offset) { _, row in
+                            let fmt = (row["format"] as? String ?? "srt").uppercased()
+                            let disp = (row["display"] as? String ?? "").isEmpty ? (row["file_name"] as? String ?? "字幕") : (row["display"] as? String ?? "字幕")
+                            Button { Task { await downloadSub(row) } } label: {
+                                Label("[\(fmt)] \(disp)", systemImage: "icloud.and.arrow.down").font(.caption)
+                            }
+                        }
+                    }
+                }
+
+                if !danmu.isEmpty {
+                    Section("弹弹play 匹配集数") {
+                        ForEach(Array(danmu.prefix(10).enumerated()), id: \.offset) { _, row in
+                            let anime = row["anime_title"] as? String ?? ""
+                            let ep = row["episode_title"] as? String ?? ""
+                            Text("\(anime) · \(ep)").font(.caption)
+                        }
+                    }
+                }
+
+                if siblings.count > 1 {
+                    Section("同目录选集（共 \(siblings.count) 集）") {
+                        ForEach(siblings, id: \.id) { ep in
+                            Button { onPlay(ep) } label: {
+                                HStack {
+                                    Image(systemName: ep.id == entry.id ? "play.circle.fill" : "play.circle")
+                                    Text(ep.name).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("影片详情")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { onDismiss() } } }
+            .onAppear { favState = isFavorited }
+            .task { await loadSkip() }
+        }
+    }
+
+    private func pushFav(_ fav: Bool) async {
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/favorites") else { return }
+        var req = URLRequest(url: url); req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["site_id": "ios", "remote_path": entry.id, "kind": "video", "deleted": !fav])
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    private func searchSubs(_ title: String) async {
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/subtitles/search?query=\(q)&lang=zh") else { statusText = "引擎未就绪"; return }
+        statusText = "正在搜索中文字幕…"
+        var req = URLRequest(url: url)
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = obj["subtitles"] as? [[String: Any]] {
+            subs = arr
+            statusText = arr.isEmpty ? "未找到在线字幕" : "找到 \(arr.count) 条字幕"
+        } else { statusText = "字幕搜索失败" }
+    }
+
+    private func downloadSub(_ row: [String: Any]) async {
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/subtitles/download-to-cloud") else { return }
+        statusText = "正在写入云盘…"
+        var req = URLRequest(url: url); req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "subtitle_url": row["url"] as? String ?? "",
+            "video_remote_path": entry.id,
+            "lang": row["language"] as? String ?? "zh",
+            "format": row["format"] as? String ?? "srt",
+            "openlist_url": drive.base.absoluteString,
+            "openlist_token": drive.token
+        ])
+        if let (data, resp) = try? await URLSession.shared.data(for: req),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            statusText = "✅ 已保存到云盘：\(obj["saved_path"] as? String ?? "")"
+        } else { statusText = "写入云盘失败" }
+    }
+
+    private func searchDanmu(_ title: String) async {
+        let engine = MobileGlassEngineClient.shared
+        guard engine.port > 0, let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/danmaku/search?anime=\(q)") else { statusText = "引擎未就绪"; return }
+        statusText = "正在检索弹弹play…"
+        var req = URLRequest(url: url)
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = obj["episodes"] as? [[String: Any]] {
+            danmu = arr
+            statusText = arr.isEmpty ? "未找到弹幕匹配" : "匹配到 \(arr.count) 条剧集"
+        } else { statusText = "弹幕检索失败" }
+    }
+
+    private func loadSkip() async {
+        let engine = MobileGlassEngineClient.shared
+        let folder = entry.folder.isEmpty ? "/" : entry.folder
+        guard engine.port > 0, let q = folder.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/skip-config?scope_key=\(q)") else { return }
+        var req = URLRequest(url: url)
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let cfg = obj["config"] as? [String: Any] {
+            introSec = "\(cfg["intro_sec"] as? Int ?? 0)"
+            outroSec = "\(cfg["outro_sec"] as? Int ?? 0)"
+        }
+    }
+
+    private func saveSkip() async {
+        let engine = MobileGlassEngineClient.shared
+        let folder = entry.folder.isEmpty ? "/" : entry.folder
+        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/skip-config") else { return }
+        var req = URLRequest(url: url); req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["scope_key": folder, "intro_sec": Int(introSec) ?? 0, "outro_sec": Int(outroSec) ?? 0])
+        if let (_, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 {
+            statusText = "已保存片头 \(introSec)s / 片尾 \(outroSec)s 跳过配置"
+        }
+    }
+}
+
 // MARK: - 2. iOS / iPhone Duo / iPad mini 8 Music Center (Apple Music Lyrics + LRCLIB)
 
 struct MobileMusicCenterView: View {
@@ -513,12 +759,32 @@ struct MobileMusicCenterView: View {
         store.scopes.filter { $0.kind == "music" }
     }
 
+    private var groupedAlbums: [(String, [Entry])] {
+        Dictionary(grouping: songs) { item in
+            let name = (item.folder as NSString).lastPathComponent
+            return name.isEmpty || name == "/" ? "未分类专辑" : name
+        }.sorted { $0.value.count > $1.value.count }
+    }
+
+    private var groupedArtists: [(String, [Entry])] {
+        Dictionary(grouping: songs) { item in
+            let stem = (item.name as NSString).deletingPathExtension
+            if let r = stem.range(of: " - ") {
+                let a = String(stem[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !a.isEmpty { return a }
+            }
+            return "未知歌手"
+        }.sorted { $0.value.count > $1.value.count }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
                 Picker("", selection: $tab) {
-                    Text("全部歌曲").tag(0)
-                    Text("✨ 同步歌词").tag(1)
+                    Text("歌曲").tag(0)
+                    Text("专辑").tag(2)
+                    Text("歌手").tag(3)
+                    Text("✨ 歌词").tag(1)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
@@ -539,6 +805,40 @@ struct MobileMusicCenterView: View {
                     .liquidGlassCard(cornerRadius: 18)
                     .padding()
                     Spacer()
+                } else if tab == 2 {
+                    List(groupedAlbums, id: \.0) { albumName, tracks in
+                        Button {
+                            if let first = tracks.first {
+                                audio.playFromFolder(drive: drive, folderPath: first.folder, entries: tracks, startEntry: first)
+                                tab = 1
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: "opticaldisc.fill").foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading) {
+                                    Text(albumName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text("\(tracks.count) 首歌曲").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } else if tab == 3 {
+                    List(groupedArtists, id: \.0) { artistName, tracks in
+                        Button {
+                            if let first = tracks.first {
+                                audio.playFromFolder(drive: drive, folderPath: first.folder, entries: tracks, startEntry: first)
+                                tab = 1
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: "person.crop.circle.fill").foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading) {
+                                    Text(artistName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text("\(tracks.count) 首歌曲").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     songsListView
                 }

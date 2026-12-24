@@ -37,6 +37,9 @@ public sealed class GlassEngineClient : IDisposable
     public sealed record SyncDeltaExportDto(string CloudPath, long EndSeq, int Count, string Jsonl);
     public sealed record RenamePlanItemDto(string DirPath, string OldPath, string NewPath, string SrcName, string NewName, bool IsSidecar, string MediaType, string CanonicalTitle, string Year, int Season, int Episode);
     public sealed record RenameApplyResultDto(int Renamed, int Failed, int Scraped, List<string> Errors);
+    public sealed record WyzieSubtitleDto(string Id, string Url, string Format, string Language, string Display, string Source);
+    public sealed record DanmakuEpisodeDto(long AnimeId, string AnimeTitle, long EpisodeId, string EpisodeTitle, string Type);
+    public sealed record SkipConfigDto(string ScopeKey, int IntroSec, int OutroSec);
 
     public GlassEngineClient(AppDataContainer container)
     {
@@ -379,6 +382,139 @@ public sealed class GlassEngineClient : IDisposable
             r.TryGetProperty("failed", out var fl) ? fl.GetInt32() : 0,
             r.TryGetProperty("scraped", out var sc) ? sc.GetInt32() : 0,
             errs);
+    }
+
+    public async Task<List<WyzieSubtitleDto>> SearchWyzieSubtitlesAsync(string query, int season = 0, int episode = 0, string lang = "zh", CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return new();
+        var q = $"/v1/cinema/subtitles/search?query={Uri.EscapeDataString(query ?? "")}&season={season}&episode={episode}&lang={Uri.EscapeDataString(lang)}";
+        using var req = CreateRequest(HttpMethod.Get, q);
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var outList = new List<WyzieSubtitleDto>();
+        if (doc.RootElement.TryGetProperty("subtitles", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                var display = el.TryGetProperty("display", out var d) ? d.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(display) && el.TryGetProperty("file_name", out var fn)) display = fn.GetString() ?? "字幕";
+                outList.Add(new WyzieSubtitleDto(
+                    el.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
+                    el.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "",
+                    el.TryGetProperty("format", out var f) ? f.GetString() ?? "srt" : "srt",
+                    el.TryGetProperty("language", out var l) ? l.GetString() ?? lang : lang,
+                    display,
+                    el.TryGetProperty("source", out var s) ? s.GetString() ?? "" : ""));
+            }
+        }
+        return outList;
+    }
+
+    public async Task<string> DownloadSubtitleToCloudAsync(string subtitleUrl, string videoRemotePath, string lang, string format, string openListUrl, string openListToken, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) throw new InvalidOperationException("glass-engine 未启动");
+        using var req = CreateRequest(HttpMethod.Post, "/v1/cinema/subtitles/download-to-cloud", new
+        {
+            subtitle_url = subtitleUrl,
+            video_remote_path = videoRemotePath,
+            lang,
+            format,
+            openlist_url = openListUrl,
+            openlist_token = openListToken
+        });
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("saved_path", out var sp) ? sp.GetString() ?? "已保存" : "已保存";
+    }
+
+    public async Task<List<DanmakuEpisodeDto>> SearchDanmakuEpisodesAsync(string anime, string episode = "", CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return new();
+        var q = $"/v1/cinema/danmaku/search?anime={Uri.EscapeDataString(anime ?? "")}&episode={Uri.EscapeDataString(episode ?? "")}";
+        using var req = CreateRequest(HttpMethod.Get, q);
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var list = new List<DanmakuEpisodeDto>();
+        if (doc.RootElement.TryGetProperty("episodes", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                list.Add(new DanmakuEpisodeDto(
+                    el.TryGetProperty("anime_id", out var aid) ? aid.GetInt64() : 0,
+                    el.TryGetProperty("anime_title", out var at) ? at.GetString() ?? "" : "",
+                    el.TryGetProperty("episode_id", out var eid) ? eid.GetInt64() : 0,
+                    el.TryGetProperty("episode_title", out var et) ? et.GetString() ?? "" : "",
+                    el.TryGetProperty("type", out var tp) ? tp.GetString() ?? "" : ""));
+            }
+        }
+        return list;
+    }
+
+    public async Task<SkipConfigDto> GetSkipConfigAsync(string scopeKey, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return new(scopeKey, 0, 0);
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, $"/v1/cinema/skip-config?scope_key={Uri.EscapeDataString(scopeKey)}");
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return new(scopeKey, 0, 0);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (doc.RootElement.TryGetProperty("config", out var cfg))
+            {
+                return new SkipConfigDto(
+                    cfg.TryGetProperty("scope_key", out var sk) ? sk.GetString() ?? scopeKey : scopeKey,
+                    cfg.TryGetProperty("intro_sec", out var i) ? i.GetInt32() : 0,
+                    cfg.TryGetProperty("outro_sec", out var o) ? o.GetInt32() : 0);
+            }
+        }
+        catch { }
+        return new(scopeKey, 0, 0);
+    }
+
+    public async Task<bool> SaveSkipConfigAsync(string scopeKey, int introSec, int outroSec, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/cinema/skip-config", new { scope_key = scopeKey, intro_sec = introSec, outro_sec = outroSec });
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    public async Task<HashSet<string>> ListFavoritesAsync(string siteId, string kind, CancellationToken ct = default)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (!await EnsureStartedAsync(ct)) return set;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, $"/v1/favorites?site_id={Uri.EscapeDataString(siteId)}&kind={Uri.EscapeDataString(kind)}");
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return set;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (doc.RootElement.TryGetProperty("favorites", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                foreach (var el in arr.EnumerateArray())
+                    if (el.TryGetProperty("remote_path", out var rp) && !string.IsNullOrWhiteSpace(rp.GetString()))
+                        set.Add(rp.GetString()!);
+        }
+        catch { }
+        return set;
+    }
+
+    public async Task<bool> SetFavoriteAsync(string siteId, string remotePath, string kind, bool favorited, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/favorites", new { site_id = siteId, remote_path = remotePath, kind, deleted = !favorited });
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
     }
 
     public void Stop()

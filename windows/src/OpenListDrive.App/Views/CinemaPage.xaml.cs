@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -39,6 +40,53 @@ public sealed class CinemaTileVm : INotifyPropertyChanged
         ? $"★ {Enrichment.Rating.Value:0.0}"
         : Kind switch { "movie" => "电影", "tv" => "剧集", "anime" => "番剧", _ => "自摄" };
 
+    public IReadOnlyList<string> TechPills { get; }
+    public string TechBadge => TechPills.Count > 0 ? string.Join(" · ", TechPills.Take(2)) : "";
+    public string TechPillsSummary => TechPills.Count > 0 ? string.Join(" · ", TechPills) : "";
+    public Visibility TechBadgeVisibility => TechPills.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private bool _isFavorited;
+    public bool IsFavorited
+    {
+        get => _isFavorited;
+        set
+        {
+            if (_isFavorited == value) return;
+            _isFavorited = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFavorited)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FavoriteVisibility)));
+        }
+    }
+    public Visibility FavoriteVisibility => _isFavorited ? Visibility.Visible : Visibility.Collapsed;
+
+    public static List<string> ExtractNeoMediaBadges(string fileName)
+    {
+        var s = fileName ?? "";
+        var pills = new List<string>();
+        if (Regex.IsMatch(s, @"\b(2160p|4k|uhd)\b", RegexOptions.IgnoreCase)) pills.Add("4K");
+        else if (Regex.IsMatch(s, @"\b(1080[pi])\b", RegexOptions.IgnoreCase)) pills.Add("1080p");
+        else if (Regex.IsMatch(s, @"\b(720p)\b", RegexOptions.IgnoreCase)) pills.Add("720p");
+
+        if (Regex.IsMatch(s, @"\b(dv|dovi|dolby[ ._-]?vision)\b", RegexOptions.IgnoreCase)) pills.Add("DV");
+        else if (Regex.IsMatch(s, @"\b(hdr10\+|hdr10plus)\b", RegexOptions.IgnoreCase)) pills.Add("HDR10+");
+        else if (Regex.IsMatch(s, @"\b(hdr10|hdr)\b", RegexOptions.IgnoreCase)) pills.Add("HDR10");
+        else if (Regex.IsMatch(s, @"\b(10bit|hi10p)\b", RegexOptions.IgnoreCase)) pills.Add("10bit");
+
+        if (Regex.IsMatch(s, @"\b(av1)\b", RegexOptions.IgnoreCase)) pills.Add("AV1");
+        else if (Regex.IsMatch(s, @"\b(hevc|x265|h\.?265)\b", RegexOptions.IgnoreCase)) pills.Add("HEVC");
+        else if (Regex.IsMatch(s, @"\b(x264|h\.?264|avc)\b", RegexOptions.IgnoreCase)) pills.Add("H.264");
+
+        if (Regex.IsMatch(s, @"\b(atmos)\b", RegexOptions.IgnoreCase)) pills.Add("Atmos");
+        else if (Regex.IsMatch(s, @"\b(truehd)\b", RegexOptions.IgnoreCase)) pills.Add("TrueHD");
+        else if (Regex.IsMatch(s, @"\b(dts-?hd|dts:x|dtsx)\b", RegexOptions.IgnoreCase)) pills.Add("DTS-HD");
+        else if (Regex.IsMatch(s, @"\b(ddp5\.?1|eac3)\b", RegexOptions.IgnoreCase)) pills.Add("DDP5.1");
+
+        if (Regex.IsMatch(s, @"\b(remux)\b", RegexOptions.IgnoreCase)) pills.Add("REMUX");
+        else if (Regex.IsMatch(s, @"\b(blu-?ray|bdrip)\b", RegexOptions.IgnoreCase)) pills.Add("BluRay");
+        else if (Regex.IsMatch(s, @"\b(web-?dl|webrip)\b", RegexOptions.IgnoreCase)) pills.Add("WEB-DL");
+        return pills;
+    }
+
     public double ProgressPercent => Progress is { DurationSec: > 1 }
         ? Math.Clamp(Progress.PositionSec * 100.0 / Progress.DurationSec, 0, 100)
         : 0;
@@ -62,6 +110,7 @@ public sealed class CinemaTileVm : INotifyPropertyChanged
         Enrichment = enrichment;
         Progress = progress;
         Kind = kind;
+        TechPills = ExtractNeoMediaBadges(file.Name);
     }
 }
 
@@ -80,6 +129,7 @@ public sealed partial class CinemaPage : Page
     private readonly AppCoordinator _coordinator = App.Coordinator;
     private static readonly HttpClient PosterHttp = new() { Timeout = TimeSpan.FromSeconds(12) };
     private List<CinemaTileVm> _allTiles = new();
+    private HashSet<string> _favorites = new(StringComparer.Ordinal);
     private CinemaTileVm? _heroTile;
     private string _filter = "all";
     private CancellationTokenSource? _thumbCts;
@@ -150,6 +200,8 @@ public sealed partial class CinemaPage : Page
             }, ct);
 
             if (ct.IsCancellationRequested) return;
+            _favorites = await _coordinator.GlassEngine.ListFavoritesAsync(site.Id.ToString(), "video", ct);
+            foreach (var t in tiles) t.IsFavorited = _favorites.Contains(t.File.Path);
             _allTiles = tiles;
             CinemaCountBadge.Text = $"{tiles.Count} 部影片";
 
@@ -178,6 +230,8 @@ public sealed partial class CinemaPage : Page
                 HeroBanner.Visibility = Visibility.Visible;
                 HeroTitleText.Text = _heroTile.DisplayTitle;
                 HeroBadgeText.Text = _heroTile.TopBadge;
+                HeroTechBadge.Visibility = _heroTile.TechBadgeVisibility;
+                HeroTechBadgeText.Text = _heroTile.TechPillsSummary;
                 HeroMetaText.Text = _heroTile.Subtitle;
                 HeroOverviewText.Text = string.IsNullOrWhiteSpace(_heroTile.Enrichment?.Overview)
                     ? $"路径：{_heroTile.File.Path}（自摄视频直接复用本地 NFO/海报；影视目录可点「扫描与刮削」）"
@@ -241,7 +295,7 @@ public sealed partial class CinemaPage : Page
     {
         var q = SearchBox.Text.Trim();
         var filtered = _allTiles.Where(t =>
-            (_filter == "all" || t.Kind == _filter) &&
+            (_filter == "all" || (_filter == "favorites" ? t.IsFavorited : t.Kind == _filter)) &&
             (string.IsNullOrWhiteSpace(q) || t.DisplayTitle.Contains(q, StringComparison.OrdinalIgnoreCase) || t.File.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
         ).ToList();
 
@@ -413,7 +467,27 @@ public sealed partial class CinemaPage : Page
     private async Task ShowDetailDialogAsync(CinemaTileVm tile)
     {
         var enr = tile.Enrichment;
-        var panel = new StackPanel { Spacing = 10, MinWidth = 480 };
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        var parentDir = OpenListPath.Parent(tile.File.Path);
+        var parsed = MediaScraperService.ParseFileName(tile.File.Name);
+
+        var panel = new StackPanel { Spacing = 10, MinWidth = 520 };
+        if (!string.IsNullOrWhiteSpace(tile.TechPillsSummary))
+        {
+            var pillsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            foreach (var p in tile.TechPills)
+            {
+                pillsRow.Children.Add(new Border
+                {
+                    Padding = new Thickness(8, 3, 8, 3),
+                    CornerRadius = new CornerRadius(8),
+                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(64, 10, 132, 255)),
+                    Child = new TextBlock { Text = p, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }
+                });
+            }
+            panel.Children.Add(pillsRow);
+        }
         panel.Children.Add(new TextBlock { Text = tile.Subtitle + (string.IsNullOrWhiteSpace(enr?.Genres) ? "" : $" · {enr.Genres}"), Opacity = 0.78 });
         if (!string.IsNullOrWhiteSpace(enr?.Overview))
             panel.Children.Add(new TextBlock { Text = enr.Overview, TextWrapping = TextWrapping.Wrap });
@@ -421,8 +495,107 @@ public sealed partial class CinemaPage : Page
         if (enr?.TmdbId is > 0 || enr?.BangumiId is > 0)
             panel.Children.Add(new TextBlock { Text = $"数据源：{enr.Source}  TMDB={enr.TmdbId?.ToString() ?? "—"}  Bangumi={enr.BangumiId?.ToString() ?? "—"}", FontSize = 11, Opacity = 0.65 });
 
-        // Swiftfin / NipaPlay Style Sibling Season & Episode Selector
-        var parentDir = OpenListPath.Parent(tile.File.Path);
+        // NeoPlayer 1.7.3 Action Strip: Favorite | Wyzie Online Subtitles | DandanPlay Danmaku | Skip Intro/Outro
+        var neoStatus = new TextBlock { FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var neoResultsList = new ListView { MaxHeight = 150, SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, Visibility = Visibility.Collapsed };
+        var skipRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
+        var introBox = new TextBox { Header = "片头(秒)", Width = 90, Text = "0" };
+        var outroBox = new TextBox { Header = "片尾(秒)", Width = 90, Text = "0" };
+        var saveSkipBtn = new Button { Content = "保存跳过", VerticalAlignment = VerticalAlignment.Bottom };
+        saveSkipBtn.Click += async (_, _) =>
+        {
+            int.TryParse(introBox.Text.Trim(), out var iSec);
+            int.TryParse(outroBox.Text.Trim(), out var oSec);
+            var ok = await _coordinator.GlassEngine.SaveSkipConfigAsync(parentDir, iSec, oSec);
+            neoStatus.Visibility = Visibility.Visible;
+            neoStatus.Text = ok ? $"已保存目录片头 {iSec}s / 片尾 {oSec}s 自动跳过配置" : "保存失败（请确认本地 Go 引擎运行中）";
+            skipRow.Visibility = Visibility.Collapsed;
+        };
+        skipRow.Children.Add(introBox);
+        skipRow.Children.Add(outroBox);
+        skipRow.Children.Add(saveSkipBtn);
+
+        var favBtn = new Button { Content = tile.IsFavorited ? "♥ 已收藏" : "♡ 收藏", CornerRadius = new CornerRadius(16) };
+        favBtn.Click += async (_, _) =>
+        {
+            if (site is null) return;
+            var next = !tile.IsFavorited;
+            tile.IsFavorited = next;
+            if (next) _favorites.Add(tile.File.Path); else _favorites.Remove(tile.File.Path);
+            favBtn.Content = next ? "♥ 已收藏" : "♡ 收藏";
+            await _coordinator.GlassEngine.SetFavoriteAsync(site.Id.ToString(), tile.File.Path, "video", next);
+        };
+
+        var loadedSubs = new List<OpenListDrive.Service.GlassEngineClient.WyzieSubtitleDto>();
+        var subBtn = new Button { Content = "🔍 Wyzie 搜字幕存云盘", CornerRadius = new CornerRadius(16) };
+        subBtn.Click += async (_, _) =>
+        {
+            neoStatus.Visibility = Visibility.Visible;
+            neoStatus.Text = $"正在通过统一 Go 引擎检索「{tile.DisplayTitle}」中文字幕…";
+            neoResultsList.Visibility = Visibility.Collapsed;
+            try
+            {
+                loadedSubs = await _coordinator.GlassEngine.SearchWyzieSubtitlesAsync(tile.DisplayTitle, enr?.SeasonNum ?? parsed.Season ?? 0, enr?.EpisodeNum ?? parsed.Episode ?? 0, "zh");
+                if (loadedSubs.Count == 0) { neoStatus.Text = "未找到在线中文字幕"; return; }
+                neoResultsList.ItemsSource = loadedSubs.Take(12).Select(s => $"[{s.Format.ToUpperInvariant()}] {s.Display}").ToList();
+                neoResultsList.Visibility = Visibility.Visible;
+                neoStatus.Text = $"找到 {loadedSubs.Count} 条中文字幕，点击任意条目立即下载写回云盘同目录：";
+            }
+            catch (Exception ex) { neoStatus.Text = $"字幕检索失败：{ex.Message}"; }
+        };
+        neoResultsList.ItemClick += async (_, args) =>
+        {
+            if (client is null || loadedSubs.Count == 0) return;
+            var idx = neoResultsList.Items.IndexOf(args.ClickedItem);
+            if (idx < 0 || idx >= loadedSubs.Count) return;
+            var sub = loadedSubs[idx];
+            neoStatus.Text = "正在下载并写回 OpenList 云盘…";
+            try
+            {
+                var saved = await _coordinator.GlassEngine.DownloadSubtitleToCloudAsync(sub.Url, tile.File.Path, sub.Language, sub.Format, client.BaseUri.AbsoluteUri, client.CurrentToken ?? "");
+                neoStatus.Text = $"✅ 字幕已保存到云盘：{saved}";
+            }
+            catch (Exception ex) { neoStatus.Text = $"保存失败：{ex.Message}"; }
+        };
+
+        var danmuBtn = new Button { Content = "💬 弹弹play 弹幕匹配", CornerRadius = new CornerRadius(16) };
+        danmuBtn.Click += async (_, _) =>
+        {
+            neoStatus.Visibility = Visibility.Visible;
+            neoStatus.Text = $"正在检索「{tile.DisplayTitle}」弹弹play弹幕…";
+            loadedSubs.Clear();
+            neoResultsList.Visibility = Visibility.Collapsed;
+            try
+            {
+                var eps = await _coordinator.GlassEngine.SearchDanmakuEpisodesAsync(tile.DisplayTitle, (enr?.EpisodeNum ?? parsed.Episode)?.ToString() ?? "");
+                if (eps.Count == 0) { neoStatus.Text = "未在弹弹play找到匹配集数"; return; }
+                neoResultsList.ItemsSource = eps.Take(12).Select(ep => $"[#{ep.EpisodeId}] {ep.AnimeTitle} · {ep.EpisodeTitle}").ToList();
+                neoResultsList.Visibility = Visibility.Visible;
+                neoStatus.Text = $"已匹配 {eps.Count} 条弹弹play弹幕资源：";
+            }
+            catch (Exception ex) { neoStatus.Text = $"弹幕检索失败：{ex.Message}"; }
+        };
+
+        var skipBtn = new Button { Content = "⏭ 片头片尾跳过", CornerRadius = new CornerRadius(16) };
+        skipBtn.Click += async (_, _) =>
+        {
+            var cfg = await _coordinator.GlassEngine.GetSkipConfigAsync(parentDir);
+            introBox.Text = cfg.IntroSec.ToString();
+            outroBox.Text = cfg.OutroSec.ToString();
+            skipRow.Visibility = skipRow.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        };
+
+        var actionBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actionBar.Children.Add(favBtn);
+        actionBar.Children.Add(subBtn);
+        actionBar.Children.Add(danmuBtn);
+        actionBar.Children.Add(skipBtn);
+        panel.Children.Add(actionBar);
+        panel.Children.Add(skipRow);
+        panel.Children.Add(neoStatus);
+        panel.Children.Add(neoResultsList);
+
+        // Swiftfin / NipaPlay / NeoPlayer Sibling Season & Episode Selector
         var siblingEpisodes = _allTiles
             .Where(t => OpenListPath.Parent(t.File.Path).Equals(parentDir, StringComparison.OrdinalIgnoreCase))
             .OrderBy(t => t.Enrichment?.SeasonNum ?? 0)

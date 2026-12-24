@@ -61,7 +61,7 @@ let package = Package(
                 .linkedFramework("AVKit"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("QuickLookUI"),
-                .linkedFramework("WebKit")
+                .linkedFramework("PDFKit")
             ]
         ),
         .testTarget(

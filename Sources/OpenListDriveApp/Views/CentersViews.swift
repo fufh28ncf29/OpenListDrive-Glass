@@ -1,8 +1,8 @@
 import AppKit
 import OpenListCore
 import OpenListSDK
+import PDFKit
 import SwiftUI
-import WebKit
 
 // MARK: - Shared macOS 3-Center Store (Reuses coordinator.database global index — ZERO duplicate DB!)
 
@@ -479,95 +479,182 @@ struct MacMusicCenterView: View {
     }
 }
 
-// MARK: - 3. macOS Books & Comics Center (Apple Books Liquid Glass + WKWebView Reader)
+// MARK: - 3. macOS Books & Comics Center (100% Native PDFKit + SwiftUI Typography Reader + QuickLook/Apple Books, Zero WebKit!)
 
-private struct MacBookWebView: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> WKWebView {
-        let wv = WKWebView()
-        wv.load(URLRequest(url: url))
-        return wv
+private struct NativeMacPDFView: NSViewRepresentable {
+    let data: Data
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.document = PDFDocument(data: data)
+        return view
     }
-    func updateNSView(_ nsView: WKWebView, context: Context) {}
+    func updateNSView(_ nsView: PDFView, context: Context) {}
 }
 
 struct MacBooksCenterView: View {
     @Bindable var coordinator: AppCoordinator
     @State private var books: [RemoteFileItem] = []
     @State private var search = ""
-    @State private var readerURL: URL?
     @State private var readerTitle = ""
-    private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "cbz", "cbr"]
+    @State private var readerPdfData: Data?
+    @State private var readerPlainText: String?
+    @State private var readerFontSize: CGFloat = 18
+    @State private var readerTheme: String = "dark" // light | sepia | dark
+    @State private var isLoadingBook = false
+    private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr"]
 
     private var filtered: [RemoteFileItem] {
         search.isEmpty ? books : books.filter { $0.name.localizedCaseInsensitiveContains(search) }
     }
 
+    private var isReaderOpen: Bool { readerPdfData != nil || readerPlainText != nil }
+
     var body: some View {
         ZStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Image(systemName: "books.vertical.fill").font(.title2).foregroundStyle(Color.accentColor)
-                        Text("图书与漫画中心").font(.title2.weight(.bold))
-                        Text("\(filtered.count) 本").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
-                        Spacer()
-                        TextField("搜索书名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
-                    }
-                    Text("共享全局目录索引 · 支持 EPUB / MOBI / AZW3 / PDF / TXT / CBZ 漫画阅读").font(.caption).foregroundStyle(.secondary)
-
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 156, maximum: 190), spacing: 14)], spacing: 14) {
-                        ForEach(filtered) { item in
-                            let ext = (item.name as NSString).pathExtension.uppercased()
-                            Button { openBook(item) } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(LinearGradient(colors: [Color.accentColor.opacity(0.65), Color.indigo.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(height: 180)
-                                        .overlay(VStack(alignment: .leading, spacing: 6) {
-                                            Text(ext).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.black.opacity(0.35), in: Capsule()).foregroundStyle(.white)
-                                            Spacer()
-                                            Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.bold)).foregroundStyle(.white).lineLimit(3)
-                                        }.padding(12), alignment: .leading)
-                                    Text((item.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
-                                    Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
-                                }
-                                .padding(8)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }.padding(20).padding(.bottom, 86)
-            }
-
-            if let u = readerURL {
-                VStack(spacing: 0) {
-                    HStack {
-                        Button("← 返回书架") { readerURL = nil }.buttonStyle(.borderedProminent)
-                        Text(readerTitle).font(.headline).lineLimit(1)
-                        Spacer()
-                    }.padding(12).background(.ultraThinMaterial)
-                    MacBookWebView(url: u)
-                }.background(Color(nsColor: .windowBackgroundColor))
+            shelfScrollView
+            if isReaderOpen {
+                nativeReaderOverlay
             }
         }
         .task {
-            guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: bookExts) {
-                books = hits
+            await loadBooks()
+        }
+    }
+
+    @ViewBuilder
+    private var shelfScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Image(systemName: "books.vertical.fill").font(.title2).foregroundStyle(Color.accentColor)
+                    Text("图书与漫画中心").font(.title2.weight(.bold))
+                    Text("\(filtered.count) 本").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
+                    if isLoadingBook { ProgressView().controlSize(.small) }
+                    Spacer()
+                    TextField("搜索书名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
+                }
+                Text("共享全局目录索引 · 原生 PDFKit / 护眼排版阅读器（零 WebKit）· EPUB / MOBI / CBZ 一键用 macOS 图书或 QuickLook 打开")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 156, maximum: 190), spacing: 14)], spacing: 14) {
+                    ForEach(filtered) { item in
+                        bookCard(item)
+                    }
+                }
+            }.padding(20).padding(.bottom, 86)
+        }
+    }
+
+    private func bookCard(_ item: RemoteFileItem) -> some View {
+        let ext = (item.name as NSString).pathExtension.uppercased()
+        return Button { openBook(item) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.accentColor.opacity(0.65), Color.indigo.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(height: 180)
+                    .overlay(VStack(alignment: .leading, spacing: 6) {
+                        Text(ext).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.black.opacity(0.35), in: Capsule()).foregroundStyle(.white)
+                        Spacer()
+                        Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.bold)).foregroundStyle(.white).lineLimit(3)
+                    }.padding(12), alignment: .leading)
+                Text((item.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
             }
+            .padding(8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var nativeReaderOverlay: some View {
+        let bgColor: Color = readerTheme == "light" ? Color(red: 0.98, green: 0.98, blue: 0.99)
+            : readerTheme == "sepia" ? Color(red: 0.96, green: 0.93, blue: 0.85)
+            : Color(red: 0.08, green: 0.09, blue: 0.11)
+        let fgColor: Color = readerTheme == "dark" ? Color(white: 0.92) : Color(red: 0.15, green: 0.13, blue: 0.11)
+
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button("← 返回书架") { readerPdfData = nil; readerPlainText = nil }.buttonStyle(.borderedProminent)
+                Text(readerTitle).font(.headline).lineLimit(1)
+                Spacer()
+                if readerPlainText != nil {
+                    Button("A-") { readerFontSize = max(13, readerFontSize - 2) }.buttonStyle(.bordered)
+                    Button("A+") { readerFontSize = min(32, readerFontSize + 2) }.buttonStyle(.bordered)
+                    Picker("", selection: $readerTheme) {
+                        Text("暗黑").tag("dark")
+                        Text("羊皮纸").tag("sepia")
+                        Text("明亮").tag("light")
+                    }.pickerStyle(.segmented).frame(width: 190)
+                }
+            }.padding(12).background(.ultraThinMaterial)
+
+            if let data = readerPdfData {
+                NativeMacPDFView(data: data)
+            } else if let text = readerPlainText {
+                ScrollView {
+                    Text(text)
+                        .font(.system(size: readerFontSize, weight: .regular, design: .serif))
+                        .lineSpacing(8)
+                        .foregroundStyle(fgColor)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 780, alignment: .leading)
+                        .padding(.horizontal, 36)
+                        .padding(.vertical, 28)
+                        .frame(maxWidth: .infinity)
+                }
+                .background(bgColor)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func loadBooks() async {
+        guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
+        if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: bookExts) {
+            books = hits
         }
     }
 
     private func openBook(_ item: RemoteFileItem) {
         guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
+        let ext = (item.name as NSString).pathExtension.lowercased()
+        let title = (item.name as NSString).deletingPathExtension
+        isLoadingBook = true
         Task {
+            defer { isLoadingBook = false }
+            let url: URL?
             if let proxy = client.proxyStreamURL(for: item.path, sign: item.sign) {
-                readerTitle = (item.name as NSString).deletingPathExtension
-                readerURL = proxy
-            } else if let full = try? await client.getItem(path: item.path), let proxy = client.proxyStreamURL(for: full.path, sign: full.sign) {
-                readerTitle = (item.name as NSString).deletingPathExtension
-                readerURL = proxy
+                url = proxy
+            } else if let full = try? await client.getItem(path: item.path) {
+                url = client.proxyStreamURL(for: full.path, sign: full.sign)
+            } else {
+                url = nil
+            }
+            guard let bookURL = url else { return }
+            if ext == "pdf" {
+                if let (data, _) = try? await URLSession.shared.data(from: bookURL), !data.isEmpty {
+                    readerTitle = title
+                    readerPlainText = nil
+                    readerPdfData = data
+                }
+            } else if ext == "txt" || ext == "md" || ext == "markdown" {
+                if let (data, _) = try? await URLSession.shared.data(from: bookURL),
+                   let str = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) {
+                    readerTitle = title
+                    readerPdfData = nil
+                    readerPlainText = str
+                }
+            } else {
+                // Download EPUB/MOBI/AZW3/CBZ to temp cache and open natively with macOS Apple Books / default reader
+                if let (data, _) = try? await URLSession.shared.data(from: bookURL), !data.isEmpty {
+                    let cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("OpenListBooks", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+                    let localFile = cacheDir.appendingPathComponent(item.name)
+                    try? data.write(to: localFile, options: .atomic)
+                    NSWorkspace.shared.open(localFile)
+                }
             }
         }
     }

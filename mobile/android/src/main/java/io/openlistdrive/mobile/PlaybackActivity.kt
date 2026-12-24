@@ -54,6 +54,16 @@ class PlaybackActivity : ComponentActivity() {
     }
 
     private val sessionId by lazy { intent.getStringExtra("session").orEmpty() }
+    internal var onVolumePageTurn: ((Int) -> Unit)? = null
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        val turn = onVolumePageTurn
+        if (turn != null) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) { turn(-1); return true }
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) { turn(1); return true }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -1,117 +1,290 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="sepia">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <title>OpenList Drive Glass Reader</title>
 <style>
-  :root {
-    --bg: #111319; --fg: #e7ebf2; --muted: #98a2b3; --card: rgba(24,28,38,0.86);
-    --border: rgba(255,255,255,0.12); --accent: #4c9aff; --panel-bg: rgba(18,21,29,0.94);
+  /* Authentic eye-care palettes ported from Aminark/legado-ios ReaderAppearance.swift */
+  :root, html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #666c78;
+    --bar-bg: rgba(255,255,255,0.96); --panel-bg: rgba(255,255,255,0.98);
+    --border: rgba(0,0,0,0.10); --chip: rgba(0,0,0,0.06); --accent: #0a84ff;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
   }
-  body.theme-light { --bg:#fafafa; --fg:#1d2129; --muted:#5c6676; --card:rgba(255,255,255,0.88); --border:rgba(0,0,0,0.09); --panel-bg:rgba(255,255,255,0.96); }
-  body.theme-sepia { --bg:#f5eedc; --fg:#3c3123; --muted:#786752; --card:rgba(247,239,220,0.90); --border:rgba(60,49,35,0.12); --panel-bg:rgba(248,242,226,0.97); }
-  body.theme-sage  { --bg:#e5efe6; --fg:#1f3324; --muted:#4b6852; --card:rgba(232,243,234,0.90); --border:rgba(31,51,36,0.12); --panel-bg:rgba(236,245,237,0.97); }
-  body.theme-oled  { --bg:#000000; --fg:#d8dde6; --muted:#7d8796; --card:rgba(12,12,16,0.90); --border:rgba(255,255,255,0.10); --panel-bg:rgba(8,8,12,0.96); }
+  html[data-theme="sepia"] {
+    color-scheme: light;
+    --bg: #f5eedc; --fg: #3c3123; --muted: #7a6852;
+    --bar-bg: rgba(246,238,218,0.97); --panel-bg: rgba(249,243,227,0.99);
+    --border: rgba(60,49,35,0.14); --chip: rgba(60,49,35,0.08); --accent: #9a5b13;
+  }
+  html[data-theme="wechat"] {
+    color-scheme: light;
+    --bg: #c0edc6; --fg: #0b0b0b; --muted: #2d5535;
+    --bar-bg: rgba(196,238,202,0.97); --panel-bg: rgba(206,242,211,0.99);
+    --border: rgba(11,55,20,0.14); --chip: rgba(11,55,20,0.08); --accent: #147a36;
+  }
+  html[data-theme="paper"] {
+    color-scheme: light;
+    --bg: #ddc090; --fg: #3e3422; --muted: #6e5a39;
+    --bar-bg: rgba(224,196,148,0.97); --panel-bg: rgba(230,205,162,0.99);
+    --border: rgba(62,52,34,0.16); --chip: rgba(62,52,34,0.09); --accent: #8c4a08;
+  }
+  html[data-theme="sage"] {
+    color-scheme: light;
+    --bg: #c2d8aa; --fg: #26331a; --muted: #4b5e39;
+    --bar-bg: rgba(198,219,175,0.97); --panel-bg: rgba(208,226,188,0.99);
+    --border: rgba(38,51,26,0.15); --chip: rgba(38,51,26,0.08); --accent: #2f6b2f;
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #16181f; --fg: #dce1ec; --muted: #8c95a6;
+    --bar-bg: rgba(22,25,34,0.96); --panel-bg: rgba(20,23,31,0.98);
+    --border: rgba(255,255,255,0.11); --chip: rgba(255,255,255,0.09); --accent: #4c9aff;
+  }
+  html[data-theme="oled"] {
+    color-scheme: dark;
+    --bg: #000000; --fg: #adadad; --muted: #6f7682;
+    --bar-bg: rgba(12,12,16,0.96); --panel-bg: rgba(10,10,14,0.98);
+    --border: rgba(255,255,255,0.10); --chip: rgba(255,255,255,0.08); --accent: #4c9aff;
+  }
 
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-    background: var(--bg); color: var(--fg);
+    background: var(--bg); background-color: var(--bg); color: var(--fg);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    transition: background .2s ease, color .2s ease;
+    user-select: none; -webkit-user-select: none;
   }
-  #stage { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  #viewport { flex: 1; position: relative; overflow: hidden; }
-  foliate-view { width: 100%; height: 100%; display: block; }
+
+  #stage {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--fg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  #viewport {
+    position: relative; flex: 1; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--fg);
+  }
+  foliate-view {
+    width: 100%; height: 100%; display: block;
+    background: var(--bg);
+    padding-top: calc(var(--safe-top) + 18px);
+    padding-bottom: calc(var(--safe-bottom) + 24px);
+  }
+
+  /* True Horizontal Paginated Book Engine for TXT / MD (with optional Scrolled mode) */
   #txt-reader {
-    display: none; width: 100%; height: 100%; overflow-y: auto;
-    padding: 72px min(10vw, 120px) 100px; line-height: 1.9; font-size: 18px;
-    white-space: pre-wrap; word-break: break-word;
+    display: none; position: absolute; inset: 0;
+    background: var(--bg); color: var(--fg);
+    overflow: hidden;
+    padding-top: calc(var(--safe-top) + 26px);
+    padding-bottom: calc(var(--safe-bottom) + 30px);
+    touch-action: none;
   }
-  #txt-reader h2.txt-chapter {
-    margin: 2.2em 0 0.8em; font-size: 1.3em; font-weight: 700;
-    border-bottom: 1px solid var(--border); padding-bottom: 6px;
+  #txt-reader.scrolled-mode {
+    overflow-y: auto; overflow-x: hidden;
+    touch-action: pan-y;
+    padding-left: 20px; padding-right: 20px;
+    padding-top: calc(var(--safe-top) + 54px);
+    padding-bottom: calc(var(--safe-bottom) + 84px);
   }
-  #pdf-frame { display: none; width: 100%; height: 100%; border: 0; background: #1e222b; }
+  #txt-track {
+    height: 100%; width: 100%;
+    color: var(--fg); background: var(--bg);
+    white-space: pre-wrap; word-break: break-word; text-align: justify;
+    will-change: transform;
+  }
+  #txt-reader.paginated-mode #txt-track {
+    column-fill: auto;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #txt-reader.paginated-mode.dragging #txt-track {
+    transition: none;
+  }
+  #txt-reader.scrolled-mode #txt-track {
+    height: auto; column-width: auto !important; column-gap: 0 !important;
+    transform: none !important;
+  }
+  #txt-track p.txt-para {
+    margin: 0 0 0.72em 0; text-indent: 2em; color: var(--fg);
+  }
+  #txt-track h2.txt-chapter {
+    margin: 1.2em 0 0.75em; font-size: 1.24em; font-weight: 700;
+    color: var(--fg); line-height: 1.4;
+    break-before: column; -webkit-column-break-before: always;
+  }
+  #txt-track h2.txt-chapter:first-child {
+    break-before: auto; -webkit-column-break-before: auto; margin-top: 0.2em;
+  }
+  #pdf-frame { display: none; width: 100%; height: 100%; border: 0; background: var(--bg); }
 
-  /* Floating Apple Liquid Glass Top & Bottom Capsules (inspired by Readest & Apple Books) */
+  /* Subtle Immersive Running Header & Footer (Legado / Apple Books / Kindle style) */
+  #imm-header {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 12; pointer-events: none;
+    padding: calc(var(--safe-top) + 4px) 18px 2px;
+    font-size: 11px; color: var(--muted); opacity: 0.78;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #imm-footer {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 12; pointer-events: none;
+    padding: 2px 18px calc(var(--safe-bottom) + 6px);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    font-size: 11px; color: var(--muted); opacity: 0.82;
+    font-variant-numeric: tabular-nums;
+  }
+  #imm-footer-left { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #imm-footer-right { flex-shrink: 0; white-space: nowrap; }
+
+  /* Full-Width Edge-Docked Legado / Readest Top & Bottom Control Bars (ZERO collisions, ZERO clipping!) */
   .glass-bar {
-    position: fixed; left: 16px; right: 16px; z-index: 30;
-    background: var(--card); border: 1px solid var(--border);
+    position: fixed; left: 0; right: 0; z-index: 30;
+    background: var(--bar-bg); color: var(--fg);
     backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
-    border-radius: 22px; padding: 8px 14px;
+    box-shadow: 0 6px 26px rgba(0,0,0,0.18);
+    transition: opacity .22s ease, transform .24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #top-bar {
+    top: 0;
+    border-bottom: 1px solid var(--border);
+    padding: calc(var(--safe-top) + 8px) 12px 10px;
     display: flex; align-items: center; gap: 8px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.22);
-    transition: opacity .22s ease, transform .22s ease;
   }
-  #top-bar { top: 12px; }
-  #bottom-bar { bottom: 14px; }
-  .bars-hidden .glass-bar { opacity: 0; pointer-events: none; transform: translateY(-10px); }
-  .bars-hidden #bottom-bar { transform: translateY(10px); }
+  #bottom-bar {
+    bottom: 0;
+    border-top: 1px solid var(--border);
+    padding: 10px 14px calc(var(--safe-bottom) + 10px);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  body.bars-hidden #top-bar { opacity: 0; pointer-events: none; transform: translateY(-100%); }
+  body.bars-hidden #bottom-bar { opacity: 0; pointer-events: none; transform: translateY(100%); }
 
-  .book-title { flex: 1; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pill-btn {
-    border: 1px solid var(--border); background: rgba(128,128,128,0.12); color: var(--fg);
-    border-radius: 16px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  .book-title {
+    flex: 1; min-width: 0; font-weight: 600; font-size: 15px; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .pill-btn:hover { background: rgba(128,128,128,0.24); }
+  .icon-btn {
+    border: 0; background: var(--chip); color: var(--fg);
+    border-radius: 18px; height: 34px; min-width: 34px; padding: 0 10px;
+    font-size: 13px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  }
+  .icon-btn.hidden { display: none; }
+
+  .bottom-progress-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+  }
+  .chap-btn {
+    border: 0; background: transparent; color: var(--fg);
+    font-size: 12px; font-weight: 600; padding: 4px 6px; cursor: pointer;
+    flex-shrink: 0; white-space: nowrap; opacity: 0.9;
+  }
+  #progress-slider {
+    flex: 1; min-width: 0; width: 100%; height: 24px; accent-color: var(--accent); margin: 0;
+  }
+  #pct-label {
+    font-size: 12px; color: var(--muted); flex-shrink: 0; min-width: 36px; text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bottom-actions-grid {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; width: 100%;
+  }
+  .act-btn {
+    border: 0; background: transparent; color: var(--fg);
+    border-radius: 12px; padding: 5px 2px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    font-size: 11px; font-weight: 500; min-width: 0;
+  }
+  .act-btn .act-ic { font-size: 16px; line-height: 1.1; }
+  .act-btn.active { background: var(--chip); color: var(--accent); font-weight: 700; }
+
+  .pill-btn {
+    border: 1px solid var(--border); background: var(--chip); color: var(--fg);
+    border-radius: 16px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
+  }
   .pill-btn.active { background: var(--accent); color: #fff; border-color: transparent; }
 
-  /* Side Drawer (TOC / Full-Text Search / Multi-Color Notes / Typography) */
+  /* Responsive Bottom Sheet / Side Drawer (Legado / Readest Inspector) */
+  #drawer-backdrop {
+    position: fixed; inset: 0; z-index: 38; display: none;
+    background: rgba(0,0,0,0.32);
+  }
+  #drawer-backdrop.open { display: block; }
   #drawer {
-    position: fixed; top: 68px; bottom: 72px; right: 16px; width: min(360px, calc(100vw - 32px));
-    z-index: 40; display: none; flex-direction: column;
-    background: var(--panel-bg); border: 1px solid var(--border); border-radius: 22px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    height: min(68vh, 520px); display: none; flex-direction: column;
+    background: var(--panel-bg); color: var(--fg);
+    border-top: 1px solid var(--border); border-radius: 22px 22px 0 0;
+    padding-bottom: var(--safe-bottom);
     backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
-    box-shadow: 0 18px 48px rgba(0,0,0,0.34); overflow: hidden;
+    box-shadow: 0 -14px 40px rgba(0,0,0,0.28); overflow: hidden;
+  }
+  @media (min-width: 760px) {
+    #drawer {
+      left: auto; top: 64px; bottom: 112px; right: 16px;
+      width: 370px; height: auto; border: 1px solid var(--border); border-radius: 22px; padding-bottom: 0;
+    }
   }
   #drawer.open { display: flex; }
-  .drawer-tabs { display: flex; border-bottom: 1px solid var(--border); padding: 8px; gap: 6px; }
-  .drawer-tabs button { flex: 1; justify-content: center; }
+  .drawer-tabs { display: flex; border-bottom: 1px solid var(--border); padding: 10px 10px 8px; gap: 6px; }
+  .drawer-tabs button { flex: 1; }
   .drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 
   .toc-item, .search-hit, .note-card {
-    padding: 9px 11px; border-radius: 12px; border: 1px solid var(--border);
-    background: rgba(128,128,128,0.07); cursor: pointer; font-size: 13px; line-height: 1.45;
+    padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--chip); color: var(--fg); cursor: pointer; font-size: 13px; line-height: 1.45;
   }
-  .toc-item:hover, .search-hit:hover { background: rgba(76,154,255,0.16); }
+  .toc-item.current { border-color: var(--accent); color: var(--accent); font-weight: 700; }
   .note-card { border-left: 4px solid #f5c542; }
   .note-card.green { border-left-color: #4ade80; }
   .note-card.blue { border-left-color: #60a5fa; }
   .note-card.pink { border-left-color: #f472b6; }
-  .note-meta { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; }
+  .note-meta { font-size: 11px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between; align-items: center; }
 
-  .setting-group { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .setting-group { display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
   .setting-label { font-size: 12px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; }
-  .theme-row { display: flex; gap: 8px; }
-  .theme-dot {
-    width: 34px; height: 34px; border-radius: 50%; cursor: pointer; border: 2px solid var(--border);
+  .theme-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .theme-chip {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; padding: 0;
   }
-  .theme-dot.active { border-color: var(--accent); transform: scale(1.1); }
+  .theme-dot {
+    width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--border);
+    display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
+  }
+  .theme-chip.active .theme-dot { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .theme-chip.active { color: var(--accent); font-weight: 700; }
+
   .search-row { display: flex; gap: 6px; }
   .search-row input {
-    flex: 1; padding: 8px 11px; border-radius: 12px; border: 1px solid var(--border);
-    background: rgba(128,128,128,0.10); color: var(--fg); outline: none; font-size: 13px;
+    flex: 1; min-width: 0; padding: 8px 11px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--chip); color: var(--fg); outline: none; font-size: 13px;
   }
 
-  #progress-slider { flex: 1; accent-color: var(--accent); }
-  #pct-label { font-size: 12px; color: var(--muted); min-width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
   #status-toast {
     position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 50;
-    background: var(--card); border: 1px solid var(--border); border-radius: 18px;
-    padding: 14px 22px; font-size: 14px; font-weight: 600; backdrop-filter: blur(18px);
+    background: var(--panel-bg); color: var(--fg); border: 1px solid var(--border); border-radius: 18px;
+    padding: 12px 20px; font-size: 13px; font-weight: 600; max-width: 82vw; text-align: center;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.24);
   }
-  .tap-zone-prev, .tap-zone-next { position: fixed; top: 64px; bottom: 68px; width: 12%; z-index: 15; }
-  .tap-zone-prev { left: 0; }
-  .tap-zone-next { right: 0; }
+  #gesture-hint {
+    position: fixed; bottom: calc(var(--safe-bottom) + 42px); left: 50%; transform: translateX(-50%);
+    z-index: 25; pointer-events: none;
+    background: rgba(0,0,0,0.68); color: #fff; border-radius: 999px;
+    padding: 6px 14px; font-size: 11px; white-space: nowrap;
+    opacity: 0; transition: opacity .35s ease;
+  }
+  #gesture-hint.show { opacity: 1; }
 
   /* Readest-style Inline Floating Selection Highlight Popover Toolbar */
   #sel-popover {
     position: fixed; z-index: 55; display: none; align-items: center; gap: 6px;
     padding: 7px 10px; border-radius: 20px;
-    background: var(--panel-bg); border: 1px solid var(--border);
+    background: var(--panel-bg); color: var(--fg); border: 1px solid var(--border);
     backdrop-filter: blur(22px) saturate(170%); -webkit-backdrop-filter: blur(22px) saturate(170%);
     box-shadow: 0 12px 32px rgba(0,0,0,0.34);
   }
@@ -123,45 +296,59 @@
   .hl-dot:hover { transform: scale(1.18); }
 </style>
 </head>
-<body class="theme-dark">
+<body class="bars-hidden">
 <div id="stage">
+  <div id="imm-header"></div>
+
   <div id="top-bar" class="glass-bar">
+    <button id="btn-back" class="icon-btn" title="返回书架">← 返回</button>
     <div id="book-title" class="book-title">正在加载图书…</div>
-    <button id="btn-toc" class="pill-btn" title="目录">目录</button>
-    <button id="btn-search" class="pill-btn" title="全文搜索">搜索</button>
-    <button id="btn-notes" class="pill-btn" title="划线与笔记">笔记</button>
-    <button id="btn-tts" class="pill-btn" title="语音朗读">朗读</button>
-    <button id="btn-style" class="pill-btn" title="排版与主题">Aa</button>
+    <button id="btn-bookmark" class="icon-btn" title="添加书签">🔖</button>
   </div>
 
   <div id="viewport">
-    <div id="txt-reader"></div>
+    <div id="txt-reader" class="paginated-mode"><div id="txt-track"></div></div>
     <iframe id="pdf-frame"></iframe>
-    <div class="tap-zone-prev" id="tap-prev"></div>
-    <div class="tap-zone-next" id="tap-next"></div>
+  </div>
+
+  <div id="imm-footer">
+    <span id="imm-footer-left"></span>
+    <span id="imm-footer-right">0%</span>
   </div>
 
   <div id="bottom-bar" class="glass-bar">
-    <button id="btn-prev" class="pill-btn">上一页</button>
-    <input id="progress-slider" type="range" min="0" max="1000" value="0" />
-    <span id="pct-label">0%</span>
-    <button id="btn-next" class="pill-btn">下一页</button>
+    <div class="bottom-progress-row">
+      <button id="btn-prev" class="chap-btn">上一页</button>
+      <input id="progress-slider" type="range" min="0" max="1000" value="0" />
+      <span id="pct-label">0%</span>
+      <button id="btn-next" class="chap-btn">下一页</button>
+    </div>
+    <div class="bottom-actions-grid">
+      <button id="btn-toc" class="act-btn"><span class="act-ic">☰</span><span>目录</span></button>
+      <button id="btn-daynight" class="act-btn"><span class="act-ic" id="ic-daynight">🌙</span><span id="lbl-daynight">夜间</span></button>
+      <button id="btn-style" class="act-btn"><span class="act-ic">Aa</span><span>排版</span></button>
+      <button id="btn-search" class="act-btn"><span class="act-ic">⌕</span><span>搜索</span></button>
+      <button id="btn-notes" class="act-btn"><span class="act-ic">✎</span><span>笔记</span></button>
+      <button id="btn-tts" class="act-btn"><span class="act-ic">♪</span><span>朗读</span></button>
+    </div>
   </div>
 </div>
 
-<!-- Unified Readest / Anx Reader / legado-ios Inspector Drawer -->
+<div id="drawer-backdrop"></div>
+<!-- Unified Legado / Readest Inspector Sheet -->
 <aside id="drawer">
   <div class="drawer-tabs">
     <button class="pill-btn" data-tab="toc">目录</button>
+    <button class="pill-btn" data-tab="style">排版</button>
     <button class="pill-btn" data-tab="search">搜索</button>
     <button class="pill-btn" data-tab="notes">笔记</button>
-    <button class="pill-btn" data-tab="style">排版</button>
-    <button class="pill-btn" id="btn-close-drawer">✕</button>
+    <button class="pill-btn" id="btn-close-drawer" style="flex:0 0 38px;">✕</button>
   </div>
   <div id="drawer-body" class="drawer-body"></div>
 </aside>
 
 <div id="status-toast">正在打开电子书引擎…</div>
+<div id="gesture-hint">左右滑动或点击两侧翻页 · 点击中间呼出菜单</div>
 
 <!-- Readest-style Inline Selection Highlight & Annotation Floating Popover -->
 <div id="sel-popover" role="toolbar" aria-label="划词操作">
@@ -182,25 +369,50 @@ const qs = new URLSearchParams(location.search);
 const bookUrl = qs.get('url') || '';
 const bookName = qs.get('name') || '未命名图书';
 const initialCfi = qs.get('cfi') || '';
-const ext = (bookName.split('.').pop() || '').toLowerCase();
+const showBack = qs.get('showBack') === '1';
+const safeTopPx = Math.max(0, Number(qs.get('safeTop') || 0));
+const safeBottomPx = Math.max(0, Number(qs.get('safeBottom') || 0));
+if (safeTopPx > 0) document.documentElement.style.setProperty('--safe-top', safeTopPx + 'px');
+if (safeBottomPx > 0) document.documentElement.style.setProperty('--safe-bottom', safeBottomPx + 'px');
 
+const ext = (bookName.split('.').pop() || '').toLowerCase();
 const titleEl = document.getElementById('book-title');
+const immHeaderEl = document.getElementById('imm-header');
+const immFooterLeft = document.getElementById('imm-footer-left');
+const immFooterRight = document.getElementById('imm-footer-right');
 const toastEl = document.getElementById('status-toast');
+const hintEl = document.getElementById('gesture-hint');
 const sliderEl = document.getElementById('progress-slider');
 const pctEl = document.getElementById('pct-label');
 const drawerEl = document.getElementById('drawer');
+const drawerBackdrop = document.getElementById('drawer-backdrop');
 const drawerBody = document.getElementById('drawer-body');
 const txtEl = document.getElementById('txt-reader');
+const txtTrack = document.getElementById('txt-track');
 const pdfEl = document.getElementById('pdf-frame');
+const backBtn = document.getElementById('btn-back');
+if (!showBack) backBtn.classList.add('hidden');
 
-titleEl.textContent = bookName.replace(/\.[^.]+$/, '');
+const cleanBookTitle = bookName.replace(/\.[^.]+$/, '');
+titleEl.textContent = cleanBookTitle;
+immHeaderEl.textContent = cleanBookTitle;
 
-// Persistent reader typography preferences (shared per-device via localStorage)
-const prefsKey = 'openlist.glass.reader.prefs.v2';
+const THEMES = {
+  light:  { label: '纸白',   bg: '#ffffff', fg: '#1a1a1a', dark: false },
+  sepia:  { label: '羊皮纸', bg: '#f5eedc', fg: '#3c3123', dark: false },
+  wechat: { label: '微信绿', bg: '#c0edc6', fg: '#0b0b0b', dark: false },
+  paper:  { label: '暖黄',   bg: '#ddc090', fg: '#3e3422', dark: false },
+  sage:   { label: '竹青',   bg: '#c2d8aa', fg: '#26331a', dark: false },
+  dark:   { label: '午夜暗', bg: '#16181f', fg: '#dce1ec', dark: true  },
+  oled:   { label: '纯黑',   bg: '#000000', fg: '#adadad', dark: true  },
+};
+
+const prefsKey = 'openlist.glass.reader.prefs.v3';
 const prefs = Object.assign({
-  theme: 'dark', fontSize: 18, lineHeight: 1.75, fontFamily: 'serif',
-  flow: 'paginated', columns: 'auto', marginPct: 7, ttsRate: 1.15
+  theme: 'sepia', lastDayTheme: 'sepia', fontSize: 19, lineHeight: 1.8, fontFamily: 'serif',
+  flow: 'paginated', columns: 'auto', marginPct: 6, ttsRate: 1.15
 }, JSON.parse(localStorage.getItem(prefsKey) || '{}'));
+if (!THEMES[prefs.theme]) prefs.theme = 'sepia';
 
 const notesKey = 'openlist.glass.reader.notes.' + encodeURIComponent(bookName);
 let notes = JSON.parse(localStorage.getItem(notesKey) || '[]');
@@ -208,13 +420,28 @@ let currentTab = 'toc';
 let foliateView = null;
 let tocEntries = [];
 let txtChapters = [];
+let txtPageIndex = 0;
+let txtTotalPages = 1;
+let txtStridePx = 360;
 let lastCfi = initialCfi;
 let lastFraction = 0;
 let lastChapterLabel = '';
 let ttsSpeaking = false;
+let barsVisible = false;
 
 function savePrefs() { localStorage.setItem(prefsKey, JSON.stringify(prefs)); applyTypography(); }
 function saveNotes() { localStorage.setItem(notesKey, JSON.stringify(notes)); }
+
+function emitHostEvent(payload) {
+  const json = JSON.stringify(payload);
+  try { window.chrome?.webview?.postMessage(json); } catch {}
+  try {
+    if (payload.type === 'close') window.AndroidBookBridge?.close?.();
+    else if (payload.type === 'theme') window.AndroidBookBridge?.onTheme?.(payload.bg || '', !!payload.dark);
+    else if (payload.type === 'chrome') window.AndroidBookBridge?.onChromeToggle?.(!!payload.visible);
+  } catch {}
+  try { window.webkit?.messageHandlers?.bookBridge?.postMessage(json); } catch {}
+}
 
 function emitHostMessage(payload) {
   // All three host bridges currently store progress; annotation messages used to reset it.
@@ -225,52 +452,167 @@ function emitHostMessage(payload) {
   try { window.webkit?.messageHandlers?.bookBridge?.postMessage(json); } catch {}
 }
 
-function reportProgress(cfi, fraction, label) {
+function setBarsVisible(visible) {
+  barsVisible = !!visible;
+  document.body.classList.toggle('bars-hidden', !barsVisible);
+  emitHostEvent({ type: 'chrome', visible: barsVisible });
+}
+
+function toggleBars() {
+  if (drawerEl.classList.contains('open')) { closeDrawer(); return; }
+  setBarsVisible(!barsVisible);
+}
+
+function nowClock() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function updateFooterText(pageInfo = '') {
+  immFooterLeft.textContent = lastChapterLabel || cleanBookTitle;
+  const pct = Math.round(lastFraction * 100) + '%';
+  immFooterRight.textContent = (pageInfo ? pageInfo + ' · ' : '') + pct + ' · ' + nowClock();
+  pctEl.textContent = pct;
+}
+
+function reportProgress(cfi, fraction, label, pageInfo = '') {
   lastCfi = cfi || lastCfi;
   lastFraction = Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : lastFraction;
   if (label) lastChapterLabel = label;
   sliderEl.value = String(Math.round(lastFraction * 1000));
-  pctEl.textContent = (lastChapterLabel ? lastChapterLabel.slice(0, 12) + ' · ' : '') + Math.round(lastFraction * 100) + '%';
+  updateFooterText(pageInfo);
   emitHostMessage({ type: 'progress', cfi: lastCfi, fraction: lastFraction, label: lastChapterLabel });
 }
 
 function getThemeColors() {
-  const map = {
-    light: { bg: '#fafafa', fg: '#1d2129' },
-    sepia: { bg: '#f5eedc', fg: '#3c3123' },
-    sage:  { bg: '#e5efe6', fg: '#1f3324' },
-    dark:  { bg: '#111319', fg: '#e7ebf2' },
-    oled:  { bg: '#000000', fg: '#d8dde6' },
-  };
-  return map[prefs.theme] || map.dark;
+  return THEMES[prefs.theme] || THEMES.sepia;
+}
+
+function updateDayNightButton() {
+  const isDark = getThemeColors().dark;
+  const ic = document.getElementById('ic-daynight');
+  const lb = document.getElementById('lbl-daynight');
+  if (ic) ic.textContent = isDark ? '☀' : '🌙';
+  if (lb) lb.textContent = isDark ? '日间' : '夜间';
+}
+
+function layoutTxtPagination(preserveFraction = true) {
+  if (txtEl.style.display !== 'block') return;
+  const isPaginated = prefs.flow !== 'scrolled';
+  txtEl.classList.toggle('paginated-mode', isPaginated);
+  txtEl.classList.toggle('scrolled-mode', !isPaginated);
+  const padX = Math.max(16, Math.round(window.innerWidth * (prefs.marginPct / 100)));
+  if (!isPaginated) {
+    txtEl.style.paddingLeft = padX + 'px';
+    txtEl.style.paddingRight = padX + 'px';
+    txtTrack.style.columnWidth = '';
+    txtTrack.style.columnGap = '';
+    txtTrack.style.paddingLeft = '';
+    txtTrack.style.paddingRight = '';
+    txtTrack.style.transform = '';
+    return;
+  }
+  const vw = Math.max(240, txtEl.clientWidth || window.innerWidth);
+  const colW = Math.max(180, vw - padX * 2);
+  txtStridePx = vw;
+  txtEl.style.paddingLeft = '0px';
+  txtEl.style.paddingRight = '0px';
+  txtTrack.style.paddingLeft = padX + 'px';
+  txtTrack.style.paddingRight = padX + 'px';
+  txtTrack.style.columnWidth = colW + 'px';
+  txtTrack.style.columnGap = (padX * 2) + 'px';
+
+  // Force layout measurement so scrollWidth accurately reflects total horizontal pages
+  const totalW = Math.max(vw, txtTrack.scrollWidth);
+  txtTotalPages = Math.max(1, Math.round(totalW / txtStridePx));
+  if (preserveFraction) {
+    txtPageIndex = Math.max(0, Math.min(txtTotalPages - 1, Math.round(lastFraction * Math.max(1, txtTotalPages - 1))));
+  } else {
+    txtPageIndex = Math.max(0, Math.min(txtTotalPages - 1, txtPageIndex));
+  }
+  goToTxtPage(txtPageIndex, false);
+}
+
+function goToTxtPage(index, notify = true) {
+  txtPageIndex = Math.max(0, Math.min(txtTotalPages - 1, index));
+  txtTrack.style.transform = `translate3d(${-txtPageIndex * txtStridePx}px, 0, 0)`;
+  const frac = txtTotalPages <= 1 ? 0 : txtPageIndex / (txtTotalPages - 1);
+  // Find active chapter heading at or before current horizontal page offset
+  const curLeft = txtPageIndex * txtStridePx + 24;
+  let chapLabel = '';
+  for (const ch of txtChapters) {
+    if (ch.el && ch.el.offsetLeft <= curLeft) chapLabel = ch.label;
+    else break;
+  }
+  const pageStr = `${txtPageIndex + 1}/${txtTotalPages}`;
+  if (notify) reportProgress('txt:' + frac.toFixed(6), frac, chapLabel || cleanBookTitle, pageStr);
+  else {
+    lastFraction = frac;
+    if (chapLabel) lastChapterLabel = chapLabel;
+    sliderEl.value = String(Math.round(frac * 1000));
+    updateFooterText(pageStr);
+  }
 }
 
 function applyTypography() {
-  document.body.className = 'theme-' + prefs.theme;
-  const { bg, fg } = getThemeColors();
+  const theme = getThemeColors();
+  const { bg, fg, dark } = theme;
+  // NEVER clobber document.body.className (preserves bars-hidden!)
+  document.documentElement.setAttribute('data-theme', prefs.theme);
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  document.documentElement.style.backgroundColor = bg;
+  document.documentElement.style.color = fg;
+  document.body.style.backgroundColor = bg;
+  document.body.style.color = fg;
+  updateDayNightButton();
+  emitHostEvent({ type: 'theme', bg, dark });
+
   const family = prefs.fontFamily === 'sans'
     ? '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif'
     : prefs.fontFamily === 'kai'
     ? '"Kaiti SC", "STKaiti", "KaiTi", serif'
     : 'Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", serif';
 
-  txtEl.style.fontSize = prefs.fontSize + 'px';
-  txtEl.style.lineHeight = String(prefs.lineHeight);
-  txtEl.style.fontFamily = family;
-  txtEl.style.paddingLeft = Math.max(16, prefs.marginPct * 12) + 'px';
-  txtEl.style.paddingRight = Math.max(16, prefs.marginPct * 12) + 'px';
+  txtTrack.style.fontSize = prefs.fontSize + 'px';
+  txtTrack.style.lineHeight = String(prefs.lineHeight);
+  txtTrack.style.fontFamily = family;
+  txtTrack.style.color = fg;
+  txtTrack.style.backgroundColor = bg;
+  if (txtEl.style.display === 'block') layoutTxtPagination(true);
 
   if (foliateView?.renderer) {
+    foliateView.style.backgroundColor = bg;
     foliateView.renderer.setAttribute('flow', prefs.flow);
+    foliateView.renderer.setAttribute('animated', '');
     const maxCols = prefs.columns === 'single' ? 1 : (prefs.columns === 'dual' ? 2 : (window.innerWidth >= 960 ? 2 : 1));
     foliateView.renderer.setAttribute('max-column-count', String(maxCols));
-    foliateView.renderer.setAttribute('gap', Math.max(3, prefs.marginPct) + '%');
+    foliateView.renderer.setAttribute('gap', Math.max(4, prefs.marginPct) + '%');
+    foliateView.renderer.setAttribute('margin', '12px');
+    // Force foliate-paginator Shadow DOM #background immediately so old dark bg NEVER bleeds through!
+    try {
+      const bgDiv = foliateView.renderer.shadowRoot?.getElementById('background');
+      if (bgDiv) { bgDiv.style.background = bg; bgDiv.style.backgroundColor = bg; }
+    } catch {}
+    const scheme = dark ? 'dark' : 'light';
     foliateView.renderer.setStyles?.(`
-      html, body { background: ${bg} !important; color: ${fg} !important;
-        font-family: ${family} !important; font-size: ${prefs.fontSize}px !important;
-        line-height: ${prefs.lineHeight} !important; }
-      a { color: #4c9aff !important; }
-      img { max-width: 100% !important; height: auto !important; }
+      :root, html, body {
+        color-scheme: ${scheme} !important;
+        background: ${bg} !important;
+        background-color: ${bg} !important;
+        color: ${fg} !important;
+        font-family: ${family} !important;
+        font-size: ${prefs.fontSize}px !important;
+        line-height: ${prefs.lineHeight} !important;
+      }
+      body p, body div, body span, body li, body blockquote, body dd, body dt,
+      body td, body th, body h1, body h2, body h3, body h4, body h5, body h6 {
+        color: ${fg} !important;
+        background-color: transparent !important;
+        font-family: inherit !important;
+        line-height: inherit !important;
+      }
+      a, a * { color: ${dark ? '#6eb2ff' : '#0a66c2'} !important; }
+      img, svg { max-width: 100% !important; height: auto !important; }
     `);
   }
 }
@@ -363,6 +705,12 @@ function bindAnnotations(view) {
     }
   }));
   view.addEventListener('load', ({detail: {doc, index}}) => {
+    // Re-apply Shadow DOM background right on every chapter load so theme never flashes dark
+    try {
+      const bg = getThemeColors().bg;
+      const bgDiv = view.renderer?.shadowRoot?.getElementById('background');
+      if (bgDiv) { bgDiv.style.background = bg; bgDiv.style.backgroundColor = bg; }
+    } catch {}
     const syncSel = () => {
       const hit = captureSelection(doc, index);
       if (hit) { selection = hit; showPopoverAt(doc, hit.range); }
@@ -371,13 +719,21 @@ function bindAnnotations(view) {
     doc.addEventListener('selectionchange', syncSel);
     doc.addEventListener('mouseup', () => setTimeout(syncSel, 20));
     doc.addEventListener('touchend', () => setTimeout(syncSel, 60));
+
+    // Legado 3-Zone Tap Gesture inside EPUB iframe (Left 30% Prev | Center 40% Toggle Immersive Bars | Right 30% Next)
+    let downX = 0, downY = 0, downT = 0;
+    doc.addEventListener('pointerdown', e => { downX = e.screenX; downY = e.screenY; downT = Date.now(); }, { passive: true });
     doc.addEventListener('click', e => {
-      if (doc.getSelection()?.isCollapsed && !e.target?.closest?.('a')) {
-        const w = doc.documentElement?.clientWidth || window.innerWidth;
-        if (e.clientX > w * 0.25 && e.clientX < w * 0.75) {
-          document.body.classList.toggle('bars-hidden');
-        }
-      }
+      if (!doc.getSelection()?.isCollapsed || e.target?.closest?.('a, button, input')) return;
+      if (Math.hypot(e.screenX - downX, e.screenY - downY) > 14 || Date.now() - downT > 450) return;
+      const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect();
+      const globalX = frameRect ? (frameRect.left + e.clientX) : e.clientX;
+      const vw = Math.max(1, window.innerWidth);
+      const ratio = globalX / vw;
+      if (barsVisible) { setBarsVisible(false); return; }
+      if (ratio < 0.30) prevPage();
+      else if (ratio > 0.70) nextPage();
+      else toggleBars();
     });
   });
   view.addEventListener('show-annotation', ({detail: {value}}) => {
@@ -390,8 +746,13 @@ function bindAnnotations(view) {
 function openDrawer(tab) {
   currentTab = tab;
   drawerEl.classList.add('open');
+  drawerBackdrop.classList.add('open');
   document.querySelectorAll('.drawer-tabs [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   renderDrawer();
+}
+function closeDrawer() {
+  drawerEl.classList.remove('open');
+  drawerBackdrop.classList.remove('open');
 }
 
 function renderDrawer() {
@@ -404,13 +765,20 @@ function renderDrawer() {
     }
     for (const item of list) {
       const div = document.createElement('div');
-      div.className = 'toc-item';
-      div.style.paddingLeft = (11 + (item.depth || 0) * 14) + 'px';
+      div.className = 'toc-item' + (item.label === lastChapterLabel ? ' current' : '');
+      div.style.paddingLeft = (12 + (item.depth || 0) * 14) + 'px';
       div.textContent = item.label;
       div.onclick = () => {
         if (item.href && foliateView) foliateView.goTo(item.href);
-        else if (item.el) item.el.scrollIntoView({ behavior: 'smooth' });
-        drawerEl.classList.remove('open');
+        else if (item.el) {
+          if (prefs.flow === 'scrolled') item.el.scrollIntoView({ behavior: 'smooth' });
+          else {
+            const targetPg = Math.max(0, Math.floor(item.el.offsetLeft / Math.max(1, txtStridePx)));
+            goToTxtPage(targetPg, true);
+          }
+        }
+        closeDrawer();
+        setBarsVisible(false);
       };
       drawerBody.appendChild(div);
     }
@@ -442,10 +810,10 @@ function renderDrawer() {
           }
         } catch {}
       } else if (txtEl.style.display === 'block') {
-        const text = txtEl.textContent || '';
+        const text = txtTrack.textContent || '';
         let idx = 0;
         while ((idx = text.toLowerCase().indexOf(q.toLowerCase(), idx)) >= 0 && hits.length < 40) {
-          hits.push({ charPos: idx, excerpt: text.slice(Math.max(0, idx - 25), idx + q.length + 35) });
+          hits.push({ frac: idx / Math.max(1, text.length), excerpt: text.slice(Math.max(0, idx - 25), idx + q.length + 35) });
           idx += q.length;
         }
       }
@@ -456,8 +824,11 @@ function renderDrawer() {
         el.textContent = h.excerpt;
         el.onclick = () => {
           if (h.cfi && foliateView) foliateView.goTo(h.cfi);
-          else if (h.charPos != null) txtEl.scrollTop = (h.charPos / Math.max(1, txtEl.textContent.length)) * txtEl.scrollHeight;
-          drawerEl.classList.remove('open');
+          else if (h.frac != null) {
+            if (prefs.flow === 'scrolled') txtEl.scrollTop = h.frac * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+            else goToTxtPage(Math.round(h.frac * Math.max(1, txtTotalPages - 1)), true);
+          }
+          closeDrawer(); setBarsVisible(false);
         };
         resultsBox.appendChild(el);
       }
@@ -492,14 +863,14 @@ function renderDrawer() {
     const exportBtn = document.createElement('button');
     exportBtn.className = 'pill-btn'; exportBtn.textContent = '导出 Markdown';
     exportBtn.onclick = () => {
-      const md = `# ${bookName} 读书笔记\n\n` + notes.map(n => `- **${n.chapter}**：${n.quote}${n.comment ? ' — ' + n.comment : ''} (${n.createdAt})`).join('\n');
+      const md = `# ${cleanBookTitle} 读书笔记\n\n` + notes.map(n => `- **${n.chapter}**：${n.quote}${n.comment ? ' — ' + n.comment : ''} (${n.createdAt})`).join('\n');
       navigator.clipboard?.writeText(md).catch(() => {});
-      alert('已复制 Markdown 笔记到剪贴板！');
+      showToastBrief('已复制 Markdown 笔记到剪贴板');
     };
-    actions.append(addBtn, exportBtn); drawerBody.appendChild(actions);
+    actions.append(addBtn, exportBtn); drawerBody.append(actions);
 
     if (!notes.length) {
-      drawerBody.insertAdjacentHTML('beforeend', '<div style="color:var(--muted);font-size:12px;">暂无划线或书签，点击上方按钮添加。</div>');
+      drawerBody.insertAdjacentHTML('beforeend', '<div style="color:var(--muted);font-size:12px;">暂无划线或书签，选中文字或点击上方按钮添加。</div>');
     }
     for (const n of notes) {
       const card = document.createElement('div');
@@ -512,8 +883,8 @@ function renderDrawer() {
       meta.textContent = [n.chapter, n.createdAt].join(' · ');
       const edit = document.createElement('textarea');
       edit.value = n.comment || '';
-      edit.placeholder = '添加批注';
-      edit.style.cssText = 'width:100%;box-sizing:border-box;color:inherit;background:transparent;border:0';
+      edit.placeholder = '添加批注…';
+      edit.style.cssText = 'width:100%;box-sizing:border-box;color:inherit;background:transparent;border:0;margin-top:4px;resize:none;';
       edit.onclick = e => e.stopPropagation();
       edit.oninput = () => { n.comment = edit.value; saveNotes(); };
       const del = document.createElement('button');
@@ -527,54 +898,60 @@ function renderDrawer() {
       card.append(quote, edit, meta);
       card.onclick = () => {
         if (n.cfi && foliateView) foliateView.goTo(n.cfi);
-        else if (Number.isFinite(n.fraction)) txtEl.scrollTop = n.fraction * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
-        drawerEl.classList.remove('open');
+        else if (Number.isFinite(n.fraction)) {
+          if (prefs.flow === 'scrolled') txtEl.scrollTop = n.fraction * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+          else goToTxtPage(Math.round(n.fraction * Math.max(1, txtTotalPages - 1)), true);
+        }
+        closeDrawer(); setBarsVisible(false);
       };
       drawerBody.appendChild(card);
     }
   } else if (currentTab === 'style') {
+    const themeChips = Object.entries(THEMES).map(([k, t]) => `
+      <button class="theme-chip ${prefs.theme===k?'active':''}" data-theme="${k}">
+        <span class="theme-dot" style="background:${t.bg};color:${t.fg}">文</span>
+        <span>${t.label}</span>
+      </button>`).join('');
     drawerBody.innerHTML = `
       <div class="setting-group">
-        <div class="setting-label"><span>护眼主题（Apple Books / Readest）</span></div>
-        <div class="theme-row">
-          <button class="theme-dot ${prefs.theme==='light'?'active':''}" data-theme="light" style="background:#fafafa" title="纸白"></button>
-          <button class="theme-dot ${prefs.theme==='sepia'?'active':''}" data-theme="sepia" style="background:#f5eedc" title="羊皮纸"></button>
-          <button class="theme-dot ${prefs.theme==='sage'?'active':''}"  data-theme="sage"  style="background:#e5efe6" title="护眼绿"></button>
-          <button class="theme-dot ${prefs.theme==='dark'?'active':''}"  data-theme="dark"  style="background:#181c26" title="午夜暗"></button>
-          <button class="theme-dot ${prefs.theme==='oled'?'active':''}"  data-theme="oled"  style="background:#000000" title="纯黑 OLED"></button>
-        </div>
+        <div class="setting-label"><span>护眼主题（移植自 legado-ios）</span></div>
+        <div class="theme-row">${themeChips}</div>
       </div>
       <div class="setting-group">
         <div class="setting-label"><span>字号</span><span id="lbl-fs">${prefs.fontSize}px</span></div>
-        <input id="rng-fs" type="range" min="13" max="32" value="${prefs.fontSize}" />
+        <input id="rng-fs" type="range" min="14" max="32" value="${prefs.fontSize}" />
       </div>
       <div class="setting-group">
         <div class="setting-label"><span>行距</span><span id="lbl-lh">${prefs.lineHeight}</span></div>
         <input id="rng-lh" type="range" min="13" max="24" value="${Math.round(prefs.lineHeight*10)}" />
       </div>
       <div class="setting-group">
-        <div class="setting-label"><span>页边距 / 栏距</span><span id="lbl-mg">${prefs.marginPct}%</span></div>
-        <input id="rng-mg" type="range" min="3" max="15" value="${prefs.marginPct}" />
+        <div class="setting-label"><span>页边距</span><span id="lbl-mg">${prefs.marginPct}%</span></div>
+        <input id="rng-mg" type="range" min="3" max="14" value="${prefs.marginPct}" />
       </div>
       <div class="setting-group">
         <div class="setting-label"><span>字体风格</span></div>
-        <div style="display:flex;gap:6px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="pill-btn ${prefs.fontFamily==='serif'?'active':''}" data-ff="serif">宋体/衬线</button>
           <button class="pill-btn ${prefs.fontFamily==='sans'?'active':''}"  data-ff="sans">黑体/无衬线</button>
           <button class="pill-btn ${prefs.fontFamily==='kai'?'active':''}"   data-ff="kai">楷体</button>
         </div>
       </div>
       <div class="setting-group">
-        <div class="setting-label"><span>翻页与分栏（折叠屏 / 平板 / 桌面）</span></div>
+        <div class="setting-label"><span>翻页模式</span></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="pill-btn ${prefs.flow==='paginated'?'active':''}" data-flow="paginated">左右分页</button>
-          <button class="pill-btn ${prefs.flow==='scrolled'?'active':''}"  data-flow="scrolled">上下滚动</button>
+          <button class="pill-btn ${prefs.flow==='paginated'?'active':''}" data-flow="paginated">左右自然翻页</button>
+          <button class="pill-btn ${prefs.flow==='scrolled'?'active':''}"  data-flow="scrolled">上下连续滚动</button>
           <button class="pill-btn ${prefs.columns==='auto'?'active':''}"   data-col="auto">自适应分栏</button>
           <button class="pill-btn ${prefs.columns==='single'?'active':''}" data-col="single">单栏</button>
           <button class="pill-btn ${prefs.columns==='dual'?'active':''}"   data-col="dual">双页对开</button>
         </div>
       </div>`;
-    drawerBody.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => { prefs.theme = b.dataset.theme; savePrefs(); renderDrawer(); });
+    drawerBody.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => {
+      prefs.theme = b.dataset.theme;
+      if (!THEMES[prefs.theme].dark) prefs.lastDayTheme = prefs.theme;
+      savePrefs(); renderDrawer();
+    });
     drawerBody.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { prefs.fontFamily = b.dataset.ff; savePrefs(); renderDrawer(); });
     drawerBody.querySelectorAll('[data-flow]').forEach(b => b.onclick = () => { prefs.flow = b.dataset.flow; savePrefs(); renderDrawer(); });
     drawerBody.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { prefs.columns = b.dataset.col; savePrefs(); renderDrawer(); });
@@ -587,16 +964,23 @@ function renderDrawer() {
   }
 }
 
-// Built-in Web Speech TTS Read-Aloud
+let toastTimer = null;
+function showToastBrief(msg) {
+  toastEl.textContent = msg;
+  toastEl.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 1800);
+}
+
 function toggleTTS() {
-  if (!('speechSynthesis' in window)) { alert('当前内核不支持 Web Speech 朗读'); return; }
+  if (!('speechSynthesis' in window)) { showToastBrief('当前内核不支持语音朗读'); return; }
   if (ttsSpeaking) {
     speechSynthesis.cancel(); ttsSpeaking = false;
     document.getElementById('btn-tts').classList.remove('active');
     return;
   }
   let text = '';
-  if (txtEl.style.display === 'block') text = txtEl.textContent.slice(0, 4000);
+  if (txtEl.style.display === 'block') text = txtTrack.textContent.slice(0, 4000);
   else if (foliateView?.renderer) {
     const docs = foliateView.renderer.getContents?.() || [];
     text = docs.map(d => d.doc?.body?.innerText || '').join('\n').slice(0, 4000);
@@ -610,36 +994,133 @@ function toggleTTS() {
   speechSynthesis.speak(utter);
 }
 
+const prevPage = () => {
+  if (foliateView) foliateView.prev();
+  else if (prefs.flow === 'scrolled') txtEl.scrollBy({ top: -txtEl.clientHeight * 0.86, behavior: 'smooth' });
+  else goToTxtPage(txtPageIndex - 1, true);
+};
+const nextPage = () => {
+  if (foliateView) foliateView.next();
+  else if (prefs.flow === 'scrolled') txtEl.scrollBy({ top: txtEl.clientHeight * 0.86, behavior: 'smooth' });
+  else goToTxtPage(txtPageIndex + 1, true);
+};
+// Expose page-turn API for Android Volume Keys / Hardware Keys
+window.glassReaderTurnPage = dir => (dir < 0 ? prevPage() : nextPage());
+
+// Legado-style Real-Time Finger-Tracking Swipe + 3-Zone Tap on TXT/MD Paginated Reader
+(function bindTxtGestures() {
+  let sx = 0, sy = 0, st = 0, dx = 0, swiping = false;
+  txtEl.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); dx = 0; swiping = false;
+  }, { passive: true });
+
+  txtEl.addEventListener('touchmove', e => {
+    if (prefs.flow === 'scrolled' || e.touches.length !== 1) return;
+    const cx = e.touches[0].clientX, cy = e.touches[0].clientY;
+    const mx = cx - sx, my = cy - sy;
+    if (!swiping && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.15) {
+      swiping = true;
+      txtEl.classList.add('dragging');
+      if (barsVisible) setBarsVisible(false);
+    }
+    if (swiping) {
+      e.preventDefault();
+      dx = mx;
+      // Add gentle resistance at start/end boundaries
+      const resist = ((txtPageIndex === 0 && dx > 0) || (txtPageIndex >= txtTotalPages - 1 && dx < 0)) ? 0.28 : 1;
+      txtTrack.style.transform = `translate3d(${-txtPageIndex * txtStridePx + dx * resist}px, 0, 0)`;
+    }
+  }, { passive: false });
+
+  txtEl.addEventListener('touchend', e => {
+    const dt = Math.max(1, Date.now() - st);
+    if (swiping) {
+      txtEl.classList.remove('dragging');
+      const velocity = Math.abs(dx) / dt;
+      if ((dx < -44 || (dx < -20 && velocity > 0.35)) && txtPageIndex < txtTotalPages - 1) goToTxtPage(txtPageIndex + 1, true);
+      else if ((dx > 44 || (dx > 20 && velocity > 0.35)) && txtPageIndex > 0) goToTxtPage(txtPageIndex - 1, true);
+      else goToTxtPage(txtPageIndex, false);
+      swiping = false;
+      return;
+    }
+    const ch = e.changedTouches[0];
+    if (!ch || Math.hypot(ch.clientX - sx, ch.clientY - sy) > 14 || dt > 420) return;
+    if (barsVisible) { setBarsVisible(false); return; }
+    const ratio = ch.clientX / Math.max(1, window.innerWidth);
+    if (ratio < 0.30) prevPage();
+    else if (ratio > 0.70) nextPage();
+    else toggleBars();
+  });
+
+  // Desktop mouse click 3-zone handler for TXT/MD
+  txtEl.addEventListener('click', e => {
+    if (e.pointerType === 'touch' || !window.getSelection()?.isCollapsed) return;
+    if (barsVisible) { setBarsVisible(false); return; }
+    const ratio = e.clientX / Math.max(1, window.innerWidth);
+    if (ratio < 0.30) prevPage();
+    else if (ratio > 0.70) nextPage();
+    else toggleBars();
+  });
+})();
+
 // Wire controls
+backBtn.onclick = () => emitHostEvent({ type: 'close' });
+document.getElementById('btn-bookmark').onclick = () => {
+  notes.unshift({
+    id: String(Date.now()), cfi: lastCfi, color: 'blue', range: false,
+    fraction: lastFraction, chapter: lastChapterLabel || '进度 ' + Math.round(lastFraction * 100) + '%',
+    quote: '书签 · ' + Math.round(lastFraction * 100) + '%', createdAt: new Date().toLocaleString()
+  });
+  saveNotes();
+  showToastBrief('已添加书签');
+};
 document.getElementById('btn-toc').onclick = () => openDrawer('toc');
 document.getElementById('btn-search').onclick = () => openDrawer('search');
 document.getElementById('btn-notes').onclick = () => openDrawer('notes');
 document.getElementById('btn-style').onclick = () => openDrawer('style');
 document.getElementById('btn-tts').onclick = toggleTTS;
-document.getElementById('btn-close-drawer').onclick = () => drawerEl.classList.remove('open');
+document.getElementById('btn-daynight').onclick = () => {
+  if (getThemeColors().dark) prefs.theme = prefs.lastDayTheme || 'sepia';
+  else { prefs.lastDayTheme = prefs.theme; prefs.theme = 'dark'; }
+  savePrefs();
+  if (drawerEl.classList.contains('open') && currentTab === 'style') renderDrawer();
+};
+document.getElementById('btn-close-drawer').onclick = closeDrawer;
+drawerBackdrop.onclick = closeDrawer;
 document.querySelectorAll('.drawer-tabs [data-tab]').forEach(b => b.onclick = () => openDrawer(b.dataset.tab));
 
-const prevPage = () => foliateView ? foliateView.prev() : (txtEl.scrollTop -= txtEl.clientHeight * 0.85);
-const nextPage = () => foliateView ? foliateView.next() : (txtEl.scrollTop += txtEl.clientHeight * 0.85);
 document.getElementById('btn-prev').onclick = prevPage;
 document.getElementById('btn-next').onclick = nextPage;
-document.getElementById('tap-prev').onclick = prevPage;
-document.getElementById('tap-next').onclick = nextPage;
+sliderEl.oninput = () => {
+  pctEl.textContent = Math.round((Number(sliderEl.value) / 1000) * 100) + '%';
+};
 sliderEl.onchange = () => {
   const frac = Number(sliderEl.value) / 1000;
   if (foliateView) foliateView.goToFraction(frac);
-  else txtEl.scrollTop = frac * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+  else if (prefs.flow === 'scrolled') txtEl.scrollTop = frac * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+  else goToTxtPage(Math.round(frac * Math.max(1, txtTotalPages - 1)), true);
 };
 window.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft' || e.key === 'PageUp') prevPage();
   else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') nextPage();
-  else if (e.key === 'Escape') drawerEl.classList.remove('open');
+  else if (e.key === 'Escape') { if (drawerEl.classList.contains('open')) closeDrawer(); else setBarsVisible(false); }
 });
-window.addEventListener('resize', applyTypography);
+window.addEventListener('resize', () => { applyTypography(); });
+setInterval(() => updateFooterText(txtEl.style.display === 'block' && prefs.flow !== 'scrolled' ? `${txtPageIndex + 1}/${txtTotalPages}` : ''), 30000);
+
+function flashGestureHintOnce() {
+  const key = 'openlist.glass.reader.hint.v1';
+  if (localStorage.getItem(key)) return;
+  localStorage.setItem(key, '1');
+  hintEl.classList.add('show');
+  setTimeout(() => hintEl.classList.remove('show'), 3200);
+}
 
 // Bootstrap book loading
 async function start() {
   applyTypography();
+  setBarsVisible(false);
   if (!bookUrl) { toastEl.textContent = '缺少图书流地址'; return; }
   if (ext === 'pdf') {
     toastEl.style.display = 'none';
@@ -657,41 +1138,44 @@ async function start() {
       if ((text.match(/\uFFFD/g) || []).length > 20) {
         try { text = new TextDecoder('gb18030').decode(buf); } catch {}
       }
-      // legado-ios inspired automatic chapter detection for Chinese/English novels!
+      // legado-ios chapter detector
       const chapterRx = /^(?:\s*)(第[0-9零一二三四五六七八九十百千万两]+[章回节卷集部].*|Chapter\s+\d+.*|#{1,3}\s+.+)$/im;
       const lines = text.split(/\r?\n/);
       txtEl.style.display = 'block';
-      txtEl.innerHTML = '';
+      txtTrack.innerHTML = '';
       txtChapters = [];
-      let frag = document.createDocumentFragment();
-      let bufLines = [];
-      const flushText = () => {
-        if (!bufLines.length) return;
-        const p = document.createElement('div');
-        p.textContent = bufLines.join('\n');
-        frag.appendChild(p);
-        bufLines = [];
-      };
-      for (const line of lines) {
+      const frag = document.createDocumentFragment();
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
         if (line.length <= 64 && chapterRx.test(line)) {
-          flushText();
           const h2 = document.createElement('h2');
           h2.className = 'txt-chapter';
-          h2.textContent = line.trim();
+          h2.textContent = line;
           frag.appendChild(h2);
-          txtChapters.push({ label: line.trim(), el: h2, depth: 0 });
+          txtChapters.push({ label: line, el: h2, depth: 0 });
         } else {
-          bufLines.push(line);
+          const p = document.createElement('p');
+          p.className = 'txt-para';
+          p.textContent = line;
+          frag.appendChild(p);
         }
       }
-      flushText();
-      txtEl.appendChild(frag);
+      txtTrack.appendChild(frag);
       const resume = initialCfi.startsWith('txt:') ? Number(initialCfi.slice(4)) : 0;
-      if (resume > 0 && resume <= 1) txtEl.scrollTop = resume * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+      lastFraction = (Number.isFinite(resume) && resume > 0 && resume <= 1) ? resume : 0;
+      applyTypography();
+      if (prefs.flow === 'scrolled') {
+        txtEl.scrollTop = lastFraction * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+      } else {
+        layoutTxtPagination(true);
+      }
       toastEl.style.display = 'none';
+      flashGestureHintOnce();
       txtEl.addEventListener('scroll', () => {
+        if (prefs.flow !== 'scrolled') return;
         const frac = txtEl.scrollTop / Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
-        reportProgress('txt:' + frac, frac, '');
+        reportProgress('txt:' + frac.toFixed(6), frac, '');
       }, { passive: true });
       return;
     }
@@ -704,18 +1188,24 @@ async function start() {
     await foliateView.open(file);
 
     tocEntries = flattenToc(foliateView.book?.toc || []);
-    if (foliateView.book?.metadata?.title) titleEl.textContent = foliateView.book.metadata.title;
+    if (foliateView.book?.metadata?.title) {
+      titleEl.textContent = foliateView.book.metadata.title;
+      immHeaderEl.textContent = foliateView.book.metadata.title;
+    }
 
     foliateView.addEventListener('relocate', e => {
       selection = null;
       const d = e.detail || {};
-      reportProgress(d.cfi || '', d.fraction ?? 0, d.tocItem?.label || '');
+      const pageInfo = d.location?.current != null && d.location?.total ? `${d.location.current + 1}/${d.location.total}` : '';
+      reportProgress(d.cfi || '', d.fraction ?? 0, d.tocItem?.label || '', pageInfo);
     });
     applyTypography();
     await foliateView.init({ lastLocation: initialCfi || undefined });
     toastEl.style.display = 'none';
+    flashGestureHintOnce();
   } catch (err) {
     toastEl.textContent = '打开图书失败：' + (err?.message || err);
+    setBarsVisible(true);
   }
 }
 

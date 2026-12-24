@@ -354,55 +354,99 @@ private fun NativeImmersivePdfReader(drive: Drive, entry: Entry, onClose: () -> 
 @Composable
 private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () -> Unit) {
     val ctx = LocalContext.current
+    val activity = androidx.activity.compose.LocalActivity.current
+    val density = LocalDensity.current
+    val statusTopDp = with(density) { WindowInsets.statusBars.getTop(density).toDp().value.toInt() }.coerceAtLeast(24)
+    val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value.toInt() }
     val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
     val savedCfi = remember(entry.path) { prefs.getString("cfi_${entry.path}", "") ?: "" }
     val bookUrl = remember(drive, entry.path) { drive.link(entry).toString() }
-    val readerUrl = remember(bookUrl, entry.name, savedCfi) {
-        "file:///android_asset/book-reader/glass-reader.html?url=${URLEncoder.encode(bookUrl, "UTF-8")}&name=${URLEncoder.encode(entry.name, "UTF-8")}&cfi=${URLEncoder.encode(savedCfi, "UTF-8")}"
+    val readerUrl = remember(bookUrl, entry.name, savedCfi, statusTopDp, navBottomDp) {
+        "file:///android_asset/book-reader/glass-reader.html" +
+            "?url=${URLEncoder.encode(bookUrl, "UTF-8")}" +
+            "&name=${URLEncoder.encode(entry.name, "UTF-8")}" +
+            "&cfi=${URLEncoder.encode(savedCfi, "UTF-8")}" +
+            "&showBack=1&safeTop=$statusTopDp&safeBottom=$navBottomDp"
+    }
+    var stageBg by remember { mutableStateOf(Color(0xFFF5EEDC)) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(activity) {
+        val pa = activity as? PlaybackActivity
+        pa?.onVolumePageTurn = { dir ->
+            webViewRef?.evaluateJavascript("window.glassReaderTurnPage && window.glassReaderTurnPage($dir);", null)
+        }
+        onDispose {
+            pa?.onVolumePageTurn = null
+        }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0E1016))) {
+    Box(Modifier.fillMaxSize().background(stageBg)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { c ->
                 WebView(c).apply {
+                    webViewRef = this
+                    setBackgroundColor(AndroidColor.parseColor("#F5EEDC"))
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.allowFileAccessFromFileURLs = true
                     settings.allowUniversalAccessFromFileURLs = true
+                    // CRITICAL: Prevent Android system dark mode from sabotaging light/paper eye-care themes!
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        settings.isAlgorithmicDarkeningAllowed = false
+                    }
                     webViewClient = WebViewClient()
                     addJavascriptInterface(object {
                         @JavascriptInterface
-                        fun onProgress(json: String) {
-                            runCatching {
-                                val o = JSONObject(json)
-                                val cfi = o.optString("cfi")
-                                val frac = o.optDouble("fraction", 0.0)
-                                prefs.edit().putString("cfi_${entry.path}", cfi).putFloat("frac_${entry.path}", frac.toFloat()).apply()
+                        fun onProgress(cfi: String, fraction: Double, label: String) {
+                            prefs.edit()
+                                .putString("cfi_${entry.path}", cfi)
+                                .putFloat("frac_${entry.path}", fraction.toFloat().coerceIn(0f, 1f))
+                                .apply()
+                            Diagnostics.debug("Reader", "Progress ${entry.name}: ${(fraction * 100).toInt()}% ($label)")
+                        }
+
+                        @JavascriptInterface
+                        fun close() {
+                            post { onClose() }
+                        }
+
+                        @JavascriptInterface
+                        fun onTheme(bgHex: String, isDark: Boolean) {
+                            post {
+                                runCatching {
+                                    val parsed = AndroidColor.parseColor(bgHex)
+                                    setBackgroundColor(parsed)
+                                    stageBg = Color(parsed)
+                                }
+                                activity?.window?.let { win ->
+                                    androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
+                                        .isAppearanceLightStatusBars = !isDark
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onChromeToggle(visible: Boolean) {
+                            post {
+                                activity?.window?.let { win ->
+                                    val ctrl = androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
+                                    if (visible) ctrl.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                                    else ctrl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                                }
                             }
                         }
                     }, "AndroidBookBridge")
+                    Diagnostics.info("Reader", "Opening book ${entry.name} (safeTop=$statusTopDp, safeBottom=$navBottomDp)")
                     loadUrl(readerUrl)
                 }
+            },
+            onRelease = {
+                webViewRef = null
+                it.destroy()
             }
         )
-
-        // Subtle floating Liquid Glass exit pill (does not take up any header space — full edge-to-edge immersion!)
-        FilledTonalIconButton(
-            onClick = onClose,
-            shape = CircleShape,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = Color.Black.copy(alpha = 0.42f),
-                contentColor = Color.White
-            ),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(10.dp)
-                .size(36.dp)
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回书架", modifier = Modifier.size(18.dp))
-        }
     }
 }
 

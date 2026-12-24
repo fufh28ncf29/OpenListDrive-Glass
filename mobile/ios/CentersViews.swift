@@ -988,25 +988,40 @@ private struct MobileBookWebView: UIViewRepresentable {
     let fileName: String
     let savedCfi: String
     let onProgress: (String, Double) -> Void
+    let onClose: () -> Void
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let onProgress: (String, Double) -> Void
-        init(onProgress: @escaping (String, Double) -> Void) { self.onProgress = onProgress }
+        let onClose: () -> Void
+        weak var webView: WKWebView?
+        init(onProgress: @escaping (String, Double) -> Void, onClose: @escaping () -> Void) {
+            self.onProgress = onProgress
+            self.onClose = onClose
+        }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let text = message.body as? String,
                   let data = text.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            onProgress(json["cfi"] as? String ?? "", json["fraction"] as? Double ?? 0)
+            let type = json["type"] as? String ?? "progress"
+            if type == "close" {
+                DispatchQueue.main.async { self.onClose() }
+                return
+            }
+            if type == "progress" {
+                onProgress(json["cfi"] as? String ?? "", json["fraction"] as? Double ?? 0)
+            }
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onProgress: onProgress) }
+    func makeCoordinator() -> Coordinator { Coordinator(onProgress: onProgress, onClose: onClose) }
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(context.coordinator, name: "bookBridge")
         cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         let wv = WKWebView(frame: .zero, configuration: cfg)
+        context.coordinator.webView = wv
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
         let ext = (fileName as NSString).pathExtension.lowercased()
         if ext != "pdf",
            let readerDir = Bundle.main.resourceURL?.appendingPathComponent("BookReader"),
@@ -1015,7 +1030,8 @@ private struct MobileBookWebView: UIViewRepresentable {
             comps?.queryItems = [
                 URLQueryItem(name: "url", value: bookStreamURL.absoluteString),
                 URLQueryItem(name: "name", value: fileName),
-                URLQueryItem(name: "cfi", value: savedCfi)
+                URLQueryItem(name: "cfi", value: savedCfi),
+                URLQueryItem(name: "showBack", value: "1")
             ]
             if let finalURL = comps?.url {
                 wv.loadFileURL(finalURL, allowingReadAccessTo: readerDir)
@@ -1120,21 +1136,26 @@ struct MobileBooksCenterView: View {
                 .statusBarHidden(true)
             }
             .fullScreenCover(item: $openingBook) { book in
+                let savedKey = "mob.book.cfi.\(book.id)"
+                let ext = (book.name as NSString).pathExtension.lowercased()
                 ZStack(alignment: .topLeading) {
-                    let savedKey = "mob.book.cfi.\(book.id)"
                     MobileBookWebView(
                         bookStreamURL: book.proxy(drive.base),
                         fileName: book.name,
                         savedCfi: UserDefaults.standard.string(forKey: savedKey) ?? "",
                         onProgress: { cfi, _ in
                             if !cfi.isEmpty { UserDefaults.standard.set(cfi, forKey: savedKey) }
-                        }
+                        },
+                        onClose: { openingBook = nil }
                     )
                     .ignoresSafeArea()
-                    Button { openingBook = nil } label: {
-                        Image(systemName: "chevron.left").font(.callout.bold()).foregroundStyle(.white)
-                            .padding(10).background(.black.opacity(0.45), in: Circle())
-                    }.padding(.leading, 14).padding(.top, 12)
+                    // Only show floating close button for native PDF WebView; EPUB/TXT uses unified non-overlapping top bar!
+                    if ext == "pdf" {
+                        Button { openingBook = nil } label: {
+                            Image(systemName: "chevron.left").font(.callout.bold()).foregroundStyle(.white)
+                                .padding(10).background(.black.opacity(0.45), in: Circle())
+                        }.padding(.leading, 14).padding(.top, 12)
+                    }
                 }
                 .statusBarHidden(true)
             }

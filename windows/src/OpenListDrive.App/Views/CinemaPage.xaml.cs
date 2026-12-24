@@ -136,19 +136,13 @@ public sealed partial class CinemaPage : Page
                 var recents = db.ListRecentProgress(site.Id, "video", 40).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
                 var videoExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv" };
 
-                var fileList = new List<RemoteFileItem>();
-                foreach (var sc in scList)
-                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, videoExts, limit: 3000));
-                if (includeAllIndexed)
-                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", videoExts, limit: 3000));
-
-                var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
+                var files = db.ReadCenterFiles(site.Id, scList.Select(sc => sc.RootPath), videoExts, includeAllIndexed, ct);
                 var result = new List<CinemaTileVm>(files.Count);
                 foreach (var file in files)
                 {
                     enrichments.TryGetValue(file.Path, out var enr);
                     recents.TryGetValue(file.Path, out var prog);
-                    var matchedScope = scList.FirstOrDefault(s => file.Path.StartsWith(s.RootPath, StringComparison.OrdinalIgnoreCase));
+                    var matchedScope = scList.Where(s => file.Path.StartsWith(s.RootPath.TrimEnd('/') + "/", StringComparison.Ordinal)).MaxBy(s => s.RootPath.Length);
                     var kind = enr?.Kind ?? matchedScope?.Kind ?? "video_personal";
                     result.Add(new CinemaTileVm(file, enr, prog, kind));
                 }
@@ -307,7 +301,7 @@ public sealed partial class CinemaPage : Page
             .Where(t => OpenListPath.Parent(t.File.Path).Equals(parentDir, StringComparison.OrdinalIgnoreCase))
             .OrderBy(t => t.Enrichment?.SeasonNum ?? 0)
             .ThenBy(t => t.Enrichment?.EpisodeNum ?? 0)
-            .ThenBy(t => t.File.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(t => t.File.Name, MetadataDatabase.LibraryOrder)
             .ToList();
 
         CinemaTileVm? pickedEpisode = null;

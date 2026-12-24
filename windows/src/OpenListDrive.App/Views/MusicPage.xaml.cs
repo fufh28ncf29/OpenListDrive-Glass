@@ -96,13 +96,7 @@ public sealed partial class MusicPage : Page
                     return (scList, new List<MusicSongRowVm>());
 
                 var tags = db.ReadAssetTags(site.Id, "music");
-                var fileList = new List<RemoteFileItem>();
-                foreach (var sc in scList)
-                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, audioExts, 5000));
-                if (includeAllIndexed)
-                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", audioExts, 5000));
-
-                var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
+                var files = db.ReadCenterFiles(site.Id, scList.Select(sc => sc.RootPath), audioExts, includeAllIndexed);
                 var list = files.Select(f =>
                 {
                     tags.TryGetValue(f.Path, out var tag);
@@ -153,10 +147,10 @@ public sealed partial class MusicPage : Page
             var row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = $"{sc.Title}（{sc.RootPath}）", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            row.Children.Add(new TextBlock { Text = $"{sc.Label}（{sc.RootPath}）", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             var rm = new Button { Content = "移除" };
             Grid.SetColumn(rm, 1);
-            var id = sc.Id;
+            var id = sc.ScopeId;
             rm.Click += (_, _) => { _coordinator.Database.DeleteLibraryScope(id); rm.IsEnabled = false; rm.Content = "已移除"; };
             row.Children.Add(rm);
             p.Children.Add(row);
@@ -207,7 +201,7 @@ public sealed partial class MusicPage : Page
         }
         else if (_activeTab == "folders")
         {
-            MusicGroupsGrid.ItemsSource = filtered.GroupBy(s => s.FolderName).Select(g => new MusicGroupVm(g.Key, "folder", g.ToList())).OrderBy(g => g.Name).ToList();
+            MusicGroupsGrid.ItemsSource = filtered.GroupBy(s => s.FolderName).Select(g => new MusicGroupVm(g.Key, "folder", g.ToList())).OrderBy(g => g.Name, MetadataDatabase.LibraryOrder).ToList();
         }
     }
 

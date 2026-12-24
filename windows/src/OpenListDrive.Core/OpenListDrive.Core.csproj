@@ -5,6 +5,8 @@
     <AssemblyName>OpenListDrive.Core</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="NaturalSort.Extension" Version="4.4.1" />
+    <PackageReference Include="MetadataExtractor" Version="2.9.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>

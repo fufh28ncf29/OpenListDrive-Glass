@@ -138,4 +138,36 @@ public sealed class CentersDatabaseTests : IDisposable
         Assert.Equal(3, byMonth[0].Count);
         Assert.Equal(1, byMonth[1].Count);
     }
+
+    [Fact]
+    public async Task CenterFilesPagePastOldCapsWithoutCrossingScope()
+    {
+        using var db = new MetadataDatabase(_dbPath);
+        var site = Guid.NewGuid();
+        foreach (var root in new[] { "/A_1", "/Ax1", "/A_1/live" })
+        {
+            var files = Enumerable.Range(1, root == "/A_1" ? 5100 : 1)
+                .Select(i => new RemoteFileItem($"track{i}.flac", $"{root}/track{i}.flac", root, 42, false, null, null)).ToList();
+            await db.SaveDirectoryListingAsync(site, root, new DirectoryListing(root, files, files.Count, "Local", true, ""));
+        }
+        var rows = db.ReadCenterFiles(site, ["/A_1/live", "/A_1"], ["flac"], false);
+        Assert.Equal(5101, rows.Count);
+        Assert.Equal(5101, rows.Select(f => f.Path).Distinct().Count());
+        Assert.DoesNotContain(rows, r => r.ParentPath == "/Ax1");
+        Assert.True(rows.FindIndex(f => f.Name == "track2.flac") < rows.FindIndex(f => f.Name == "track10.flac"));
+        Assert.Empty(db.ReadCenterFiles(site, [], ["flac"], false));
+        Assert.Equal(5102, db.ReadCenterFiles(site, [], ["flac"], true).Count);
+    }
+
+    [Fact]
+    public void PhotoReaderAcceptsTiffAndIncompleteInput()
+    {
+        // Little-endian IFD, width=640, height=480, no image data.
+        var data = Convert.FromHexString("49492A000800000002000001040001000000800200000101040001000000E001000000000000");
+        var info = PhotoExifReader.ParseFromHeaderBytes(data);
+        Assert.Equal(640, info.PixelWidth);
+        Assert.Equal(480, info.PixelHeight);
+        Assert.Null(info.GpsLatitude);
+        Assert.Null(PhotoExifReader.ParseFromHeaderBytes(data.AsSpan(0, 6)).TakenAt);
+    }
 }

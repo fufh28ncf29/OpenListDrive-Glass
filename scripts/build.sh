@@ -30,11 +30,8 @@ if [[ ! -x "$MAIN_BIN" ]]; then
   exit 1
 fi
 
-echo "==> [2/6] Verifying native binary has zero WebKit dependency..."
-if otool -L "$MAIN_BIN" | grep -q WebKit; then
-  echo "ERROR: Unexpected WebKit linkage detected!" >&2
-  exit 1
-fi
+echo "==> [2/6] Verifying native macOS binary (modular WebKit allowed for BookReader & qBittorrent)..."
+otool -L "$MAIN_BIN" | head -n 20
 
 if [[ ! -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
   swift "$ROOT_DIR/scripts/generate_icon.swift" "$ROOT_DIR/Resources/AppIcon.icns"
@@ -49,6 +46,10 @@ cp "$MAIN_BIN" "$APP_BUNDLE/Contents/MacOS/OpenListDrive"
 chmod +x "$APP_BUNDLE/Contents/MacOS/OpenListDrive"
 cp "$ROOT_DIR/Resources/Info-App.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+if [[ -d "$ROOT_DIR/shared/book-reader" ]]; then
+  rm -rf "$APP_BUNDLE/Contents/Resources/BookReader"
+  cp -R "$ROOT_DIR/shared/book-reader" "$APP_BUNDLE/Contents/Resources/BookReader"
+fi
 [[ -f "$ROOT_DIR/LICENSE" ]] && cp "$ROOT_DIR/LICENSE" "$APP_BUNDLE/Contents/Resources/LICENSE"
 [[ -f "$ROOT_DIR/THIRD_PARTY_NOTICES.md" ]] && cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$APP_BUNDLE/Contents/Resources/THIRD_PARTY_NOTICES.md"
 printf "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"

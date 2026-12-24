@@ -3,6 +3,7 @@ import OpenListCore
 import OpenListSDK
 import PDFKit
 import SwiftUI
+import WebKit
 
 // MARK: - Shared macOS 3-Center Store (Reuses coordinator.database global index — ZERO duplicate DB!)
 
@@ -479,7 +480,51 @@ struct MacMusicCenterView: View {
     }
 }
 
-// MARK: - 3. macOS Books & Comics Center (100% Native PDFKit + SwiftUI Typography Reader + QuickLook/Apple Books, Zero WebKit!)
+// MARK: - 3. macOS Books & Comics Center (Shared Cross-Platform foliate-js Readest-Grade WKWebView + Native PDFKit Fallback!)
+
+private struct MacFoliateBookWebView: NSViewRepresentable {
+    let readerHTMLURL: URL
+    let readAccessDir: URL
+    let bookStreamURL: URL
+    let fileName: String
+    let savedCfi: String
+    let onProgress: (String, Double, String) -> Void
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        let onProgress: (String, Double, String) -> Void
+        init(onProgress: @escaping (String, Double, String) -> Void) { self.onProgress = onProgress }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let text = message.body as? String,
+                  let data = text.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let cfi = json["cfi"] as? String ?? ""
+            let frac = json["fraction"] as? Double ?? 0
+            let label = json["label"] as? String ?? ""
+            onProgress(cfi, frac, label)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onProgress: onProgress) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(context.coordinator, name: "bookBridge")
+        cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        var comps = URLComponents(url: readerHTMLURL, resolvingAgainstBaseURL: false)
+        comps?.queryItems = [
+            URLQueryItem(name: "url", value: bookStreamURL.absoluteString),
+            URLQueryItem(name: "name", value: fileName),
+            URLQueryItem(name: "cfi", value: savedCfi)
+        ]
+        if let finalURL = comps?.url {
+            wv.loadFileURL(finalURL, allowingReadAccessTo: readAccessDir)
+        }
+        return wv
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
 
 private struct NativeMacPDFView: NSViewRepresentable {
     let data: Data
@@ -495,9 +540,12 @@ private struct NativeMacPDFView: NSViewRepresentable {
 
 struct MacBooksCenterView: View {
     @Bindable var coordinator: AppCoordinator
+    private let store = MacCentersStore.shared
     @State private var books: [RemoteFileItem] = []
     @State private var search = ""
     @State private var readerTitle = ""
+    @State private var activeBookItem: RemoteFileItem?
+    @State private var activeBookStreamURL: URL?
     @State private var readerPdfData: Data?
     @State private var readerPlainText: String?
     @State private var readerFontSize: CGFloat = 18
@@ -509,7 +557,15 @@ struct MacBooksCenterView: View {
         search.isEmpty ? books : books.filter { $0.name.localizedCaseInsensitiveContains(search) }
     }
 
-    private var isReaderOpen: Bool { readerPdfData != nil || readerPlainText != nil }
+    private var bundledReaderDir: URL? {
+        if let res = Bundle.main.resourceURL?.appendingPathComponent("BookReader"),
+           FileManager.default.fileExists(atPath: res.appendingPathComponent("glass-reader.html").path) {
+            return res
+        }
+        return nil
+    }
+
+    private var isReaderOpen: Bool { activeBookStreamURL != nil || readerPdfData != nil || readerPlainText != nil }
 
     var body: some View {
         ZStack {
@@ -576,7 +632,12 @@ struct MacBooksCenterView: View {
 
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Button("← 返回书架") { readerPdfData = nil; readerPlainText = nil }.buttonStyle(.borderedProminent)
+                Button("← 返回书架") {
+                    activeBookStreamURL = nil
+                    activeBookItem = nil
+                    readerPdfData = nil
+                    readerPlainText = nil
+                }.buttonStyle(.borderedProminent)
                 Text(readerTitle).font(.headline).lineLimit(1)
                 Spacer()
                 if readerPlainText != nil {
@@ -590,7 +651,21 @@ struct MacBooksCenterView: View {
                 }
             }.padding(12).background(.ultraThinMaterial)
 
-            if let data = readerPdfData {
+            if let streamURL = activeBookStreamURL, let item = activeBookItem, let readerDir = bundledReaderDir {
+                MacFoliateBookWebView(
+                    readerHTMLURL: readerDir.appendingPathComponent("glass-reader.html"),
+                    readAccessDir: readerDir,
+                    bookStreamURL: streamURL,
+                    fileName: item.name,
+                    savedCfi: "",
+                    onProgress: { _, frac, _ in
+                        Task { @MainActor in
+                            store.bookProgress[item.path] = frac
+                            store.save()
+                        }
+                    }
+                )
+            } else if let data = readerPdfData {
                 NativeMacPDFView(data: data)
             } else if let text = readerPlainText {
                 ScrollView {
@@ -633,9 +708,16 @@ struct MacBooksCenterView: View {
                 url = nil
             }
             guard let bookURL = url else { return }
-            if ext == "pdf" {
+            if bundledReaderDir != nil && ext != "pdf" {
+                readerTitle = title
+                readerPdfData = nil
+                readerPlainText = nil
+                activeBookItem = item
+                activeBookStreamURL = bookURL
+            } else if ext == "pdf" {
                 if let (data, _) = try? await URLSession.shared.data(from: bookURL), !data.isEmpty {
                     readerTitle = title
+                    activeBookStreamURL = nil
                     readerPlainText = nil
                     readerPdfData = data
                 }
@@ -643,11 +725,11 @@ struct MacBooksCenterView: View {
                 if let (data, _) = try? await URLSession.shared.data(from: bookURL),
                    let str = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) {
                     readerTitle = title
+                    activeBookStreamURL = nil
                     readerPdfData = nil
                     readerPlainText = str
                 }
             } else {
-                // Download EPUB/MOBI/AZW3/CBZ to temp cache and open natively with macOS Apple Books / default reader
                 if let (data, _) = try? await URLSession.shared.data(from: bookURL), !data.isEmpty {
                     let cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("OpenListBooks", isDirectory: true)
                     try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)

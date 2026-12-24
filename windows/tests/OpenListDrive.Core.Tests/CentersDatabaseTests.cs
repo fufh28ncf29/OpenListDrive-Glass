@@ -82,7 +82,7 @@ public sealed class CentersDatabaseTests : IDisposable
         var siteId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var scope = new MetadataDatabase.LibraryScopeRow("sc1", siteId, "/Anime", "anime", "bangumi", true, "鐣墽", now);
+        var scope = new MetadataDatabase.LibraryScopeRow("sc1", siteId, "/Anime", "anime", "bangumi", true, "Anime", now);
         db.UpsertLibraryScope(scope);
         var scopes = db.ListLibraryScopes("anime");
         Assert.Single(scopes);
@@ -90,17 +90,17 @@ public sealed class CentersDatabaseTests : IDisposable
         Assert.True(scopes[0].WritebackNfo);
 
         db.UpsertMediaEnrichment(new MetadataDatabase.MediaEnrichmentRow(
-            siteId, "/Anime/Frieren S01E01.mkv", "anime", "钁€佺殑鑺欒帀鑾?, "钁€併伄銉曘儶銉笺儸銉?,
-            2023, "鍕囪€呰浼愰瓟鐜嬩箣鍚庣殑鏁呬簨", 9.1, null, 400602, 1, 1, "https://bgm.tv/poster.jpg", "", "濂囧够", "[]", "bangumi", now));
+            siteId, "/Anime/Frieren S01E01.mkv", "anime", "Frieren", "Sousou no Frieren",
+            2023, "After the hero party defeated the demon king", 9.1, null, 400602, 1, 1, "https://bgm.tv/poster.jpg", "", "Fantasy", "[]", "bangumi", now));
         var enrichments = db.ReadMediaEnrichments(siteId);
         Assert.Single(enrichments);
         Assert.Equal(400602, enrichments["/Anime/Frieren S01E01.mkv"].BangumiId);
 
         db.UpsertAssetTag(new MetadataDatabase.AssetTagRow(
-            siteId, "/Music/song.flac", "music", "涓冮噷棣?, "鍛ㄦ澃浼?, "涓冮噷棣?, 2, 299.0, "embedded", "{}", now));
+            siteId, "/Music/song.flac", "music", "Qi Li Xiang", "Jay Chou", "Common Jasmin Orange", 2, 299.0, "embedded", "{}", now));
         var tags = db.ReadAssetTags(siteId, "music");
         Assert.Single(tags);
-        Assert.Equal("鍛ㄦ澃浼?, tags["/Music/song.flac"].Artist);
+        Assert.Equal("Jay Chou", tags["/Music/song.flac"].Artist);
 
         db.UpsertPlaybackProgress(new MetadataDatabase.PlaybackProgressRow(
             siteId, "/Books/ThreeBody.epub", "book", 0.42, 1.0, "epubcfi(/6/8!/4/2)", "[]", "", "", now));
@@ -112,4 +112,3 @@ public sealed class CentersDatabaseTests : IDisposable
         Assert.Empty(db.ListLibraryScopes("anime"));
     }
 }
-

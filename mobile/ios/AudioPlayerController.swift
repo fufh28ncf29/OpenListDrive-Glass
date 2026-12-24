@@ -236,7 +236,7 @@ final class MobileAudioPlayerController: ObservableObject {
             }
             guard allowLrclib else { return }
             let cleaned = stem.replacingOccurrences(of: #"^\s*\d{1,3}[\s._-]+"#, with: "", options: .regularExpression)
-            if let eng = await MobileGlassEngineClient.shared.fetchOnlineLyrics(artist: "", title: cleaned, fileName: entry.item.name),
+            if let eng = await MobileGlassEngineClient.shared.fetchOnlineLyrics(artist: "", title: cleaned, fileName: item.entry.name),
                let lines = eng.lines, !lines.isEmpty,
                !Task.isCancelled, expectedGeneration == self.generation {
                 let parsed = lines.enumerated().map { idx, l in

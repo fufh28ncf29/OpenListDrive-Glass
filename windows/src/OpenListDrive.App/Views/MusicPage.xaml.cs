@@ -44,6 +44,9 @@ public sealed partial class MusicPage : Page
     private readonly AudioPlaybackService _audio = AudioPlaybackService.Shared;
     private List<MusicSongRowVm> _allSongs = new();
     private string _activeTab = "immersive";
+    private readonly OpenListDrive.Core.Media.LyricScrollMotion _motion = new();
+    private ScrollViewer? _scroll;
+    private long _lastFrame;
     private object? _lastLyrics;
     private LyricRow[] _rows = [];
     private int _lastActiveLyricIdx = -2;
@@ -54,6 +57,10 @@ public sealed partial class MusicPage : Page
     public MusicPage()
     {
         InitializeComponent();
+        LyricsList.AddHandler(UIElement.PointerWheelChangedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => StopMotion()), true);
+        LyricsList.AddHandler(UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => StopMotion()), true);
         Loaded += (_, _) =>
         {
             LrclibToggle.IsChecked = _audio.LrclibAutoFetchEnabled;
@@ -66,6 +73,8 @@ public sealed partial class MusicPage : Page
         };
         Unloaded += (_, _) =>
         {
+            StopMotion();
+            _scroll = null;
             _audio.StateChanged -= OnAudioStateChanged;
             _progressTimer?.Stop();
             _progressTimer = null;
@@ -288,6 +297,7 @@ public sealed partial class MusicPage : Page
         var activeIdx = _audio.ActiveLyricIndex;
         if (!ReferenceEquals(lyrics, _lastLyrics))
         {
+            StopMotion();
             _lastLyrics = lyrics;
             _rows = lyrics.Select(l => new LyricRow(l.Text, l.Translation, l.TimeMs)).ToArray();
             LyricsList.ItemsSource = _rows;
@@ -301,13 +311,70 @@ public sealed partial class MusicPage : Page
         if (activeIdx < 0 || activeIdx >= _rows.Length) return;
         var current = _rows[activeIdx];
         current.Activate(true);
-        if (LyricsList.ContainerFromItem(current) is null) LyricsList.ScrollIntoView(current);
+        if (LyricsList.ContainerFromItem(current) is null)
+        {
+            StopMotion();
+            LyricsList.ScrollIntoView(current);
+        }
         DispatcherQueue.TryEnqueue(() =>
         {
             if (activeIdx == _lastActiveLyricIdx && ReferenceEquals(lyrics, _lastLyrics)
                 && LyricsList.ContainerFromItem(current) is FrameworkElement row)
-                row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.42 });
+                FollowLine(row);
         });
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer v) return v;
+            if (FindScrollViewer(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private void FollowLine(FrameworkElement row)
+    {
+        if (!IsLoaded || !row.IsLoaded || LyricsList.ActualHeight <= 0) return;
+        _scroll ??= FindScrollViewer(LyricsList);
+        if (_scroll is null || _scroll.ScrollableHeight <= 0) return;
+        var y = row.TransformToVisual(_scroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        var target = Math.Clamp(_scroll.VerticalOffset + y - (_scroll.ViewportHeight - row.ActualHeight) * 0.42,
+            0, _scroll.ScrollableHeight);
+        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        {
+            StopMotion();
+            _scroll.ChangeView(null, target, null, true);
+            return;
+        }
+        if (!_motion.IsTransitioning)
+        {
+            _lastFrame = System.Diagnostics.Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += RenderMotion;
+        }
+        _motion.Move(_scroll.VerticalOffset, target);
+    }
+
+    private void RenderMotion(object? sender, object args)
+    {
+        if (!IsLoaded || _scroll is null || !_scroll.IsLoaded || ImmersiveStage.Visibility != Visibility.Visible)
+        {
+            StopMotion();
+            return;
+        }
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _motion.Update(System.Diagnostics.Stopwatch.GetElapsedTime(_lastFrame, now).TotalSeconds);
+        _lastFrame = now;
+        _scroll.ChangeView(null, Math.Clamp(_motion.Value, 0, _scroll.ScrollableHeight), null, true);
+        if (!_motion.IsTransitioning) StopMotion();
+    }
+
+    private void StopMotion()
+    {
+        CompositionTarget.Rendering -= RenderMotion;
+        _motion.Stop();
     }
 
     private void Lyric_Click(object sender, ItemClickEventArgs e)

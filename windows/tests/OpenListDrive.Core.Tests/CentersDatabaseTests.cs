@@ -183,4 +183,24 @@ public sealed class CentersDatabaseTests : IDisposable
         Assert.Same(hits[2], MediaCandidateSelector.Best(hits, "星际穿越", null));
         Assert.Null(MediaCandidateSelector.Best(hits, "Family trip", null));
     }
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(60)]
+    [InlineData(120)]
+    public void BetterLyricsScrollSettlesAndAllowsManualInterruption(int fps)
+    {
+        var motion = new LyricScrollMotion();
+        motion.Move(0, 500);
+        for (int i = 0; i < fps * 2; i++) motion.Update(1.0 / fps);
+        Assert.False(motion.IsTransitioning);
+        Assert.Equal(500d, motion.Value);
+        motion.Move(500, 100);
+        motion.Update(1d / fps);
+        motion.Move(motion.Value, 200);
+        motion.Stop();
+        double stopped = motion.Value;
+        motion.Update(1d);
+        Assert.Equal(stopped, motion.Value);
+    }
 }

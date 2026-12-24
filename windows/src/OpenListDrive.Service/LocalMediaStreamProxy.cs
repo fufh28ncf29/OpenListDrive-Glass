@@ -193,6 +193,7 @@ public sealed class LocalMediaStreamProxy : IDisposable
             if ((int)upstream.StatusCode is >= 300 and < 400)
             {
                 ctx.Response.StatusCode = 502;
+                ctx.Response.Close();
                 return;
             }
             ctx.Response.StatusCode = (int)upstream.StatusCode;

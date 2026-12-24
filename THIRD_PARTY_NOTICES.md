@@ -166,3 +166,10 @@ The Windows client links these pinned NuGet packages. Their notices ship in THIR
 The reader uses the bundled [foliate-js](https://github.com/johnfactotum/foliate-js) View and Overlayer APIs for selection ranges, highlights and reflow. Annotation persistence and the native progress bridge belong to Glass.
 
 The Windows DSM activity adapter includes FirstContainerString, ActivityText and ParseServiceEventLevel from [LanStash 8f9a15cca](https://github.com/yuangy1995/dsm-native-client/blob/8f9a15cca/windows/src/LanStash.Infrastructure/Features/Containers/PrivateApi/DsmRepository.ContainerManager.Private.cs). Glass skips malformed fields, supports container stdout and maps levels to display text. See THIRD_PARTY_LICENSES/LanStash.
+
+The Windows lyrics scrolling motion in LyricScrollMotion.cs is adapted from
+[BetterLyrics ValueTransition.cs](https://github.com/jayfunc/BetterLyrics/blob/dad48ab9af30cbd59cd7f6908031978811963fb2/src/BetterLyrics.DotNet/BetterLyrics.Core/Helpers/ValueTransition.cs)
+under GPL-3.0, with attribution to its upstream motion reference preserved.
+The private build includes this GPL component. The repository's MIT notice does not
+relicense that code. Review combined distribution terms and provide corresponding
+source before distributing any combined build outside private use.

@@ -53,16 +53,22 @@ fun formatBytes(bytes: Long): String {
 // MARK: - Auto-Redacting Rolling Diagnostic Logger & Crash Reporter
 
 object Diagnostics {
-    private const val MAX_LINES = 800
+    private const val MAX_LINES = 2500
     private val ring = ArrayDeque<String>()
     private var logFile: File? = null
+    private var prevLogFile: File? = null
     private var crashFile: File? = null
+    @Volatile var verboseEnabled: Boolean = true
+        private set
     var previousCrashSummary: String? = null
         private set
 
     fun init(context: Context) {
+        verboseEnabled = context.getSharedPreferences("diag_prefs", Context.MODE_PRIVATE)
+            .getBoolean("verbose_logging", true)
         val dir = File(context.noBackupFilesDir, "Logs").apply { mkdirs() }
         logFile = File(dir, "openlistdrive-android.log")
+        prevLogFile = File(dir, "openlistdrive-android.prev.log")
         crashFile = File(dir, "last-crash.txt")
         if (crashFile?.exists() == true) {
             previousCrashSummary = runCatching { crashFile?.readText() }.getOrNull()?.take(400)
@@ -81,9 +87,19 @@ object Diagnostics {
             }
             prevHandler?.uncaughtException(thread, ex)
         }
-        info("Lifecycle", "App started | Android ${android.os.Build.VERSION.RELEASE} | ${android.os.Build.MODEL}")
+        info("Lifecycle", "App started | Build=${BuildConfig.VERSION_NAME}(b${BuildConfig.VERSION_CODE}) | Android ${android.os.Build.VERSION.RELEASE} | ${android.os.Build.MODEL} | Verbose=$verboseEnabled")
     }
 
+    fun setVerbose(context: Context, enabled: Boolean) {
+        verboseEnabled = enabled
+        context.getSharedPreferences("diag_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("verbose_logging", enabled).apply()
+        info("Diagnostics", "Verbose debug logging ${if (enabled) "ENABLED" else "DISABLED"}")
+    }
+
+    fun debug(tag: String, msg: String) {
+        if (verboseEnabled) append("DEBUG", tag, msg)
+    }
     fun info(tag: String, msg: String) = append("INFO", tag, msg)
     fun warn(tag: String, msg: String) = append("WARN", tag, msg)
     fun error(tag: String, msg: String) = append("ERROR", tag, msg)
@@ -93,20 +109,34 @@ object Diagnostics {
         val compact = if (tag == "OpenListCore" && msg.length > 260 && msg.contains('\n')) {
             msg.substringBefore('\n') + " [stack truncated]"
         } else msg
-        val line = "${timestamp()} [$level] [$tag] ${redact(compact)}"
+        val safeMsg = redact(compact)
+        val tid = Thread.currentThread().id
+        val line = "${timestamp()} [$level] [T$tid] [$tag] $safeMsg"
         ring.addLast(line)
         while (ring.size > MAX_LINES) ring.removeFirst()
         runCatching {
+            val logTag = "OpenListDrive.$tag".take(23)
+            when (level) {
+                "ERROR" -> android.util.Log.e(logTag, safeMsg)
+                "WARN" -> android.util.Log.w(logTag, safeMsg)
+                "DEBUG" -> android.util.Log.d(logTag, safeMsg)
+                else -> android.util.Log.i(logTag, safeMsg)
+            }
+        }
+        runCatching {
             val f = logFile ?: return
-            if (f.exists() && f.length() > 2 * 1024 * 1024) {
-                f.writeText("")
+            if (f.exists() && f.length() > 4 * 1024 * 1024) {
+                prevLogFile?.let { prev ->
+                    prev.delete()
+                    f.renameTo(prev)
+                } ?: f.writeText("")
             }
             f.appendText(line + "\n")
         }
     }
 
     @Synchronized
-    fun recentLines(limit: Int = 200): List<String> = ring.toList().takeLast(limit).reversed()
+    fun recentLines(limit: Int = 300): List<String> = ring.toList().takeLast(limit).reversed()
 
     fun clearCrash() {
         crashFile?.delete()
@@ -117,13 +147,15 @@ object Diagnostics {
         val outDir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val out = File(outDir, "OpenListDrive-Android-Diagnostics-$stamp.txt")
+        val engineLogs = runCatching { AndroidGlassEngineClient.fetchEngineLogs(300) }.getOrDefault(emptyList())
         val content = buildString {
             appendLine("========================================================")
-            appendLine("OpenList Drive Android 诊断日志包（敏感凭据已自动脱敏）")
+            appendLine("OpenList Drive Android 详细诊断日志包（敏感凭据已自动脱敏）")
             appendLine("========================================================")
             appendLine("导出时间: ${timestamp()}")
-            appendLine("Build=${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})")
+            appendLine("Build=${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE}) | Verbose=$verboseEnabled")
             appendLine("设备: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE}")
+            appendLine("Go 引擎连接: ${if (AndroidGlassEngineClient.isConnected) "127.0.0.1:${AndroidGlassEngineClient.port}" else "未启动"}")
             if (extraContext.isNotBlank()) {
                 appendLine("\n--- 当前状态 ---")
                 appendLine(extraContext)
@@ -132,7 +164,11 @@ object Diagnostics {
                 appendLine("\n=== 上次崩溃记录 ===")
                 appendLine(crashFile?.readText().orEmpty())
             }
-            appendLine("\n=== 最近运行与 OpenList 核心日志 ===")
+            if (engineLogs.isNotEmpty()) {
+                appendLine("\n=== 统一 Go 后端最近日志 (${engineLogs.size} 条) ===")
+                engineLogs.forEach { appendLine(it) }
+            }
+            appendLine("\n=== 最近运行、缩略图与 OpenList 核心日志 (${ring.size} 条) ===")
             synchronized(this@Diagnostics) {
                 ring.forEach { appendLine(it) }
             }
@@ -557,8 +593,30 @@ class Drive(
         }.build()
     }
 
+    // Keep auth on our own origin. Follow 302 redirects cleanly for cloud CDN thumbnails (Quark/Aliyun/115/Baidu/NAS)!
+    private val thumbClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .addNetworkInterceptor { chain ->
+                val req = chain.request()
+                val root = base.toHttpUrl()
+                val u = req.url
+                val same = u.scheme == root.scheme && u.host == root.host && u.port == root.port
+                val next = req.newBuilder().removeHeader("Authorization").apply {
+                    if (same && token.isNotBlank()) header("Authorization", token)
+                    if (req.header("User-Agent") == null) header("User-Agent", "OpenListDrive-Glass/1.0")
+                }.build()
+                chain.proceed(next)
+            }
+            .build()
+    }
+
     // Foreground reads never queue behind the thumbnail or EXIF backlog.
-    private val permits = Semaphore(2)
+    private val permits = Semaphore(3)
+    private val videoFramePermits = Semaphore(2)
     private val metadataReads = Semaphore(1)
     private val thumbLocks = Array(64) { Mutex() }
     private val headerLocks = Array(64) { Mutex() }
@@ -630,10 +688,7 @@ class Drive(
     fun thumbnail(e: Entry): HttpUrl? {
         if (e.thumb.isBlank()) return null
         val target = base.toHttpUrl().resolve(e.thumb) ?: return null
-        return target.takeIf {
-            it.host == base.toHttpUrl().host && it.port == base.toHttpUrl().port &&
-                it.encodedPath.startsWith("/d/")
-        }
+        return target.takeIf { it.scheme == "http" || it.scheme == "https" }
     }
 
     fun link(e: Entry): HttpUrl = base.toHttpUrl().newBuilder()
@@ -834,15 +889,25 @@ class Drive(
         context.startActivity(Intent.createChooser(intent, "分享 / 使用其他应用打开"))
     }
 
-    private suspend fun fetchBytes(e: Entry, max: Int, partial: Boolean, url: HttpUrl = link(e)): ByteArray? {
+    private suspend fun fetchBytes(e: Entry, max: Int, partial: Boolean, url: HttpUrl = link(e), useThumbClient: Boolean = false): ByteArray? {
+        val root = base.toHttpUrl()
+        val sameOrigin = url.scheme == root.scheme && url.host == root.host && url.port == root.port
         val req = Request.Builder().url(url).apply {
-            if (token.isNotBlank()) header("Authorization", token)
+            if (sameOrigin && token.isNotBlank()) header("Authorization", token)
             if (partial) header("Range", "bytes=0-${max - 1}")
         }.build()
-        client.newCall(req).execute().use { response ->
+        val httpClient = if (useThumbClient) thumbClient else client
+        httpClient.newCall(req).execute().use { response ->
             val body = response.body ?: return null
-            if (response.code !in listOf(200, 206) || body.contentLength() > max ||
-                (response.code == 206 && response.header("Content-Range")?.startsWith("bytes 0-") != true)) return null
+            if (response.code !in listOf(200, 206)) {
+                Diagnostics.debug("Thumb", "HTTP ${response.code} for ${e.name} urlHost=${url.host}")
+                return null
+            }
+            if (body.contentLength() > max ||
+                (response.code == 206 && response.header("Content-Range")?.startsWith("bytes 0-") != true)) {
+                Diagnostics.debug("Thumb", "Oversize/range mismatch len=${body.contentLength()} max=$max for ${e.name}")
+                return null
+            }
             val size = body.contentLength()
             if (size in 1L..max.toLong()) {
                 // Avoid holding a full segmented buffer and another copy of the same image.
@@ -862,6 +927,31 @@ class Drive(
                 if (body.source().read(buffer, minOf(32768L, max + 1L - buffer.size)) == -1L) return buffer.readByteArray()
             }
             return null
+        }
+    }
+
+    /** Extracts a real video frame via Android MediaMetadataRetriever when neither sidecar poster nor OpenList thumb exists. */
+    private suspend fun extractVideoFrame(e: Entry): Bitmap? = videoFramePermits.withPermit {
+        val mmr = android.media.MediaMetadataRetriever()
+        try {
+            val streamUrl = link(e).toString()
+            val headers = mutableMapOf<String, String>("User-Agent" to "OpenListDrive-Glass/1.0")
+            if (token.isNotBlank()) headers["Authorization"] = token
+            mmr.setDataSource(streamUrl, headers)
+            val bmp = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                mmr.getScaledFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
+                    ?: mmr.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
+            } else {
+                mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: mmr.getFrameAtTime(0L)
+            }
+            if (bmp != null) Diagnostics.debug("Thumb", "Extracted video frame ${bmp.width}x${bmp.height} for ${e.name}")
+            bmp
+        } catch (ex: Throwable) {
+            Diagnostics.debug("Thumb", "Video frame extract failed for ${e.name}: ${ex.javaClass.simpleName}: ${ex.message}")
+            null
+        } finally {
+            runCatching { mmr.release() }
         }
     }
 
@@ -919,10 +1009,24 @@ class Drive(
     private suspend fun decodeBitmap(e: Entry, large: Boolean, fill: Boolean, budgetMB: Int, fullKey: String): Bitmap? {
         val limit = if (large) 32 * 1024 * 1024 else 96 * 1024
         val thumb = if (large) null else thumbnail(e)?.let { url ->
-            runCatching { fetchBytes(e, 256 * 1024, false, url) }.getOrNull()
+            runCatching { fetchBytes(e, 2 * 1024 * 1024, false, url, useThumbClient = true) }.getOrNull()
         }
         if (thumb == null && !e.photo) {
-            failedUntil[fullKey] = System.currentTimeMillis() + 90_000L
+            if (e.video && !large && fill) {
+                val frame = extractVideoFrame(e)
+                if (frame != null) {
+                    memCache.put(fullKey, frame)
+                    runCatching {
+                        val encoded = java.io.ByteArrayOutputStream()
+                        if (frame.compress(Bitmap.CompressFormat.JPEG, 80, encoded)) {
+                            ThumbnailBudget.write(diskFile(fullKey), budgetMB * 1024L * 1024L) { encoded.writeTo(it) }
+                        }
+                    }
+                    return frame
+                }
+            }
+            Diagnostics.debug("Thumb", "No thumb available for ${e.path} (rawThumbBlank=${e.thumb.isBlank()}, video=${e.video})")
+            failedUntil[fullKey] = System.currentTimeMillis() + 30_000L
             return null
         }
         val data = thumb ?: runCatching { if (large) originalBytes(e, limit) else headerBytes(e) }.getOrNull()

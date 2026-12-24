@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/db"
@@ -26,6 +27,44 @@ type Server struct {
 	mux        *http.ServeMux
 	ln         net.Listener
 	httpSrv    *http.Server
+	logMu      sync.Mutex
+	diagLogs   []string
+}
+
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusCaptureWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (s *Server) logDiag(level, tag, msg string) {
+	line := time.Now().Format("2006-01-02 15:04:05.000") + " [" + level + "] [" + tag + "] " + msg
+	s.logMu.Lock()
+	s.diagLogs = append(s.diagLogs, line)
+	if len(s.diagLogs) > 1000 {
+		s.diagLogs = s.diagLogs[len(s.diagLogs)-1000:]
+	}
+	s.logMu.Unlock()
+}
+
+func (s *Server) recentDiagLogs(limit int) []string {
+	if limit <= 0 {
+		limit = 300
+	}
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	if len(s.diagLogs) <= limit {
+		out := make([]string, len(s.diagLogs))
+		copy(out, s.diagLogs)
+		return out
+	}
+	out := make([]string, limit)
+	copy(out, s.diagLogs[len(s.diagLogs)-limit:])
+	return out
 }
 
 func New(store *db.Store, token string) *Server {
@@ -70,20 +109,34 @@ func (s *Server) Close() error {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		start := time.Now()
+		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		cw.Header().Set("Content-Type", "application/json; charset=utf-8")
+		defer func() {
+			if r.URL.Path == "/v1/diagnostics/logs" {
+				return
+			}
+			lvl := "INFO"
+			if cw.status >= 500 {
+				lvl = "ERROR"
+			} else if cw.status >= 400 {
+				lvl = "WARN"
+			}
+			s.logDiag(lvl, "HTTP", r.Method+" "+r.URL.Path+" status="+strconv.Itoa(cw.status)+" ms="+strconv.FormatInt(time.Since(start).Milliseconds(), 10))
+		}()
 		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/book-ui" {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(cw, r)
 			return
 		}
 		if s.Token != "" {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if got != s.Token && !s.authorizedBooks(r.URL.Path, got) {
-				w.WriteHeader(http.StatusUnauthorized)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+				cw.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(cw).Encode(map[string]string{"error": "unauthorized"})
 				return
 			}
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(cw, r)
 	})
 }
 
@@ -113,6 +166,12 @@ func (s *Server) registerRoutes() {
 			"version":        "1.1.0",
 			"schema_version": ver,
 		})
+	})
+
+	s.mux.HandleFunc("/v1/diagnostics/logs", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		lines := s.recentDiagLogs(limit)
+		_ = json.NewEncoder(w).Encode(map[string]any{"count": len(lines), "lines": lines})
 	})
 
 	s.mux.HandleFunc("/v1/import/legacy", func(w http.ResponseWriter, r *http.Request) {

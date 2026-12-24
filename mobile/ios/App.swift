@@ -594,7 +594,11 @@ private struct SettingsView: View {
                 }
 
                 // Section 4: Diagnostics, Crash Analysis & Log Export
-                Section("错误诊断与崩溃日志") {
+                Section("错误诊断与详细日志") {
+                    Toggle("详细调试日志（Verbose）", isOn: Binding(
+                        get: { MobileDiagnostics.shared.verboseEnabled },
+                        set: { MobileDiagnostics.shared.verboseEnabled = $0 }
+                    ))
                     LabeledContent("运行环境", value: MobileDiagnostics.isLikelyLiveContainer() ? "LiveContainer 来宾容器" : "独立安装")
                     LabeledContent("当前内存占用", value: formatByteCount(MobileDiagnostics.currentResidentMemoryBytes()))
                     LabeledContent("历史崩溃/异常分析", value: crashCount == 0 ? "无" : "\(crashCount) 份报告")

@@ -517,6 +517,24 @@ public sealed class GlassEngineClient : IDisposable
         catch { return false; }
     }
 
+    public async Task<List<string>> FetchEngineLogsAsync(int limit = 300, CancellationToken ct = default)
+    {
+        var outList = new List<string>();
+        if (!IsRunning) return outList;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, $"/v1/diagnostics/logs?limit={limit}");
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return outList;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (doc.RootElement.TryGetProperty("lines", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                foreach (var el in arr.EnumerateArray())
+                    if (el.GetString() is { Length: > 0 } line) outList.Add(line);
+        }
+        catch { }
+        return outList;
+    }
+
     public void Stop()
     {
         _stopping = true;

@@ -20,6 +20,7 @@ public sealed partial class ServiceLogsPage : Page
         {
             _coordinator.StateChanged += OnStateChanged;
             _coordinator.LogsChanged += OnLogsChanged;
+            VerboseLogToggle.IsChecked = DiagnosticLogger.Shared.VerboseEnabled;
             RefreshUi();
             RefreshLogsOnly();
         };
@@ -58,6 +59,13 @@ public sealed partial class ServiceLogsPage : Page
         {
             LogsTextBox.Text = string.Join(Environment.NewLine, _coordinator.LocalServiceLogs.TakeLast(300));
         }
+    }
+
+    private void VerboseLogToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var on = VerboseLogToggle.IsChecked == true;
+        DiagnosticLogger.Shared.VerboseEnabled = on;
+        DiagnosticLogger.Shared.Info("Diagnostics", $"Verbose debug logging {(on ? "ENABLED" : "DISABLED")}");
     }
 
     private void ExportDiagnostics_Click(object sender, RoutedEventArgs e)

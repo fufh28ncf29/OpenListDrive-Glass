@@ -1196,7 +1196,8 @@ public sealed class AppCoordinator
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"OpenList Drive Diagnostics Exported: {DateTimeOffset.Now:O}");
         sb.AppendLine($"OS: {Environment.OSVersion} | 64-bit: {Environment.Is64BitOperatingSystem} | Arch: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
-        sb.AppendLine($"AppVersion: {AppUpdateManager.CurrentVersion} | KernelVersion: {InstalledKernelVersion}");
+        sb.AppendLine($"AppVersion: {AppUpdateManager.CurrentVersion} | KernelVersion: {InstalledKernelVersion} | VerboseLog: {DiagnosticLogger.Shared.VerboseEnabled}");
+        sb.AppendLine($"GlassEngine: running={GlassEngine.IsRunning} port={GlassEngine.Port} schema=v{GlassEngine.SchemaVersion}");
         sb.AppendLine($"LocalServiceState: {LocalServiceState} | SyncStatus: {SyncStatus} | CurrentPath: {CurrentPath}");
         sb.AppendLine($"WinFspAvailable: {VirtualDriveManager.IsWinFspAvailable} ({VirtualDriveManager.WinFspVersion ?? "none"})");
         sb.AppendLine($"RcloneAvailable: {VirtualDriveManager.IsRcloneAvailable} ({VirtualDriveManager.RcloneVersion ?? "none"})");
@@ -1222,8 +1223,17 @@ public sealed class AppCoordinator
         WriteZipTextEntry(archive, "openlist-service-live.log", DiagnosticLogger.RedactSecrets(svcLogs));
 
         // 3. App live ring buffer
-        var appRecent = string.Join(Environment.NewLine, DiagnosticLogger.Shared.GetRecentLines(1500));
+        var appRecent = string.Join(Environment.NewLine, DiagnosticLogger.Shared.GetRecentLines(3000));
         WriteZipTextEntry(archive, "app-runtime-live.log", appRecent);
+
+        // 3b. Unified Go Engine live HTTP & backend traces
+        try
+        {
+            var goLogs = GlassEngine.FetchEngineLogsAsync(400).GetAwaiter().GetResult();
+            if (goLogs.Count > 0)
+                WriteZipTextEntry(archive, "glass-engine-live.log", DiagnosticLogger.RedactSecrets(string.Join(Environment.NewLine, goLogs)));
+        }
+        catch { }
 
         // 4. All persisted log & crash files from %LOCALAPPDATA%\OpenListDrive\Logs
         if (Directory.Exists(Container.LogsDirectory))

@@ -139,6 +139,78 @@ private fun saveMeta(prefs: android.content.SharedPreferences, path: String, met
     prefs.edit().putString("meta_$path", o.toString()).apply()
 }
 
+private data class CinemaScanResult(
+    val videos: List<Entry>,
+    val sidecarPosters: Map<String, Entry>
+)
+
+private suspend fun scanCinemaWithSidecars(drive: Drive, roots: List<String>): CinemaScanResult = withContext(Dispatchers.IO) {
+    if (roots.isEmpty()) return@withContext CinemaScanResult(emptyList(), emptyMap())
+    val videos = mutableListOf<Entry>()
+    val posters = mutableMapOf<String, Entry>()
+    val seen = mutableSetOf<String>()
+    for (root in roots.distinct()) {
+        val queue = ArrayDeque<String>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 80) {
+            val dir = queue.removeFirst()
+            visited++
+            val dirEntries = mutableListOf<Entry>()
+            var page = 1
+            var pagesLoaded = 0
+            while (page > 0 && pagesLoaded < 12) {
+                val batch = runCatching { drive.list(dir, page, false) }
+                    .onFailure { Diagnostics.warn("Cinema", "List failed dir=$dir page=$page: ${it.message}") }
+                    .getOrNull() ?: break
+                dirEntries.addAll(batch.entries)
+                page = batch.next
+                pagesLoaded++
+            }
+            // Run the EXACT SAME SidecarAnalyzer as FileBrowserScreen so -poster/-thumb/same-stem images ALWAYS pair!
+            val sidecar = SidecarAnalyzer.analyze(dirEntries, hideSidecars = true)
+            posters.putAll(sidecar.posterByVideo)
+            for (e in dirEntries) {
+                if (e.dir) {
+                    if (queue.size < 80) queue.add(e.path)
+                } else {
+                    val ext = e.name.substringAfterLast('.', "").lowercase()
+                    if (ext in VIDEO_EXTS && seen.add(e.path)) videos.add(e)
+                }
+            }
+        }
+    }
+    Diagnostics.info("Cinema", "Scanned ${roots.size} scope(s): ${videos.size} videos, ${posters.size} paired sidecar posters")
+    CinemaScanResult(videos.sortedWith(compareBy { it.name.lowercase() }), posters)
+}
+
+/**
+ * 4-tier artwork resolver matching File Browser reliability:
+ * 1. Online scraped TMDB/Bangumi posterUrl (if present)
+ * 2. Same-directory sidecar poster/thumb image (-poster/-thumb/same-stem .jpg/.png/.webp)
+ * 3. OpenList cloud thumbnail URL (supports 302 CDN redirects)
+ * 4. Android MediaMetadataRetriever video frame extraction (cached to disk)
+ */
+private suspend fun loadCinemaArtwork(
+    drive: Drive,
+    item: Entry,
+    scrapedPosterUrl: String?,
+    sidecarPoster: Entry?
+): Bitmap? {
+    if (!scrapedPosterUrl.isNullOrBlank()) {
+        PosterBitmapCache.load(scrapedPosterUrl)?.let { return it }
+    }
+    if (sidecarPoster != null) {
+        drive.bitmap(sidecarPoster, large = false, fill = true)?.let { return it }
+        Diagnostics.debug("CinemaThumb", "Sidecar poster decode failed: ${sidecarPoster.path}")
+    }
+    val direct = drive.bitmap(item, large = false, fill = true)
+    if (direct == null) {
+        Diagnostics.debug("CinemaThumb", "All artwork tiers returned null for ${item.path} (hasSidecar=${sidecarPoster != null}, thumbBlank=${item.thumb.isBlank()})")
+    }
+    return direct
+}
+
 private suspend fun scanEntriesByExts(drive: Drive, roots: List<String>, exts: Set<String>): List<Entry> = withContext(Dispatchers.IO) {
     if (roots.isEmpty()) return@withContext emptyList()
     val out = mutableListOf<Entry>()
@@ -147,17 +219,25 @@ private suspend fun scanEntriesByExts(drive: Drive, roots: List<String>, exts: S
         val queue = ArrayDeque<String>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 28) {
+        while (queue.isNotEmpty() && visited < 60) {
             val dir = queue.removeFirst()
             visited++
-            val batch = runCatching { drive.list(dir, 1, false) }.getOrNull() ?: continue
-            for (e in batch.entries) {
-                if (e.dir) {
-                    if (queue.size < 28) queue.add(e.path)
-                } else {
-                    val ext = e.name.substringAfterLast('.', "").lowercase()
-                    if (ext in exts && seen.add(e.path)) out.add(e)
+            var page = 1
+            var pagesLoaded = 0
+            while (page > 0 && pagesLoaded < 10) {
+                val batch = runCatching { drive.list(dir, page, false) }
+                    .onFailure { Diagnostics.warn("Centers", "List failed dir=$dir page=$page: ${it.message}") }
+                    .getOrNull() ?: break
+                for (e in batch.entries) {
+                    if (e.dir) {
+                        if (queue.size < 60) queue.add(e.path)
+                    } else {
+                        val ext = e.name.substringAfterLast('.', "").lowercase()
+                        if (ext in exts && seen.add(e.path)) out.add(e)
+                    }
                 }
+                page = batch.next
+                pagesLoaded++
             }
         }
     }
@@ -210,6 +290,7 @@ internal fun AndroidCinemaScreen(drive: Drive) {
     var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
     var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<Entry>>(emptyList()) }
+    var sidecarPosters by remember { mutableStateOf<Map<String, Entry>>(emptyMap()) }
     var loading by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("all") }
     var tmdbKey by remember { mutableStateOf(prefs.getString("tmdbKey", "") ?: "") }
@@ -248,10 +329,13 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
         if (roots.isEmpty()) {
             entries = emptyList()
+            sidecarPosters = emptyMap()
             return
         }
         loading = true
-        entries = scanEntriesByExts(drive, roots, VIDEO_EXTS)
+        val scanned = scanCinemaWithSidecars(drive, roots)
+        entries = scanned.videos
+        sidecarPosters = scanned.sidecarPosters
         loading = false
     }
 
@@ -448,8 +532,11 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                 if (heroItem != null && filter != "video_personal") {
                     item(span = { GridItemSpan(6) }) {
                         val meta = loadMeta(prefs, heroItem.path)
-                        var posterBmp by remember(meta?.posterUrl) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(meta?.posterUrl) { posterBmp = PosterBitmapCache.load(meta?.posterUrl.orEmpty()) }
+                        val heroSidecar = sidecarPosters[heroItem.path]
+                        var posterBmp by remember(meta?.posterUrl, heroItem.path, heroSidecar?.path) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(meta?.posterUrl, heroItem.path, heroSidecar?.path) {
+                            posterBmp = loadCinemaArtwork(drive, heroItem, meta?.posterUrl, heroSidecar)
+                        }
                         Card(
                             onClick = { selectedDetailEntry = heroItem },
                             shape = RoundedCornerShape(20.dp),
@@ -505,9 +592,10 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                             ) {
                                 continueWatching.forEach { (item, prog) ->
                                     val meta = loadMeta(prefs, item.path)
-                                    var thumbBmp by remember(item.path, meta?.posterUrl) { mutableStateOf<Bitmap?>(null) }
-                                    LaunchedEffect(item.path, meta?.posterUrl) {
-                                        thumbBmp = PosterBitmapCache.load(meta?.posterUrl.orEmpty()) ?: drive.bitmap(item, large = false, fill = true)
+                                    val sidecar = sidecarPosters[item.path]
+                                    var thumbBmp by remember(item.path, meta?.posterUrl, sidecar?.path) { mutableStateOf<Bitmap?>(null) }
+                                    LaunchedEffect(item.path, meta?.posterUrl, sidecar?.path) {
+                                        thumbBmp = loadCinemaArtwork(drive, item, meta?.posterUrl, sidecar)
                                     }
                                     ElevatedCard(
                                         onClick = { PlaybackActivity.video(ctx, drive, item) },
@@ -550,10 +638,10 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                     items(cinemaPortraits, key = { "p_${it.path}" }, span = { GridItemSpan(2) }) { item ->
                         val parsed = remember(item.name) { MediaTitleParser.parse(item.name) }
                         val meta = loadMeta(prefs, item.path)
-                        var posterBmp by remember(meta?.posterUrl, item.path) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(meta?.posterUrl, item.path) {
-                            posterBmp = PosterBitmapCache.load(meta?.posterUrl.orEmpty())
-                                ?: drive.bitmap(item, large = false, fill = true)
+                        val sidecar = sidecarPosters[item.path]
+                        var posterBmp by remember(meta?.posterUrl, item.path, sidecar?.path) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(meta?.posterUrl, item.path, sidecar?.path) {
+                            posterBmp = loadCinemaArtwork(drive, item, meta?.posterUrl, sidecar)
                         }
                         ElevatedCard(onClick = { selectedDetailEntry = item }, shape = RoundedCornerShape(14.dp)) {
                             Column {
@@ -599,9 +687,10 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                         Text("🎥 自摄与个人视频（16:9 横版 · ${personalLandscapes.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                     }
                     items(personalLandscapes, key = { "l_${it.path}" }, span = { GridItemSpan(3) }) { item ->
-                        var thumbBmp by remember(item.path) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(item.path) {
-                            thumbBmp = drive.bitmap(item, large = false, fill = true)
+                        val sidecar = sidecarPosters[item.path]
+                        var thumbBmp by remember(item.path, sidecar?.path) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(item.path, sidecar?.path) {
+                            thumbBmp = loadCinemaArtwork(drive, item, null, sidecar)
                         }
                         ElevatedCard(onClick = { PlaybackActivity.video(ctx, drive, item) }, shape = RoundedCornerShape(14.dp)) {
                             Column {

@@ -383,4 +383,17 @@ internal object AndroidGlassEngineClient {
             http.newCall(reqBuilder("/v1/favorites").post(body).build()).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
+
+    fun fetchEngineLogs(limit: Int = 300): List<String> {
+        if (port <= 0) return emptyList()
+        return runCatching {
+            http.newCall(reqBuilder("/v1/diagnostics/logs?limit=$limit").build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val arr = JSONObject(resp.body?.string() ?: return@use emptyList()).optJSONArray("lines") ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) add(arr.optString(i))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 }

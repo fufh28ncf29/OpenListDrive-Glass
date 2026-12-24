@@ -203,6 +203,7 @@ public sealed partial class CinemaPage : Page
             _favorites = await _coordinator.GlassEngine.ListFavoritesAsync(site.Id.ToString(), "video", ct);
             foreach (var t in tiles) t.IsFavorited = _favorites.Contains(t.File.Path);
             _allTiles = tiles;
+            OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Info("Cinema", $"Loaded {tiles.Count} videos from {scopes.Count} scope(s) (showAll={includeAllIndexed}, favorites={_favorites.Count})");
             CinemaCountBadge.Text = $"{tiles.Count} 部影片";
 
             bool showEmpty = scopes.Count == 0 && !includeAllIndexed;
@@ -277,7 +278,12 @@ public sealed partial class CinemaPage : Page
                     bytes = await PosterHttp.GetByteArrayAsync(tile.Enrichment.PosterUrl, ct);
                 else
                     bytes = (await ThumbnailLoaderService.Shared.LoadVideoSnapshotAsync(site.Id, client, tile.File, ct))?.ImageBytes;
-                if (bytes is null || ct.IsCancellationRequested) return;
+                if (bytes is null || ct.IsCancellationRequested)
+                {
+                    if (!ct.IsCancellationRequested)
+                        OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Debug("CinemaThumb", $"No poster/snapshot bytes for {tile.File.Path}");
+                    return;
+                }
                 DispatcherQueue.TryEnqueue(async () =>
                 {
                     if (ct.IsCancellationRequested) return;

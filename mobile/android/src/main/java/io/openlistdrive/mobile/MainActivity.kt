@@ -1658,17 +1658,58 @@ private fun SettingsScreen(
 
             ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("错误诊断与日志导出", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("详细调试日志与诊断导出", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    var verboseLogs by remember { mutableStateOf(Diagnostics.verboseEnabled) }
+                    var showLiveLogs by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("详细调试日志（Verbose）", style = MaterialTheme.typography.bodyMedium)
+                            Text("记录目录扫描、缩略图来源、播放器与 Go 引擎请求（自动脱敏）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = verboseLogs, onCheckedChange = {
+                            verboseLogs = it
+                            Diagnostics.setVerbose(ctx, it)
+                        })
+                    }
                     if (Diagnostics.previousCrashSummary != null) {
                         Text("检测到上次异常退出记录，可立即导出分析报告。", color = Color(0xFFFF9800), style = MaterialTheme.typography.bodySmall)
                     }
-                    Button(onClick = {
-                        val file = Diagnostics.exportReportFile(ctx, "ActiveSite=${drive.siteName}\nAlbumRoot=$albumRoot\nThumbBudgetMB=$thumbBudgetMB")
-                        drive.shareFile(ctx, file)
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("一键导出诊断日志包（已脱敏）")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showLiveLogs = true }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Article, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("查看实时日志")
+                        }
+                        Button(onClick = {
+                            val file = Diagnostics.exportReportFile(ctx, "ActiveSite=${drive.siteName}\nAlbumRoot=$albumRoot\nThumbBudgetMB=$thumbBudgetMB")
+                            drive.shareFile(ctx, file)
+                        }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("导出诊断包")
+                        }
+                    }
+                    if (showLiveLogs) {
+                        val lines = remember(showLiveLogs) { Diagnostics.recentLines(250) }
+                        AlertDialog(
+                            onDismissRequest = { showLiveLogs = false },
+                            title = { Text("实时运行与调试日志（最近 ${lines.size} 条）") },
+                            text = {
+                                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    items(lines) { ln ->
+                                        Text(ln, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showLiveLogs = false
+                                    val file = Diagnostics.exportReportFile(ctx, "ActiveSite=${drive.siteName}\nAlbumRoot=$albumRoot\nThumbBudgetMB=$thumbBudgetMB")
+                                    drive.shareFile(ctx, file)
+                                }) { Text("导出完整包") }
+                            },
+                            dismissButton = { TextButton(onClick = { showLiveLogs = false }) { Text("关闭") } }
+                        )
                     }
                 }
             }

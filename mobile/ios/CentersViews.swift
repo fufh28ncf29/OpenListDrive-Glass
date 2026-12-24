@@ -133,6 +133,44 @@ final class MobileCentersStore: ObservableObject {
     }
 }
 
+private func scanCinemaWithSidecars(drive: Drive, roots: [String], videoExts: Set<String>) async -> ([Entry], [String: Entry]) {
+    let imgExts: Set<String> = ["jpg", "jpeg", "png", "webp", "heic"]
+    var videos: [Entry] = []
+    var posters: [String: Entry] = [:]
+    var seen = Set<String>()
+    for root in roots {
+        var queue = [root]
+        var visited = 0
+        while !queue.isEmpty && visited < 48 {
+            let dir = queue.removeFirst()
+            visited += 1
+            guard let page = try? await drive.list(dir, page: 1, refresh: false) else { continue }
+            let items = page.content ?? []
+            var imgsByStem: [String: Entry] = [:]
+            for e in items where !e.is_dir && imgExts.contains(e.ext) {
+                let stem = (e.name as NSString).deletingPathExtension.lowercased()
+                imgsByStem[stem] = e
+            }
+            let dirVideos = items.filter { !$0.is_dir && videoExts.contains($0.ext) }
+            for e in items {
+                if e.is_dir {
+                    if queue.count < 48 { queue.append(e.id) }
+                } else if videoExts.contains(e.ext) && seen.insert(e.id).inserted {
+                    videos.append(e)
+                    let stem = (e.name as NSString).deletingPathExtension.lowercased()
+                    let candidates = ["\(stem)-poster", "\(stem)_poster", "\(stem).poster", "\(stem)-thumb", "\(stem)_thumb", "\(stem)-cover", stem]
+                        + (dirVideos.count == 1 ? ["poster", "folder", "cover"] : [])
+                    if let hit = candidates.compactMap({ imgsByStem[$0] }).first {
+                        posters[e.id] = hit
+                    }
+                }
+            }
+        }
+    }
+    MobileDiagnostics.shared.info("Cinema", "iOS scanned \(roots.count) scope(s): \(videos.count) videos, \(posters.count) paired sidecar posters")
+    return (videos, posters)
+}
+
 private func scanFolderMedia(drive: Drive, roots: [String], exts: Set<String>) async -> [Entry] {
     var out: [Entry] = []
     var seen = Set<String>()
@@ -161,6 +199,7 @@ struct MobileCinemaCenterView: View {
     let drive: Drive
     @ObservedObject private var store = MobileCentersStore.shared
     @State private var entries: [Entry] = []
+    @State private var sidecarPosters: [String: Entry] = [:]
     @State private var filter = "all"
     @State private var showAddScope = false
     @State private var showSettings = false
@@ -283,7 +322,13 @@ struct MobileCinemaCenterView: View {
                                         ZStack(alignment: .topTrailing) {
                                             RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.18))
                                                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                                            if let pu = enr?.posterURL, !pu.isEmpty, let u = URL(string: pu) {
+                                            let posterURL: URL? = {
+                                                if let pu = enr?.posterURL, !pu.isEmpty, let u = URL(string: pu) { return u }
+                                                if let sc = sidecarPosters[e.id] { return sc.proxy(drive.base) }
+                                                if let th = e.thumb, !th.isEmpty { return URL(string: th, relativeTo: drive.base) }
+                                                return nil
+                                            }()
+                                            if let u = posterURL {
                                                 AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.title).foregroundStyle(.secondary) }
                                                     .aspectRatio(2.0 / 3.0, contentMode: .fill).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
                                             } else {
@@ -326,7 +371,12 @@ struct MobileCinemaCenterView: View {
                                         ZStack(alignment: .topTrailing) {
                                             RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.18))
                                                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                                            if let th = e.thumb, !th.isEmpty, let u = URL(string: th, relativeTo: drive.base) {
+                                            let thumbURL: URL? = {
+                                                if let sc = sidecarPosters[e.id] { return sc.proxy(drive.base) }
+                                                if let th = e.thumb, !th.isEmpty { return URL(string: th, relativeTo: drive.base) }
+                                                return nil
+                                            }()
+                                            if let u = thumbURL {
                                                 AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "video.fill").font(.title2).foregroundStyle(.secondary) }
                                                     .aspectRatio(16.0 / 9.0, contentMode: .fill).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
                                             } else {
@@ -446,9 +496,12 @@ struct MobileCinemaCenterView: View {
         let roots = activeCinemaScopes.map(\.rootPath)
         if roots.isEmpty && !showRootFallback {
             entries = []
+            sidecarPosters = [:]
             return
         }
-        entries = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: videoExts)
+        let res = await scanCinemaWithSidecars(drive: drive, roots: roots.isEmpty ? ["/"] : roots, videoExts: videoExts)
+        entries = res.0
+        sidecarPosters = res.1
         await loadFavorites()
     }
 

@@ -124,6 +124,56 @@ public sealed class MediaScraperService
         return new ParsedVideoTitle(title, year, season, ep, isEp, res, tmdb, bgm);
     }
 
+    /// <summary>
+    /// Recursively walks a newly added library scope (up to maxDirs subdirectories) and saves every listing directly
+    /// into the existing shared `dir_index_entries` table — ZERO duplicate database, immediately populates all 3 centers & global search!
+    /// </summary>
+    public static async Task<int> EnsureScopeIndexedAsync(
+        MetadataDatabase db,
+        Guid siteId,
+        OpenListClient client,
+        string rootPath,
+        IProgress<string>? progress = null,
+        int maxDirs = 80,
+        CancellationToken ct = default)
+    {
+        var normRoot = OpenListPath.Normalize(rootPath);
+        var queue = new Queue<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        queue.Enqueue(normRoot);
+        visited.Add(normRoot);
+
+        int indexedFiles = 0;
+        int dirsWalked = 0;
+        while (queue.Count > 0 && dirsWalked < maxDirs)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = queue.Dequeue();
+            dirsWalked++;
+            progress?.Report($"索引目录 ({dirsWalked})：{dir}");
+            try
+            {
+                var listing = await client.ListAllEntriesProgressiveAsync(dir, refresh: false, ct: ct);
+                await db.SaveDirectoryListingAsync(siteId, dir, listing, ct);
+                foreach (var item in listing.Items)
+                {
+                    if (item.IsDir)
+                    {
+                        var child = OpenListPath.Normalize(item.Path);
+                        if (visited.Add(child) && visited.Count < maxDirs * 2)
+                            queue.Enqueue(child);
+                    }
+                    else
+                    {
+                        indexedFiles++;
+                    }
+                }
+            }
+            catch { }
+        }
+        return indexedFiles;
+    }
+
     public async Task<int> ScrapeScopeAsync(
         MetadataDatabase db,
         Guid siteId,
@@ -136,9 +186,9 @@ public sealed class MediaScraperService
         var files = db.QueryIndexedFilesByExtensions(siteId, scope.RootPath, videoExts, limit: 3000);
         if (files.Count == 0)
         {
-            // Fallback: list direct folder once into shared index if user hasn't browsed it yet
-            var listed = await client.ListDirectoryAsync(scope.RootPath, page: 1, perPage: 200, refresh: false, ct: ct);
-            files = listed.Items.Where(i => !i.IsDir && MediaSidecarMatcher.IsVideoFileName(i.Name)).ToList();
+            // Walk & save into the shared `dir_index_entries` table if user hasn't browsed this folder yet
+            await EnsureScopeIndexedAsync(db, siteId, client, scope.RootPath, progress, maxDirs: 80, ct: ct);
+            files = db.QueryIndexedFilesByExtensions(siteId, scope.RootPath, videoExts, limit: 3000);
         }
 
         var existing = db.ReadMediaEnrichments(siteId);

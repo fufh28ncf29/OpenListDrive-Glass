@@ -89,54 +89,65 @@ public sealed partial class CinemaPage : Page
         _thumbCts = new CancellationTokenSource();
         var ct = _thumbCts.Token;
 
-        var db = _coordinator.Database;
-        var scopes = db.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
-        var enrichments = db.ReadMediaEnrichments(site.Id);
-        var recents = db.ListRecentProgress(site.Id, "video", 20).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
-        var videoExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv" };
-
-        // Zero duplicate DB: query existing global `dir_index_entries`!
-        var files = db.QueryIndexedFilesByExtensions(site.Id, "/", videoExts, limit: 3000);
-
-        var tiles = new List<CinemaTileVm>();
-        foreach (var file in files)
+        try
         {
-            enrichments.TryGetValue(file.Path, out var enr);
-            recents.TryGetValue(file.Path, out var prog);
-            var matchedScope = scopes.FirstOrDefault(s => file.Path.StartsWith(s.RootPath, StringComparison.OrdinalIgnoreCase));
-            var kind = enr?.Kind ?? matchedScope?.Kind ?? "video_personal";
-            tiles.Add(new CinemaTileVm(file, enr, prog, kind));
+            var db = _coordinator.Database;
+            var scopes = db.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
+            var enrichments = db.ReadMediaEnrichments(site.Id);
+            var recents = db.ListRecentProgress(site.Id, "video", 20).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
+            var videoExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv" };
+
+            // Zero duplicate DB: query existing global `dir_index_entries` (merge explicitly added scopes + root index)!
+            var fileList = new List<RemoteFileItem>();
+            foreach (var sc in scopes)
+                fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, videoExts, limit: 3000));
+            fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", videoExts, limit: 3000));
+            var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
+
+            var tiles = new List<CinemaTileVm>();
+            foreach (var file in files)
+            {
+                enrichments.TryGetValue(file.Path, out var enr);
+                recents.TryGetValue(file.Path, out var prog);
+                var matchedScope = scopes.FirstOrDefault(s => file.Path.StartsWith(s.RootPath, StringComparison.OrdinalIgnoreCase));
+                var kind = enr?.Kind ?? matchedScope?.Kind ?? "video_personal";
+                tiles.Add(new CinemaTileVm(file, enr, prog, kind));
+            }
+
+            _allTiles = tiles;
+            CinemaCountBadge.Text = $"{tiles.Count} 部影片";
+
+            // Continue watching strip
+            var watching = tiles.Where(t => t.Progress is { PositionSec: > 10 }).OrderByDescending(t => t.Progress!.UpdatedAt).Take(12).ToList();
+            ContinueSection.Visibility = watching.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ContinueList.ItemsSource = watching;
+
+            // Hero Spotlight (prefer enriched movie/anime with poster/backdrop)
+            _heroTile = tiles.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Enrichment?.BackdropUrl) || !string.IsNullOrWhiteSpace(t.Enrichment?.PosterUrl))
+                        ?? tiles.FirstOrDefault();
+            if (_heroTile is not null)
+            {
+                HeroBanner.Visibility = Visibility.Visible;
+                HeroTitleText.Text = _heroTile.DisplayTitle;
+                HeroBadgeText.Text = _heroTile.TopBadge;
+                HeroMetaText.Text = _heroTile.Subtitle;
+                HeroOverviewText.Text = string.IsNullOrWhiteSpace(_heroTile.Enrichment?.Overview)
+                    ? $"路径：{_heroTile.File.Path}（如需自动刮削简介与海报，请点击「+ 添加媒体目录」选中影视文件夹）"
+                    : _heroTile.Enrichment.Overview;
+                _ = LoadHeroBackdropAsync(_heroTile, ct);
+            }
+            else
+            {
+                HeroBanner.Visibility = Visibility.Collapsed;
+            }
+
+            ApplyFilter();
+            await LoadPostersAsync(tiles, ct);
         }
-
-        _allTiles = tiles;
-        CinemaCountBadge.Text = $"{tiles.Count} 部影片";
-
-        // Continue watching strip
-        var watching = tiles.Where(t => t.Progress is { PositionSec: > 10 }).OrderByDescending(t => t.Progress!.UpdatedAt).Take(12).ToList();
-        ContinueSection.Visibility = watching.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ContinueList.ItemsSource = watching;
-
-        // Hero Spotlight (prefer enriched movie/anime with poster/backdrop)
-        _heroTile = tiles.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Enrichment?.BackdropUrl) || !string.IsNullOrWhiteSpace(t.Enrichment?.PosterUrl))
-                    ?? tiles.FirstOrDefault();
-        if (_heroTile is not null)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            HeroBanner.Visibility = Visibility.Visible;
-            HeroTitleText.Text = _heroTile.DisplayTitle;
-            HeroBadgeText.Text = _heroTile.TopBadge;
-            HeroMetaText.Text = _heroTile.Subtitle;
-            HeroOverviewText.Text = string.IsNullOrWhiteSpace(_heroTile.Enrichment?.Overview)
-                ? $"路径：{_heroTile.File.Path}（如需自动刮削简介与海报，请点击「+ 添加媒体目录」选中影视文件夹）"
-                : _heroTile.Enrichment.Overview;
-            _ = LoadHeroBackdropAsync(_heroTile, ct);
+            _coordinator.PostError($"加载媒体中心失败：{ex.Message}");
         }
-        else
-        {
-            HeroBanner.Visibility = Visibility.Collapsed;
-        }
-
-        ApplyFilter();
-        await LoadPostersAsync(tiles, ct);
     }
 
     private void ApplyFilter()

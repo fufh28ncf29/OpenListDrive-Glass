@@ -901,37 +901,44 @@ public actor MetadataDatabase {
     }
 
     /// Queries the existing global `dir_index_entries` table by lowercase file extensions — zero duplicate database.
+    /// Filters by extension directly in SQL before `LIMIT` so large photo libraries never starve video/music/book results.
     public func queryIndexedFilesByExtensions(
         siteID: UUID,
         parentPath: String = "/",
         extensions: Set<String>,
         limit: Int = 5000
     ) throws -> [RemoteFileItem] {
-        guard !extensions.isEmpty else { return [] }
+        let cleanExts = extensions
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber } }
+            .sorted()
+        guard !cleanExts.isEmpty else { return [] }
         let normParent = OpenListPath.normalize(parentPath)
+        let extSql = cleanExts.map { "LOWER(name) LIKE '%.\($0)'" }.joined(separator: " OR ")
+
         let stmt: OpaquePointer
         if normParent == "/" {
             stmt = try prepare("""
                 SELECT remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, dir_path
                 FROM dir_index_entries
-                WHERE site_id = ?1 AND is_dir = 0
+                WHERE site_id = ?1 AND is_dir = 0 AND (\(extSql))
                 ORDER BY modified DESC, name COLLATE NOCASE ASC
                 LIMIT ?2;
             """)
             bindText(stmt, 1, siteID.uuidString)
-            sqlite3_bind_int(stmt, 2, Int32(limit * 4))
+            sqlite3_bind_int(stmt, 2, Int32(max(1, limit)))
         } else {
             stmt = try prepare("""
                 SELECT remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, dir_path
                 FROM dir_index_entries
-                WHERE site_id = ?1 AND is_dir = 0 AND (dir_path = ?2 OR dir_path LIKE ?3)
+                WHERE site_id = ?1 AND is_dir = 0 AND (dir_path = ?2 OR dir_path LIKE ?3) AND (\(extSql))
                 ORDER BY modified DESC, name COLLATE NOCASE ASC
                 LIMIT ?4;
             """)
             bindText(stmt, 1, siteID.uuidString)
             bindText(stmt, 2, normParent)
             bindText(stmt, 3, normParent + "/%")
-            sqlite3_bind_int(stmt, 4, Int32(limit * 4))
+            sqlite3_bind_int(stmt, 4, Int32(max(1, limit)))
         }
         defer { sqlite3_finalize(stmt) }
 
@@ -939,11 +946,7 @@ public actor MetadataDatabase {
         results.reserveCapacity(min(limit, 256))
         while sqlite3_step(stmt) == SQLITE_ROW {
             if let item = readDirIndexEntry(stmt) {
-                let ext = (item.name as NSString).pathExtension.lowercased()
-                if extensions.contains(ext) {
-                    results.append(item)
-                    if results.count >= limit { break }
-                }
+                results.append(item)
             }
         }
         return results

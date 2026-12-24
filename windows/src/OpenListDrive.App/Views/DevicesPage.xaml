@@ -454,18 +454,28 @@
                         <Button Grid.Column="3" Content="刷新" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="RefreshSynoPhotos_Click" />
                     </Grid>
 
-                    <!-- Category Sub-Tabs & Active Filter Chip -->
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="时间线瀑布流" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="timeline" />
-                        <Button Content="👤 人物 (AI 人脸)" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="people" />
-                        <Button Content="📍 地点" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="places" />
-                        <Button Content="🏷️ AI 主题" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="concepts" />
-                        <Button Content="📁 相册" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="albums" />
-                        <Button x:Name="SynoPhotoClearFilterBtn" Visibility="Collapsed" Content="← 返回分类" Height="36" CornerRadius="18" Style="{ThemeResource AccentButtonStyle}" Click="SynoPhotoClearFilter_Click" />
-                    </StackPanel>
+                    <!-- Category Sub-Tabs, Active Filter Chip & Timeline Density Slider (Unified with 时光相册!) -->
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="时间轴" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="timeline" />
+                            <Button Content="👤 人物 (AI 人脸)" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="people" />
+                            <Button Content="📍 地点" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="places" />
+                            <Button Content="🏷️ AI 主题" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="concepts" />
+                            <Button Content="📁 相册" Height="36" CornerRadius="18" Click="SynoPhotoMode_Click" Tag="albums" />
+                            <Button x:Name="SynoPhotoClearFilterBtn" Visibility="Collapsed" Content="← 返回分类" Height="36" CornerRadius="18" Style="{ThemeResource AccentButtonStyle}" Click="SynoPhotoClearFilter_Click" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A9;" FontSize="13" Opacity="0.68" />
+                            <Slider x:Name="SynoPhotoSizeSlider" Minimum="120" Maximum="260" Value="176" Width="104" ValueChanged="SynoPhotoSizeSlider_ValueChanged" />
+                        </StackPanel>
+                    </Grid>
 
                     <!-- AI People / Face Recognition Grid -->
-                    <GridView x:Name="SynoPeopleGrid" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoPerson_Click">
+                    <GridView x:Name="SynoPeopleGrid" Visibility="Collapsed" MaxHeight="620" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoPerson_Click">
                         <GridView.ItemTemplate>
                             <DataTemplate>
                                 <Border Width="148" Height="178" Margin="6" Padding="10" CornerRadius="16"
@@ -486,7 +496,7 @@
                     </GridView>
 
                     <!-- Albums / Places / Concepts Grid -->
-                    <GridView x:Name="SynoCategoryGrid" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoCategory_Click">
+                    <GridView x:Name="SynoCategoryGrid" Visibility="Collapsed" MaxHeight="620" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoCategory_Click">
                         <GridView.ItemTemplate>
                             <DataTemplate>
                                 <Border Width="184" Height="170" Margin="6" CornerRadius="14"
@@ -512,25 +522,53 @@
                         </GridView.ItemTemplate>
                     </GridView>
 
-                    <!-- Real Thumbnail Photo Waterfall Grid (Click -> MediaGalleryDialog / mpv!) -->
-                    <GridView x:Name="SynoPhotosGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SynoPhotoTile_Click">
-                        <GridView.ItemTemplate>
+                    <!-- Unified 时光相册 Virtualized Justified Timeline Strip List (Zero distortion, zero UI freeze, Click -> MediaGalleryDialog / mpv!) -->
+                    <ListView x:Name="SynoPhotosList" Height="640" SelectionMode="None"
+                              SizeChanged="SynoPhotosList_SizeChanged"
+                              ContainerContentChanging="SynoPhotosList_ContainerContentChanging">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="Margin" Value="0,0,0,3" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Border Width="{Binding TileWidth}" Height="186" Margin="4" CornerRadius="10" Background="#18FFFFFF">
-                                    <Grid>
-                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Border Visibility="{Binding VideoBadgeVisibility}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
-                                                Padding="6,2" CornerRadius="8" Background="#B80D111A">
-                                            <TextBlock Text="▶ 视频" FontSize="10" Foreground="White" FontWeight="SemiBold" />
-                                        </Border>
-                                        <Border VerticalAlignment="Bottom" Padding="7,4" Background="#8A0A0E16">
-                                            <TextBlock Text="{Binding DateCaption}" FontSize="10" Foreground="#E6FFFFFF" TextTrimming="CharacterEllipsis" />
-                                        </Border>
-                                    </Grid>
-                                </Border>
+                                <ItemsControl ItemsSource="{Binding Tiles}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Width="{Binding TileWidth}" Height="{Binding TileHeight}" Click="SynoPhotoTile_Click"
+                                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                                    MinWidth="0" MinHeight="0" CornerRadius="2" Padding="0" BorderThickness="0" Background="#1A888888">
+                                                <Grid>
+                                                    <FontIcon Glyph="{Binding PlaceholderGlyph}" FontSize="26" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+
+                                                    <!-- Top-left Date Group Tag (matches 时光相册!) -->
+                                                    <Border Visibility="{Binding DateVisibility}" Background="#99000000" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6">
+                                                        <TextBlock Text="{Binding DateTag}" Foreground="White" FontSize="10" FontWeight="SemiBold" />
+                                                    </Border>
+
+                                                    <!-- Bottom-right Video Badge (matches 时光相册!) -->
+                                                    <Border Visibility="{Binding VideoBadgeVisibility}" Background="#B8000000" CornerRadius="10" Padding="7,2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <FontIcon Glyph="&#xE768;" FontSize="10" Foreground="White" />
+                                                            <TextBlock Text="视频" Foreground="White" FontSize="10" FontWeight="SemiBold" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </DataTemplate>
-                        </GridView.ItemTemplate>
-                    </GridView>
+                        </ListView.ItemTemplate>
+                    </ListView>
 
                     <!-- Infinite Pagination Footer -->
                     <StackPanel x:Name="SynoPhotoLoadMoreBar" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12" Visibility="Collapsed">

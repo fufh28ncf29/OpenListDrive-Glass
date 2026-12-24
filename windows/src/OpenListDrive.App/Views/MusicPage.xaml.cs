@@ -48,32 +48,39 @@ public sealed partial class MusicPage : Page
         var site = _coordinator.SelectedSite;
         if (site is null) return;
 
-        var db = _coordinator.Database;
-        var audioExts = new[] { "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac" };
-        var scopes = db.ListLibraryScopes("music").Where(s => s.SiteId == site.Id).ToList();
-        var tags = db.ReadAssetTags(site.Id, "music");
-
-        var files = scopes.Count > 0
-            ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, audioExts, 5000)).DistinctBy(f => f.Path).ToList()
-            : db.QueryIndexedFilesByExtensions(site.Id, "/", audioExts, 5000);
-
-        _allSongs = files.Select(f =>
+        try
         {
-            tags.TryGetValue(f.Path, out var tag);
-            var stem = Path.GetFileNameWithoutExtension(f.Name);
-            var guessedParts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
-            var title = !string.IsNullOrWhiteSpace(tag?.Title) ? tag.Title : (guessedParts.Length == 2 ? guessedParts[1] : stem);
-            var artist = !string.IsNullOrWhiteSpace(tag?.Artist) ? tag.Artist : (guessedParts.Length == 2 ? guessedParts[0] : "未知歌手");
-            var album = !string.IsNullOrWhiteSpace(tag?.Album) ? tag.Album : (OpenListPath.Parent(f.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "默认专辑");
-            var folder = OpenListPath.Parent(f.Path);
-            return new MusicSongRowVm(f, title, artist, album, folder);
-        }).ToList();
+            var db = _coordinator.Database;
+            var audioExts = new[] { "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac" };
+            var scopes = db.ListLibraryScopes("music").Where(s => s.SiteId == site.Id).ToList();
+            var tags = db.ReadAssetTags(site.Id, "music");
 
-        MusicCountBadge.Text = $"{_allSongs.Count} 首歌曲";
-        if (!_audio.HasActiveTrack && _allSongs.Count > 0 && _activeTab == "immersive")
-            SwitchTab("songs");
-        else
-            RefreshCurrentView();
+            var files = scopes.Count > 0
+                ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, audioExts, 5000)).DistinctBy(f => f.Path).ToList()
+                : db.QueryIndexedFilesByExtensions(site.Id, "/", audioExts, 5000);
+
+            _allSongs = files.Select(f =>
+            {
+                tags.TryGetValue(f.Path, out var tag);
+                var stem = Path.GetFileNameWithoutExtension(f.Name);
+                var guessedParts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
+                var title = !string.IsNullOrWhiteSpace(tag?.Title) ? tag.Title : (guessedParts.Length == 2 ? guessedParts[1] : stem);
+                var artist = !string.IsNullOrWhiteSpace(tag?.Artist) ? tag.Artist : (guessedParts.Length == 2 ? guessedParts[0] : "未知歌手");
+                var album = !string.IsNullOrWhiteSpace(tag?.Album) ? tag.Album : (OpenListPath.Parent(f.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "默认专辑");
+                var folder = OpenListPath.Parent(f.Path);
+                return new MusicSongRowVm(f, title, artist, album, folder);
+            }).ToList();
+
+            MusicCountBadge.Text = $"{_allSongs.Count} 首歌曲";
+            if (!_audio.HasActiveTrack && _allSongs.Count > 0 && _activeTab == "immersive")
+                SwitchTab("songs");
+            else
+                RefreshCurrentView();
+        }
+        catch (Exception ex)
+        {
+            _coordinator.PostError($"加载音乐中心失败：{ex.Message}");
+        }
     }
 
     private void MusicTab_Click(object sender, RoutedEventArgs e)
@@ -234,6 +241,8 @@ public sealed partial class MusicPage : Page
             Guid.NewGuid().ToString("N"), site.Id, picker.SelectedPath, "music", "local", false,
             picker.SelectedPath.TrimEnd('/').Split('/').LastOrDefault() ?? "音乐库",
             DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        _coordinator.PostInfo($"正在索引「{picker.SelectedPath}」到共享目录库…");
+        await MediaScraperService.EnsureScopeIndexedAsync(_coordinator.Database, site.Id, client, picker.SelectedPath);
         _coordinator.PostInfo($"已将「{picker.SelectedPath}」添加到音乐中心");
         LoadMusicIndex();
     }

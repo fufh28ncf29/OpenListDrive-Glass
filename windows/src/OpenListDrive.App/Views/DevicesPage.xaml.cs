@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using OpenListDrive.App.Services;
 using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Interop;
 using OpenListDrive.Core.Media;
 using OpenListDrive.Core.Models;
 using OpenListDrive.SDK;
@@ -132,22 +133,36 @@ public sealed class SynoPhotoTileVm : INotifyPropertyChanged
 {
     public DsmPhotoItem Raw { get; }
     public bool IsVideo => string.Equals(Raw.Type, "video", StringComparison.OrdinalIgnoreCase);
+    public string PlaceholderGlyph => IsVideo ? "\uE714" : "\uE91B";
     public Visibility VideoBadgeVisibility => IsVideo ? Visibility.Visible : Visibility.Collapsed;
-    public double TileWidth
-    {
-        get
-        {
-            if (Raw.Width > 0 && Raw.Height > 0)
-            {
-                var ratio = Math.Clamp((double)Raw.Width / Raw.Height, 0.72, 1.85);
-                return Math.Round(186 * ratio);
-            }
-            return 186;
-        }
-    }
     public string DateCaption => Raw.TimeUnix > 0
         ? DateTimeOffset.FromUnixTimeSeconds(Raw.TimeUnix).ToLocalTime().ToString("yyyy-MM-dd")
         : Raw.Filename;
+    public string DateTag { get; set; } = "";
+    public Visibility DateVisibility => string.IsNullOrEmpty(DateTag) ? Visibility.Collapsed : Visibility.Visible;
+
+    public double TileWidth { get; private set; } = 176;
+    public double TileHeight { get; private set; } = 176;
+    private double? _measuredAspect;
+
+    public double Aspect
+    {
+        get
+        {
+            if (_thumbnail is { PixelWidth: > 0, PixelHeight: > 0 } bmp)
+                _measuredAspect = (double)bmp.PixelWidth / bmp.PixelHeight;
+            var ratio = _measuredAspect ?? (Raw.Width > 0 && Raw.Height > 0
+                ? (double)Raw.Width / Raw.Height
+                : 1.0);
+            return Math.Clamp(ratio, 0.42, 2.5);
+        }
+    }
+
+    public void Resize(double width, double height)
+    {
+        if (Math.Abs(TileWidth - width) > 0.2) { TileWidth = width; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TileWidth))); }
+        if (Math.Abs(TileHeight - height) > 0.2) { TileHeight = height; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TileHeight))); }
+    }
 
     private BitmapImage? _thumbnail;
     public BitmapImage? Thumbnail
@@ -156,7 +171,33 @@ public sealed class SynoPhotoTileVm : INotifyPropertyChanged
         set { _thumbnail = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail))); }
     }
     public event PropertyChangedEventHandler? PropertyChanged;
-    public SynoPhotoTileVm(DsmPhotoItem raw) => Raw = raw;
+    public SynoPhotoTileVm(DsmPhotoItem raw, string dateTag = "") { Raw = raw; DateTag = dateTag; }
+}
+
+public sealed class SynoPhotoRow(SynoPhotoTileVm[] tiles, int rowIndex)
+{
+    public SynoPhotoTileVm[] Tiles { get; } = tiles;
+    public int RowIndex { get; } = rowIndex;
+
+    public void ApplyJustifiedSizes(double height, double[] widths)
+    {
+        for (int i = 0; i < Tiles.Length && i < widths.Length; i++)
+            Tiles[i].Resize(widths[i], height);
+    }
+
+    public void Relayout(double width, int density)
+    {
+        double available = Math.Max(1, width - (Tiles.Length - 1) * 3);
+        double height = available / Math.Max(0.1, Tiles.Sum(t => t.Aspect));
+        if (Tiles.Length < density) height = Math.Min(height, 1.28 * width / Math.Max(1, density));
+        double x = 0;
+        foreach (var tile in Tiles)
+        {
+            double next = x + height * tile.Aspect;
+            tile.Resize(Math.Max(1, Math.Floor(next) - Math.Floor(x)), Math.Max(1, Math.Floor(height)));
+            x = next;
+        }
+    }
 }
 
 public sealed partial class DevicesPage : Page
@@ -177,25 +218,35 @@ public sealed partial class DevicesPage : Page
     private List<FsTileVm> _fsVisibleTiles = new();
     private CancellationTokenSource? _fsThumbCts;
 
-    // Synology Photos state (infinite pagination + AI people/places/concepts/albums)
+    // Synology Photos state (Unified 时光相册 Justified Timeline + Virtualized Lazy Thumbnails + AI people/places/concepts/albums)
     private string _photoMode = "timeline"; // timeline | people | places | concepts | albums
     private int? _photoFilterAlbumId;
     private int? _photoFilterPersonId;
     private int? _photoFilterPlaceId;
     private int? _photoFilterConceptId;
     private string _photoFilterLabel = "";
-    private readonly ObservableCollection<SynoPhotoTileVm> _photoTiles = new();
+    private readonly List<SynoPhotoTileVm> _photoTiles = new();
+    private SynoPhotoRow[] _photoRows = Array.Empty<SynoPhotoRow>();
+    private double _photoAlbumWidth = 960;
+    private int _photoDensity = 5;
     private int _photoNextOffset;
     private bool _photoHasMore;
     private bool _photoIsLoadingMore;
     private CancellationTokenSource? _photoThumbCts;
+    private readonly Dictionary<DependencyObject, CancellationTokenSource> _realizedPhotoRows = new();
+    private readonly SemaphoreSlim _photoThumbSlots = new(4, 4);
+    private bool _isGalleryDialogOpen;
 
     public DevicesPage()
     {
         InitializeComponent();
-        SynoPhotosGrid.ItemsSource = _photoTiles;
         Loaded += (_, _) => ReloadDevicesAndAutoConnect();
-        Unloaded += (_, _) => { _fsThumbCts?.Cancel(); _photoThumbCts?.Cancel(); };
+        Unloaded += (_, _) =>
+        {
+            _fsThumbCts?.Cancel();
+            _photoThumbCts?.Cancel();
+            ClearRealizedPhotoRows();
+        };
     }
 
     private void ReloadDevicesAndAutoConnect()
@@ -961,14 +1012,20 @@ public sealed partial class DevicesPage : Page
         }
         if (tile.IsImage)
         {
-            // Reuse our full Apple Liquid Glass MediaGalleryDialog (with fixed centered zoom + swipe!)
-            var imageTiles = _fsVisibleTiles.Where(t => t.IsImage).ToList();
-            var idx = imageTiles.FindIndex(t => t.Path == tile.Path);
-            var galleryItems = imageTiles.Select(t => new MediaGalleryCustomItem(t.DisplayName, t.Path, t.Raw.Size, "群晖 File Station")).ToList();
-            var dlg = new MediaGalleryDialog(galleryItems, Math.Max(0, idx),
-                (item, ct) => DsmClient.LoadFileStationBytesAsync(item.Path, maxBytes: 30 * 1024 * 1024, ct))
-            { XamlRoot = XamlRoot };
-            await dlg.ShowAsync();
+            if (_isGalleryDialogOpen) return;
+            _isGalleryDialogOpen = true;
+            try
+            {
+                // Reuse our full Apple Liquid Glass MediaGalleryDialog (with fixed centered zoom + swipe!)
+                var imageTiles = _fsVisibleTiles.Where(t => t.IsImage).ToList();
+                var idx = imageTiles.FindIndex(t => t.Path == tile.Path);
+                var galleryItems = imageTiles.Select(t => new MediaGalleryCustomItem(t.DisplayName, t.Path, t.Raw.Size, "群晖 File Station")).ToList();
+                var dlg = new MediaGalleryDialog(galleryItems, Math.Max(0, idx),
+                    (item, ct) => DsmClient.LoadFileStationBytesAsync(item.Path, maxBytes: 30 * 1024 * 1024, ct))
+                { XamlRoot = XamlRoot };
+                await dlg.ShowAsync();
+            }
+            finally { _isGalleryDialogOpen = false; }
             return;
         }
         if (tile.IsVideo)
@@ -1076,11 +1133,19 @@ public sealed partial class DevicesPage : Page
         SynoPhotoClearFilterBtn.Visibility = Visibility.Collapsed;
     }
 
+    private void ClearRealizedPhotoRows()
+    {
+        foreach (var cts in _realizedPhotoRows.Values)
+            try { cts.Cancel(); cts.Dispose(); } catch { }
+        _realizedPhotoRows.Clear();
+    }
+
     private async Task LoadSynoPhotosViewAsync()
     {
         if (!await EnsureDsmAsync()) { SynoPhotosStatusText.Text = DsmStatusText.Text; return; }
         _photoThumbCts?.Cancel();
         _photoThumbCts = new CancellationTokenSource();
+        ClearRealizedPhotoRows();
         var ct = _photoThumbCts.Token;
 
         try
@@ -1091,7 +1156,7 @@ public sealed partial class DevicesPage : Page
                 SynoPhotosStatusText.Text = "群晖 NAS 未开启 Synology Photos 共享空间（DSM 801）";
                 SynoPeopleGrid.Visibility = Visibility.Collapsed;
                 SynoCategoryGrid.Visibility = Visibility.Collapsed;
-                SynoPhotosGrid.Visibility = Visibility.Collapsed;
+                SynoPhotosList.Visibility = Visibility.Collapsed;
                 SynoPhotoLoadMoreBar.Visibility = Visibility.Collapsed;
                 return;
             }
@@ -1102,7 +1167,7 @@ public sealed partial class DevicesPage : Page
             {
                 SynoPeopleGrid.Visibility = Visibility.Visible;
                 SynoCategoryGrid.Visibility = Visibility.Collapsed;
-                SynoPhotosGrid.Visibility = Visibility.Collapsed;
+                SynoPhotosList.Visibility = Visibility.Collapsed;
                 SynoPhotoLoadMoreBar.Visibility = Visibility.Collapsed;
 
                 var people = await DsmClient.ListPhotoPeopleAsync(IsSharedPhotoSpace, 0, 200, ct);
@@ -1117,7 +1182,7 @@ public sealed partial class DevicesPage : Page
             {
                 SynoPeopleGrid.Visibility = Visibility.Collapsed;
                 SynoCategoryGrid.Visibility = Visibility.Visible;
-                SynoPhotosGrid.Visibility = Visibility.Collapsed;
+                SynoPhotosList.Visibility = Visibility.Collapsed;
                 SynoPhotoLoadMoreBar.Visibility = Visibility.Collapsed;
 
                 var vms = new List<SynoCategoryVm>();
@@ -1144,13 +1209,15 @@ public sealed partial class DevicesPage : Page
                 return;
             }
 
-            // Timeline or Filtered Photos Waterfall Grid (with Infinite Pagination!)
+            // Unified 时光相册 Virtualized Justified Timeline (with Infinite Pagination!)
             SynoPeopleGrid.Visibility = Visibility.Collapsed;
             SynoCategoryGrid.Visibility = Visibility.Collapsed;
-            SynoPhotosGrid.Visibility = Visibility.Visible;
+            SynoPhotosList.Visibility = Visibility.Visible;
             SynoPhotoClearFilterBtn.Visibility = hasActiveFilter ? Visibility.Visible : Visibility.Collapsed;
 
             _photoTiles.Clear();
+            _photoRows = Array.Empty<SynoPhotoRow>();
+            SynoPhotosList.ItemsSource = _photoRows;
             _photoNextOffset = 0;
             _photoHasMore = true;
             await AppendNextPhotoPageAsync(ct);
@@ -1182,16 +1249,23 @@ public sealed partial class DevicesPage : Page
                 keyword: string.IsNullOrWhiteSpace(kw) ? null : kw,
                 ct: ct);
 
-            var added = batch.Select(p => new SynoPhotoTileVm(p)).ToList();
-            foreach (var vm in added) _photoTiles.Add(vm);
+            string? prevDate = _photoTiles.Count > 0 ? _photoTiles[^1].DateCaption : null;
+            foreach (var p in batch)
+            {
+                var date = p.TimeUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(p.TimeUnix).ToLocalTime().ToString("yyyy-MM-dd") : "";
+                var tag = (!string.IsNullOrEmpty(date) && date != prevDate) ? date : "";
+                if (!string.IsNullOrEmpty(date)) prevDate = date;
+                _photoTiles.Add(new SynoPhotoTileVm(p, tag));
+            }
+
             _photoNextOffset += batch.Count;
             _photoHasMore = batch.Count >= pageSize;
             SynoPhotoLoadMoreBar.Visibility = _photoHasMore ? Visibility.Visible : Visibility.Collapsed;
 
             var prefix = string.IsNullOrWhiteSpace(_photoFilterLabel) ? (IsSharedPhotoSpace ? "共享空间" : "个人空间") : _photoFilterLabel;
-            SynoPhotosStatusText.Text = $"{prefix} · 已加载 {_photoTiles.Count} 项{(_photoHasMore ? "（向下滚动自动继续加载全部照片）" : "（已加载全部）")}";
+            SynoPhotosStatusText.Text = $"{prefix} · 已加载 {_photoTiles.Count} 项（与时光相册一致的等高时间轴排版{(_photoHasMore ? "，向下滚动自动加载更多" : "，已加载全部")}）";
 
-            _ = LoadPhotoThumbnailsAsync(added, ct);
+            LayoutSynoPhotos();
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -1204,11 +1278,114 @@ public sealed partial class DevicesPage : Page
         }
     }
 
+    private void SynoPhotoSizeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+        => LayoutSynoPhotos();
+
+    private void SynoPhotosList_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 2) LayoutSynoPhotos();
+    }
+
+    private void LayoutSynoPhotos()
+    {
+        if (SynoPhotosList is null || SynoPhotoSizeSlider is null) return;
+        if (_photoTiles.Count == 0)
+        {
+            _photoRows = Array.Empty<SynoPhotoRow>();
+            SynoPhotosList.ItemsSource = _photoRows;
+            return;
+        }
+
+        double width = SynoPhotosList.ActualWidth > 100 ? Math.Floor(SynoPhotosList.ActualWidth) - 18 : _photoAlbumWidth;
+        _photoAlbumWidth = Math.Max(260, width);
+        double targetHeight = Math.Clamp(SynoPhotoSizeSlider.Value, 110, 320);
+        _photoDensity = Math.Max(1, (int)Math.Round(_photoAlbumWidth / targetHeight));
+
+        var aspects = new double[_photoTiles.Count];
+        for (int i = 0; i < _photoTiles.Count; i++) aspects[i] = _photoTiles[i].Aspect;
+
+        // Reuse the EXACT same Flickr justified-layout engine as 时光相册 (PhotosPage)!
+        var specs = SharedCoreNativeBridge.ComputeJustifiedRows(aspects, _photoAlbumWidth, targetHeight, spacing: 3.0);
+        var rows = new SynoPhotoRow[specs.Count];
+        int cursor = 0;
+        for (int r = 0; r < specs.Count; r++)
+        {
+            int count = Math.Min(specs[r].Widths.Length, _photoTiles.Count - cursor);
+            var slice = new SynoPhotoTileVm[count];
+            for (int k = 0; k < count; k++) slice[k] = _photoTiles[cursor + k];
+            var row = new SynoPhotoRow(slice, r);
+            row.ApplyJustifiedSizes(specs[r].Height, specs[r].Widths);
+            rows[r] = row;
+            cursor += count;
+        }
+
+        _photoRows = rows;
+        ClearRealizedPhotoRows();
+        SynoPhotosList.ItemsSource = _photoRows;
+    }
+
+    private void SynoPhotosList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (_realizedPhotoRows.Remove(args.ItemContainer, out var oldCts))
+        {
+            try { oldCts.Cancel(); oldCts.Dispose(); } catch { }
+        }
+        if (args.InRecycleQueue || args.Item is not SynoPhotoRow row) return;
+
+        // Auto-load next page smoothly when realizing rows near the bottom of the virtualized ListView!
+        if (_photoHasMore && !_photoIsLoadingMore && row.RowIndex >= _photoRows.Length - 3)
+        {
+            _ = AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
+        }
+
+        var rowCts = CancellationTokenSource.CreateLinkedTokenSource(_photoThumbCts?.Token ?? CancellationToken.None);
+        _realizedPhotoRows[args.ItemContainer] = rowCts;
+        var ct = rowCts.Token;
+
+        foreach (var tile in row.Tiles)
+        {
+            if (tile.Thumbnail is not null) continue;
+            var captured = tile;
+            _ = LoadSingleSynoThumbAsync(captured, row, ct);
+        }
+    }
+
+    private async Task LoadSingleSynoThumbAsync(SynoPhotoTileVm tile, SynoPhotoRow row, CancellationToken ct)
+    {
+        try
+        {
+            await _photoThumbSlots.WaitAsync(ct);
+            try
+            {
+                var bytes = await DsmClient.FetchPhotoThumbnailAsync(tile.Raw, "m", ct);
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try
+                    {
+                        var bmp = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 360, ct: ct);
+                        if (bmp is not null && !ct.IsCancellationRequested)
+                        {
+                            bool hadMissingDims = tile.Raw.Width <= 0 || tile.Raw.Height <= 0;
+                            tile.Thumbnail = bmp;
+                            if (hadMissingDims) row.Relayout(_photoAlbumWidth, _photoDensity);
+                        }
+                    }
+                    catch { }
+                });
+            }
+            finally { _photoThumbSlots.Release(); }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
     private void RootScroller_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (_activeSection != "synophotos" || SynoPhotosGrid.Visibility != Visibility.Visible) return;
+        if (_activeSection != "synophotos" || SynoPhotosList.Visibility != Visibility.Visible) return;
         if (!_photoHasMore || _photoIsLoadingMore) return;
-        if (RootScroller.ScrollableHeight > 0 && RootScroller.VerticalOffset >= RootScroller.ScrollableHeight - 600)
+        if (RootScroller.ScrollableHeight > 0 && RootScroller.VerticalOffset >= RootScroller.ScrollableHeight - 400)
         {
             _ = AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
         }
@@ -1216,29 +1393,6 @@ public sealed partial class DevicesPage : Page
 
     private async void SynoPhotoLoadMore_Click(object sender, RoutedEventArgs e)
         => await AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
-
-    private async Task LoadPhotoThumbnailsAsync(List<SynoPhotoTileVm> batch, CancellationToken ct)
-    {
-        using var sem = new SemaphoreSlim(6, 6);
-        var tasks = batch.Select(async vm =>
-        {
-            await sem.WaitAsync(ct);
-            try
-            {
-                var bytes = await DsmClient.FetchPhotoThumbnailAsync(vm.Raw, "m", ct);
-                if (bytes is null || ct.IsCancellationRequested) return;
-                DispatcherQueue.TryEnqueue(async () =>
-                {
-                    if (ct.IsCancellationRequested) return;
-                    try { vm.Thumbnail = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 360, ct: ct); }
-                    catch { }
-                });
-            }
-            catch { }
-            finally { sem.Release(); }
-        });
-        try { await Task.WhenAll(tasks); } catch { }
-    }
 
     private async Task LoadPersonAvatarsAsync(List<SynoPersonVm> people, CancellationToken ct)
     {
@@ -1306,9 +1460,9 @@ public sealed partial class DevicesPage : Page
         _ = LoadSynoPhotosViewAsync();
     }
 
-    private async void SynoPhotoTile_Click(object sender, ItemClickEventArgs e)
+    private async void SynoPhotoTile_Click(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is not SynoPhotoTileVm clicked) return;
+        if ((sender as FrameworkElement)?.DataContext is not SynoPhotoTileVm clicked) return;
         if (clicked.IsVideo)
         {
             var url = DsmClient.BuildPhotoDownloadUrl(clicked.Raw);
@@ -1317,19 +1471,28 @@ public sealed partial class DevicesPage : Page
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             return;
         }
-        // Open in our reused Liquid Glass MediaGalleryDialog (fixed centered zoom + swipe + XL/Original photo!)
-        var photoOnly = _photoTiles.Where(t => !t.IsVideo).ToList();
-        var idx = photoOnly.FindIndex(t => t.Raw.Id == clicked.Raw.Id);
-        var byId = photoOnly.ToDictionary(t => t.Raw.Id.ToString(), t => t.Raw);
-        var items = photoOnly.Select(t => new MediaGalleryCustomItem(
-            t.Raw.Filename,
-            t.Raw.Id.ToString(),
-            t.Raw.FileSize,
-            $"{t.DateCaption} · {t.Raw.Width}×{t.Raw.Height} · Synology Photos")).ToList();
-        var dlg = new MediaGalleryDialog(items, Math.Max(0, idx),
-            (item, ct) => byId.TryGetValue(item.Path, out var raw) ? DsmClient.FetchPhotoOriginalOrXlAsync(raw, ct) : Task.FromResult<byte[]?>(null))
-        { XamlRoot = XamlRoot };
-        await dlg.ShowAsync();
+        if (_isGalleryDialogOpen) return;
+        _isGalleryDialogOpen = true;
+        try
+        {
+            // Open in our reused Liquid Glass MediaGalleryDialog (fixed centered zoom + swipe + XL/Original photo!)
+            var photoOnly = _photoTiles.Where(t => !t.IsVideo).ToList();
+            var idx = photoOnly.FindIndex(t => t.Raw.Id == clicked.Raw.Id);
+            var byId = photoOnly.ToDictionary(t => t.Raw.Id.ToString(), t => t.Raw);
+            var items = photoOnly.Select(t => new MediaGalleryCustomItem(
+                t.Raw.Filename,
+                t.Raw.Id.ToString(),
+                t.Raw.FileSize,
+                $"{t.DateCaption} · {t.Raw.Width}×{t.Raw.Height} · Synology Photos")).ToList();
+            var dlg = new MediaGalleryDialog(items, Math.Max(0, idx),
+                (item, ct) => byId.TryGetValue(item.Path, out var raw) ? DsmClient.FetchPhotoOriginalOrXlAsync(raw, ct) : Task.FromResult<byte[]?>(null))
+            { XamlRoot = XamlRoot };
+            await dlg.ShowAsync();
+        }
+        finally
+        {
+            _isGalleryDialogOpen = false;
+        }
     }
 
     // MARK: - 7. Tailscale

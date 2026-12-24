@@ -47,33 +47,40 @@ public sealed partial class BooksPage : Page
         var site = _coordinator.SelectedSite;
         if (site is null) return;
 
-        var db = _coordinator.Database;
-        var bookExts = new[] { "epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr" };
-        var scopes = db.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
-        var progressMap = db.ListRecentProgress(site.Id, "book", 500).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
-
-        // Zero duplicate DB: directly query existing `dir_index_entries`!
-        var files = scopes.Count > 0
-            ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, bookExts, 5000)).DistinctBy(f => f.Path).ToList()
-            : db.QueryIndexedFilesByExtensions(site.Id, "/", bookExts, 5000);
-
-        _allBooks = files.Select(f =>
+        try
         {
-            var ext = Path.GetExtension(f.Name).TrimStart('.').ToLowerInvariant();
-            var kind = ext switch
-            {
-                "pdf" => "pdf",
-                "cbz" or "cbr" => "comic",
-                "txt" or "md" or "markdown" => "text",
-                _ => "ebook"
-            };
-            progressMap.TryGetValue(f.Path, out var prog);
-            var color = SpinePalette[Math.Abs(f.Name.GetHashCode()) % SpinePalette.Length];
-            return new BookTileVm(f, kind, ext.ToUpperInvariant(), (prog?.PositionSec ?? 0) * 100.0, prog?.CfiOrPage ?? "", new SolidColorBrush(color));
-        }).OrderByDescending(b => b.ProgressPercent > 0).ThenBy(b => b.DisplayTitle).ToList();
+            var db = _coordinator.Database;
+            var bookExts = new[] { "epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr" };
+            var scopes = db.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
+            var progressMap = db.ListRecentProgress(site.Id, "book", 500).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
 
-        BooksCountBadge.Text = $"{_allBooks.Count} 本图书";
-        ApplyFilter();
+            // Zero duplicate DB: directly query existing `dir_index_entries`!
+            var files = scopes.Count > 0
+                ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, bookExts, 5000)).DistinctBy(f => f.Path).ToList()
+                : db.QueryIndexedFilesByExtensions(site.Id, "/", bookExts, 5000);
+
+            _allBooks = files.Select(f =>
+            {
+                var ext = Path.GetExtension(f.Name).TrimStart('.').ToLowerInvariant();
+                var kind = ext switch
+                {
+                    "pdf" => "pdf",
+                    "cbz" or "cbr" => "comic",
+                    "txt" or "md" or "markdown" => "text",
+                    _ => "ebook"
+                };
+                progressMap.TryGetValue(f.Path, out var prog);
+                var color = SpinePalette[Math.Abs(f.Name.GetHashCode()) % SpinePalette.Length];
+                return new BookTileVm(f, kind, ext.ToUpperInvariant(), (prog?.PositionSec ?? 0) * 100.0, prog?.CfiOrPage ?? "", new SolidColorBrush(color));
+            }).OrderByDescending(b => b.ProgressPercent > 0).ThenBy(b => b.DisplayTitle).ToList();
+
+            BooksCountBadge.Text = $"{_allBooks.Count} 本图书";
+            ApplyFilter();
+        }
+        catch (Exception ex)
+        {
+            _coordinator.PostError($"加载图书中心失败：{ex.Message}");
+        }
     }
 
     private void ApplyFilter()
@@ -105,6 +112,8 @@ public sealed partial class BooksPage : Page
             Guid.NewGuid().ToString("N"), site.Id, picker.SelectedPath, "books", "local", false,
             picker.SelectedPath.TrimEnd('/').Split('/').LastOrDefault() ?? "书库",
             DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        _coordinator.PostInfo($"正在索引「{picker.SelectedPath}」到共享目录库…");
+        await OpenListDrive.App.Services.MediaScraperService.EnsureScopeIndexedAsync(_coordinator.Database, site.Id, client, picker.SelectedPath);
         _coordinator.PostInfo($"已将「{picker.SelectedPath}」添加到图书中心");
         LoadBookshelf();
     }

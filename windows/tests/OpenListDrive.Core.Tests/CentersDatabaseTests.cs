@@ -1,0 +1,115 @@
+﻿using OpenListDrive.Core.Models;
+using OpenListDrive.Core.Storage;
+using Xunit;
+
+namespace OpenListDrive.Core.Tests;
+
+public sealed class CentersDatabaseTests : IDisposable
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"openlist-centers-test-{Guid.NewGuid():N}.db");
+
+    public void Dispose()
+    {
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            try { if (File.Exists(_dbPath + suffix)) File.Delete(_dbPath + suffix); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task QueryIndexedFilesByExtensions_UsesDirPathAndFiltersInSqlBeforeLimit()
+    {
+        using var db = new MetadataDatabase(_dbPath);
+        var siteId = Guid.NewGuid();
+
+        // Populate 200 photos alphabetically BEFORE videos, music, and books to verify SQL extension filtering before LIMIT
+        var photoItems = Enumerable.Range(1, 200).Select(i => new RemoteFileItem(
+            Name: $"000_IMG_{i:D4}.jpg",
+            Path: $"/Photos/000_IMG_{i:D4}.jpg",
+            ParentPath: "/Photos",
+            Size: 1024,
+            IsDir: false,
+            Modified: DateTimeOffset.UtcNow,
+            Created: DateTimeOffset.UtcNow,
+            Sign: "s",
+            Thumb: "",
+            FileType: 5,
+            Provider: "Local",
+            CanWrite: true)).ToList();
+        await db.SaveDirectoryListingAsync(siteId, "/Photos", new DirectoryListing("/Photos", photoItems, photoItems.Count, "Local", true, ""));
+
+        var movies = new List<RemoteFileItem>
+        {
+            new("Interstellar.2014.2160p.mkv", "/Movies/Interstellar.2014.2160p.mkv", "/Movies", 42_000_000_000, false, DateTimeOffset.UtcNow, null, "s1", "", 2, Provider: "Local", CanWrite: true),
+            new("Interstellar.2014.nfo", "/Movies/Interstellar.2014.nfo", "/Movies", 2048, false, DateTimeOffset.UtcNow, null, "s2", "", 4, Provider: "Local", CanWrite: true),
+        };
+        await db.SaveDirectoryListingAsync(siteId, "/Movies", new DirectoryListing("/Movies", movies, movies.Count, "Local", true, ""));
+
+        var music = new List<RemoteFileItem>
+        {
+            new("Jay Chou - Qi Li Xiang.flac", "/Music/Jay Chou - Qi Li Xiang.flac", "/Music", 38_000_000, false, DateTimeOffset.UtcNow, null, "s3", "", 3, Provider: "Local", CanWrite: true),
+        };
+        await db.SaveDirectoryListingAsync(siteId, "/Music", new DirectoryListing("/Music", music, music.Count, "Local", true, ""));
+
+        var books = new List<RemoteFileItem>
+        {
+            new("ThreeBody.epub", "/Books/ThreeBody.epub", "/Books", 4_200_000, false, DateTimeOffset.UtcNow, null, "s4", "", 4, Provider: "Local", CanWrite: true),
+        };
+        await db.SaveDirectoryListingAsync(siteId, "/Books", new DirectoryListing("/Books", books, books.Count, "Local", true, ""));
+
+        // Even with limit=10 (far smaller than the 200 photos!), each center MUST retrieve its matching files with zero SQL errors
+        var foundVideos = db.QueryIndexedFilesByExtensions(siteId, "/", new[] { "mp4", "mkv" }, limit: 10);
+        Assert.Single(foundVideos);
+        Assert.Equal("/Movies/Interstellar.2014.2160p.mkv", foundVideos[0].Path);
+        Assert.Equal("/Movies", foundVideos[0].ParentPath);
+
+        var scopedVideos = db.QueryIndexedFilesByExtensions(siteId, "/Movies", new[] { "mkv" }, limit: 10);
+        Assert.Single(scopedVideos);
+
+        var foundMusic = db.QueryIndexedFilesByExtensions(siteId, "/", new[] { "mp3", "flac" }, limit: 10);
+        Assert.Single(foundMusic);
+        Assert.Equal("/Music/Jay Chou - Qi Li Xiang.flac", foundMusic[0].Path);
+
+        var foundBooks = db.QueryIndexedFilesByExtensions(siteId, "/", new[] { "epub", "pdf" }, limit: 10);
+        Assert.Single(foundBooks);
+        Assert.Equal("/Books/ThreeBody.epub", foundBooks[0].Path);
+    }
+
+    [Fact]
+    public void UnifiedCenterTables_ScopesEnrichmentTagsAndProgressRoundTrip()
+    {
+        using var db = new MetadataDatabase(_dbPath);
+        var siteId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var scope = new MetadataDatabase.LibraryScopeRow("sc1", siteId, "/Anime", "anime", "bangumi", true, "鐣墽", now);
+        db.UpsertLibraryScope(scope);
+        var scopes = db.ListLibraryScopes("anime");
+        Assert.Single(scopes);
+        Assert.Equal("/Anime", scopes[0].RootPath);
+        Assert.True(scopes[0].WritebackNfo);
+
+        db.UpsertMediaEnrichment(new MetadataDatabase.MediaEnrichmentRow(
+            siteId, "/Anime/Frieren S01E01.mkv", "anime", "钁€佺殑鑺欒帀鑾?, "钁€併伄銉曘儶銉笺儸銉?,
+            2023, "鍕囪€呰浼愰瓟鐜嬩箣鍚庣殑鏁呬簨", 9.1, null, 400602, 1, 1, "https://bgm.tv/poster.jpg", "", "濂囧够", "[]", "bangumi", now));
+        var enrichments = db.ReadMediaEnrichments(siteId);
+        Assert.Single(enrichments);
+        Assert.Equal(400602, enrichments["/Anime/Frieren S01E01.mkv"].BangumiId);
+
+        db.UpsertAssetTag(new MetadataDatabase.AssetTagRow(
+            siteId, "/Music/song.flac", "music", "涓冮噷棣?, "鍛ㄦ澃浼?, "涓冮噷棣?, 2, 299.0, "embedded", "{}", now));
+        var tags = db.ReadAssetTags(siteId, "music");
+        Assert.Single(tags);
+        Assert.Equal("鍛ㄦ澃浼?, tags["/Music/song.flac"].Artist);
+
+        db.UpsertPlaybackProgress(new MetadataDatabase.PlaybackProgressRow(
+            siteId, "/Books/ThreeBody.epub", "book", 0.42, 1.0, "epubcfi(/6/8!/4/2)", "[]", "", "", now));
+        var prog = db.ReadPlaybackProgress(siteId, "/Books/ThreeBody.epub");
+        Assert.NotNull(prog);
+        Assert.Equal("epubcfi(/6/8!/4/2)", prog!.CfiOrPage);
+
+        db.DeleteLibraryScope("sc1");
+        Assert.Empty(db.ListLibraryScopes("anime"));
+    }
+}
+

@@ -1294,6 +1294,7 @@ public sealed class MetadataDatabase : IDisposable
 
     /// <summary>
     /// Queries files directly from the existing global `dir_index_entries` table under a given site & folder prefix — ZERO redundant cloud rescans!
+    /// Filters by file extension directly in SQL BEFORE `LIMIT` so large photo libraries never crowd out videos, music, or books.
     /// </summary>
     public List<RemoteFileItem> QueryIndexedFilesByExtensions(Guid siteId, string? pathPrefix, IReadOnlyCollection<string> extensions, int limit = 5000)
     {
@@ -1301,37 +1302,48 @@ public sealed class MetadataDatabase : IDisposable
         try
         {
             var normPrefix = string.IsNullOrWhiteSpace(pathPrefix) ? "/" : OpenListPath.Normalize(pathPrefix);
+            var cleanExts = extensions
+                .Select(e => e.Trim().TrimStart('.').ToLowerInvariant())
+                .Where(e => e.Length > 0 && e.All(char.IsLetterOrDigit))
+                .Distinct()
+                .ToList();
+
             using var cmd = _conn.CreateCommand();
-            cmd.CommandText = normPrefix == "/"
-                ? """
-                  SELECT remote_path,name,is_dir,size,modified,created,sign,thumb,file_type,provider,can_write,parent_path
-                  FROM dir_index_entries
-                  WHERE site_id=$sid AND is_dir=0
-                  ORDER BY remote_path ASC LIMIT $lim
-                  """
-                : """
-                  SELECT remote_path,name,is_dir,size,modified,created,sign,thumb,file_type,provider,can_write,parent_path
-                  FROM dir_index_entries
-                  WHERE site_id=$sid AND is_dir=0 AND (remote_path = $p OR remote_path LIKE $plike)
-                  ORDER BY remote_path ASC LIMIT $lim
-                  """;
+            var whereParts = new List<string> { "site_id = $sid", "is_dir = 0" };
             cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
-            cmd.Parameters.AddWithValue("$lim", limit);
+
             if (normPrefix != "/")
             {
+                whereParts.Add("(remote_path = $p OR remote_path LIKE $plike)");
                 cmd.Parameters.AddWithValue("$p", normPrefix);
                 cmd.Parameters.AddWithValue("$plike", normPrefix + "/%");
             }
+
+            if (cleanExts.Count > 0)
+            {
+                var extClauses = new List<string>(cleanExts.Count);
+                for (int i = 0; i < cleanExts.Count; i++)
+                {
+                    var paramName = $"$ext{i}";
+                    extClauses.Add($"LOWER(name) LIKE {paramName}");
+                    cmd.Parameters.AddWithValue(paramName, "%." + cleanExts[i]);
+                }
+                whereParts.Add("(" + string.Join(" OR ", extClauses) + ")");
+            }
+
+            cmd.CommandText = $"""
+                SELECT remote_path,name,is_dir,size,modified,created,sign,thumb,file_type,provider,can_write,dir_path
+                FROM dir_index_entries
+                WHERE {string.Join(" AND ", whereParts)}
+                ORDER BY remote_path ASC
+                LIMIT $lim
+                """;
+            cmd.Parameters.AddWithValue("$lim", Math.Max(1, limit));
+
             using var r = cmd.ExecuteReader();
-            var extSet = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase);
             var outList = new List<RemoteFileItem>();
             while (r.Read())
-            {
-                var item = ReadDirIndexEntry(r);
-                var ext = Path.GetExtension(item.Name).TrimStart('.');
-                if (extSet.Count == 0 || extSet.Contains(ext))
-                    outList.Add(item);
-            }
+                outList.Add(ReadDirIndexEntry(r));
             return outList;
         }
         finally { _gate.Release(); }

@@ -138,27 +138,83 @@ struct MobileCinemaCenterView: View {
     @State private var newPath = "/"
     @State private var newKind = "movie"
     @State private var newWriteback = true
+    @State private var showRootFallback = false
+    @State private var selectedEntry: Entry?
     @State private var playingEntry: Entry?
 
     private let videoExts: Set<String> = ["mp4", "mkv", "mov", "avi", "m4v", "webm", "ts"]
+
+    private var activeCinemaScopes: [MobileCenterScope] {
+        store.scopes.filter { ["movie", "tv", "anime", "video_personal"].contains($0.kind) }
+    }
+
+    private var filteredEntries: [Entry] {
+        entries.filter { e in
+            let kind = store.enrichments[e.id]?.kind ?? "video_personal"
+            return filter == "all" || kind == filter
+        }
+    }
+
+    private var heroEntry: Entry? {
+        filteredEntries.first(where: { !(store.enrichments[$0.id]?.posterURL.isEmpty ?? true) }) ?? filteredEntries.first
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    // Swiftfin-style Hero Spotlight Card for iPhone Duo & iPad mini 8
+                    if let hero = heroEntry {
+                        let enr = store.enrichments[hero.id]
+                        ZStack(alignment: .bottomLeading) {
+                            RoundedRectangle(cornerRadius: 20).fill(Color.secondary.opacity(0.22)).frame(height: 196)
+                            if let pu = enr?.posterURL, let u = URL(string: pu) {
+                                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
+                                    .frame(height: 196).clipped().clipShape(RoundedRectangle(cornerRadius: 20))
+                            }
+                            LinearGradient(colors: [.black.opacity(0.84), .clear], startPoint: .bottom, endPoint: .top)
+                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(enr?.title ?? store.cleanTitle(hero.name)).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
+                                if let ov = enr?.overview, !ov.isEmpty {
+                                    Text(ov).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
+                                }
+                                HStack(spacing: 10) {
+                                    Button { playingEntry = hero } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()) }
+                                        .buttonStyle(.borderedProminent)
+                                    Button { selectedEntry = hero } label: { Label("详情与选集", systemImage: "list.bullet").font(.caption) }
+                                        .buttonStyle(.bordered).tint(.white)
+                                }
+                            }.padding(14)
+                        }
+                        .padding(.horizontal)
+                    }
+
                     Picker("分类", selection: $filter) {
                         Text("全部").tag("all"); Text("电影").tag("movie"); Text("剧集").tag("tv"); Text("番剧").tag("anime"); Text("自摄").tag("video_personal")
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
 
+                    if activeCinemaScopes.isEmpty && !showRootFallback {
+                        VStack(spacing: 10) {
+                            Image(systemName: "film.stack").font(.largeTitle).foregroundStyle(.secondary)
+                            Text("尚未添加媒体目录").font(.headline)
+                            Text("默认不扫描根目录，避免打开卡顿。").font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                Button("+ 添加媒体目录") { showAddScope = true }.buttonStyle(.borderedProminent)
+                                Button("临时浏览根目录") { showRootFallback = true; Task { await reload() } }.buttonStyle(.bordered)
+                            }
+                        }
+                        .frame(maxWidth: .infinity).padding(24)
+                        .liquidGlassCard(cornerRadius: 18)
+                        .padding(.horizontal)
+                    }
+
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 146, maximum: 190), spacing: 12)], spacing: 12) {
-                        ForEach(entries.filter { e in
-                            let kind = store.enrichments[e.id]?.kind ?? "video_personal"
-                            return filter == "all" || kind == filter
-                        }, id: \.id) { e in
+                        ForEach(filteredEntries, id: \.id) { e in
                             let enr = store.enrichments[e.id]
-                            Button { playingEntry = e } label: {
+                            Button { selectedEntry = e } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     ZStack(alignment: .topTrailing) {
                                         RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.18)).frame(height: 196)
@@ -192,6 +248,44 @@ struct MobileCinemaCenterView: View {
                 }
             }
             .task { await reload() }
+            .sheet(item: $selectedEntry) { entry in
+                let enr = store.enrichments[entry.id]
+                let siblings = entries.filter { $0.folder == entry.folder }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                NavigationStack {
+                    List {
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(enr?.title ?? store.cleanTitle(entry.name)).font(.title3.bold())
+                                if let ov = enr?.overview, !ov.isEmpty { Text(ov).font(.subheadline).foregroundStyle(.secondary) }
+                                Button {
+                                    selectedEntry = nil
+                                    playingEntry = entry
+                                } label: {
+                                    Label("立即播放", systemImage: "play.fill").frame(maxWidth: .infinity)
+                                }.buttonStyle(.borderedProminent)
+                            }
+                        }
+                        if siblings.count > 1 {
+                            Section("同目录选集（共 \(siblings.count) 集）") {
+                                ForEach(siblings, id: \.id) { ep in
+                                    Button {
+                                        selectedEntry = nil
+                                        playingEntry = ep
+                                    } label: {
+                                        HStack {
+                                            Image(systemName: ep.id == entry.id ? "play.circle.fill" : "play.circle")
+                                            Text(ep.name).lineLimit(1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle("影片详情")
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { selectedEntry = nil } } }
+                }
+            }
             .fullScreenCover(item: $playingEntry) { entry in
                 NavigationStack {
                     VideoPlayer(player: AVPlayer(url: entry.proxy(drive.base)))
@@ -239,7 +333,11 @@ struct MobileCinemaCenterView: View {
     }
 
     private func reload() async {
-        let roots = store.scopes.filter { ["movie", "tv", "anime", "video_personal"].contains($0.kind) }.map(\.rootPath)
+        let roots = activeCinemaScopes.map(\.rootPath)
+        if roots.isEmpty && !showRootFallback {
+            entries = []
+            return
+        }
         entries = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: videoExts)
     }
 

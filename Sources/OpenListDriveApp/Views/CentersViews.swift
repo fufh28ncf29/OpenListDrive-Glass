@@ -175,6 +175,8 @@ struct MacCinemaCenterView: View {
     @State private var items: [RemoteFileItem] = []
     @State private var filter = "all"
     @State private var search = ""
+    @State private var showAllIndexed = false
+    @State private var selectedItem: RemoteFileItem?
     @State private var showAddScope = false
     @State private var showSettings = false
     @State private var newScopePath = "/"
@@ -185,16 +187,26 @@ struct MacCinemaCenterView: View {
     private let videoExts: Set<String> = ["mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts"]
 
     private var siteIDStr: String { coordinator.selectedSite?.id.uuidString ?? "" }
+    private var activeCinemaScopes: [MacLibraryScope] {
+        store.scopes.filter { $0.siteID == siteIDStr && ["movie", "tv", "anime", "video_personal"].contains($0.kind) }
+    }
 
     private var filteredItems: [RemoteFileItem] {
         items.filter { item in
             let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
-            let kind = enr?.kind ?? "video_personal"
+            let kind = enr?.kind ?? activeCinemaScopes.first(where: { item.path.hasPrefix($0.rootPath) })?.kind ?? "video_personal"
             let matchFilter = filter == "all" || kind == filter
             let title = enr?.title ?? item.name
             let matchSearch = search.isEmpty || title.localizedCaseInsensitiveContains(search) || item.name.localizedCaseInsensitiveContains(search)
             return matchFilter && matchSearch
         }
+    }
+
+    private var heroItem: RemoteFileItem? {
+        filteredItems.first(where: {
+            let e = store.enrichments["\(siteIDStr)|\($0.path)"]
+            return !(e?.backdropURL.isEmpty ?? true) || !(e?.posterURL.isEmpty ?? true)
+        }) ?? filteredItems.first
     }
 
     var body: some View {
@@ -207,13 +219,55 @@ struct MacCinemaCenterView: View {
                             Text("媒体中心").font(.title2.weight(.bold))
                             Text("\(filteredItems.count) 部影片").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
                         }
-                        Text("复用全局目录索引与 NFO · 自摄/个人视频免刮削直出 · 选定影视目录自动 TMDB + Bangumi 刮削并默认写回云端 NFO 与海报")
+                        Text("Swiftfin 风格剧集详情与选集 · 默认只展示已添加目录 · 自摄视频免刮削直出 · 影视目录自动 TMDB + Bangumi 刮削")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Toggle("全盘索引", isOn: $showAllIndexed)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .onChange(of: showAllIndexed) { _, _ in Task { await loadFromSharedIndex() } }
                     Button("+ 添加媒体目录") { showAddScope = true }.buttonStyle(.borderedProminent)
                     Button(isScraping ? "刮削中…" : "扫描刮削") { Task { await scrapeAll() } }.disabled(isScraping)
                     Button("刮削设置") { showSettings = true }
+                }
+
+                // Swiftfin-style Full-Bleed Hero Spotlight Banner
+                if let hero = heroItem {
+                    let enr = store.enrichments["\(siteIDStr)|\(hero.path)"]
+                    ZStack(alignment: .bottomLeading) {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(nsColor: .windowBackgroundColor).opacity(0.4)).frame(height: 240)
+                        if let bu = enr?.backdropURL.isEmpty == false ? enr?.backdropURL : enr?.posterURL, let url = URL(string: bu) {
+                            AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Color.black.opacity(0.25) }
+                                .frame(height: 240).clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        }
+                        LinearGradient(colors: [.black.opacity(0.86), .black.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? (enr?.kind == "anime" ? "番剧" : "精选"))
+                                    .font(.caption.bold()).foregroundStyle(.white)
+                                    .padding(.horizontal, 9).padding(.vertical, 3)
+                                    .background(Color.accentColor.opacity(0.85), in: Capsule())
+                                if let y = enr?.year { Text("\(y)").font(.caption).foregroundStyle(.white.opacity(0.85)) }
+                                Text(Formatters.byteCount(hero.size)).font(.caption).foregroundStyle(.white.opacity(0.75))
+                            }
+                            Text(enr?.title ?? store.cleanTitle(hero.name))
+                                .font(.title.bold()).foregroundStyle(.white).lineLimit(1)
+                            if let ov = enr?.overview, !ov.isEmpty {
+                                Text(ov).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(2).frame(maxWidth: 560, alignment: .leading)
+                            }
+                            HStack(spacing: 10) {
+                                Button { openVideo(hero) } label: { Label("立即播放", systemImage: "play.fill") }
+                                    .buttonStyle(.borderedProminent)
+                                Button { selectedItem = hero } label: { Label("详情与选集", systemImage: "info.circle") }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(22)
+                    }
+                    .frame(height: 240)
                 }
 
                 HStack {
@@ -224,36 +278,77 @@ struct MacCinemaCenterView: View {
                     TextField("搜索片名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 210)
                 }
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 200), spacing: 14)], spacing: 14) {
-                    ForEach(filteredItems) { item in
-                        let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
-                        Button { openVideo(item) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ZStack(alignment: .topTrailing) {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.4)).frame(height: 224)
-                                    if let pu = enr?.posterURL, let url = URL(string: pu) {
-                                        AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) }
-                                            .frame(height: 224).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    } else {
-                                        Image(systemName: "film.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: 224)
-                                    }
-                                    Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? (enr?.kind == "anime" ? "番剧" : "自摄"))
-                                        .font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3)
-                                        .background(.ultraThinMaterial, in: Capsule()).padding(8)
-                                }
-                                Text(enr?.title ?? store.cleanTitle(item.name)).font(.callout.weight(.semibold)).lineLimit(1)
-                                Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
-                            }
-                            .padding(8)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                if activeCinemaScopes.isEmpty && !showAllIndexed {
+                    VStack(spacing: 12) {
+                        Image(systemName: "film.stack").font(.system(size: 40)).foregroundStyle(.secondary)
+                        Text("尚未添加媒体中心目录").font(.headline)
+                        Text("为避免打开时全盘扫描，请先选择一个云盘电影/剧集/自摄目录，或开启右上角「全盘索引」。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Button("+ 添加第一个媒体目录") { showAddScope = true }.buttonStyle(.borderedProminent)
+                            Button("临时显示全盘已索引视频") { showAllIndexed = true }
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity).padding(40)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 200), spacing: 14)], spacing: 14) {
+                        ForEach(filteredItems) { item in
+                            let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+                            Button { selectedItem = item } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ZStack(alignment: .topTrailing) {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.4)).frame(height: 224)
+                                        if let pu = enr?.posterURL, let url = URL(string: pu) {
+                                            AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) }
+                                                .frame(height: 224).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        } else {
+                                            Image(systemName: "film.fill").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: 224)
+                                        }
+                                        Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? (enr?.kind == "anime" ? "番剧" : "自摄"))
+                                            .font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3)
+                                            .background(.ultraThinMaterial, in: Capsule()).padding(8)
+                                    }
+                                    Text(enr?.title ?? store.cleanTitle(item.name)).font(.callout.weight(.semibold)).lineLimit(1)
+                                    Text(Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(8)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
             .padding(20).padding(.bottom, 90)
         }
         .task { await loadFromSharedIndex() }
+        .sheet(item: $selectedItem) { item in
+            let parent = (item.path as NSString).deletingLastPathComponent
+            let siblings = items.filter { ($0.path as NSString).deletingLastPathComponent == parent }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            MacCinemaDetailSheet(
+                item: item,
+                siteIDStr: siteIDStr,
+                siblings: siblings,
+                onPlay: { openVideo($0) },
+                onFixMatch: { customTitle, kind in
+                    guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
+                    let key = "\(siteIDStr)|\(item.path)"
+                    store.enrichments[key] = MacMediaEnrichment(
+                        remotePath: item.path, kind: kind, title: customTitle, originalTitle: customTitle,
+                        year: nil, overview: store.enrichments[key]?.overview ?? "", rating: store.enrichments[key]?.rating,
+                        tmdbId: nil, bangumiId: nil, posterURL: store.enrichments[key]?.posterURL ?? "",
+                        backdropURL: store.enrichments[key]?.backdropURL ?? "", source: "manual_single"
+                    )
+                    store.save()
+                    if kind != "video_personal" {
+                        let tmpScope = MacLibraryScope(siteID: siteIDStr, rootPath: item.path, kind: kind, writebackNfo: store.scraperConfig.defaultWriteback)
+                        Task { _ = await store.scrapeScope(tmpScope, files: [item], client: client) }
+                    }
+                }
+            )
+        }
         .sheet(isPresented: $showAddScope) {
             VStack(spacing: 14) {
                 Text("添加媒体目录到媒体中心").font(.headline)
@@ -289,9 +384,20 @@ struct MacCinemaCenterView: View {
 
     private func loadFromSharedIndex() async {
         guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-        if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: "/", extensions: videoExts) {
-            items = hits
+        let scopes = activeCinemaScopes
+        if scopes.isEmpty && !showAllIndexed {
+            items = []
+            return
         }
+        var collected: [RemoteFileItem] = []
+        var seen = Set<String>()
+        let roots = showAllIndexed ? ["/"] : scopes.map(\.rootPath)
+        for root in roots {
+            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: root, extensions: videoExts) {
+                for h in hits where seen.insert(h.path).inserted { collected.append(h) }
+            }
+        }
+        items = collected.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private func scrapeAll() async {
@@ -317,6 +423,94 @@ struct MacCinemaCenterView: View {
                 NSWorkspace.shared.open(proxy)
             }
         }
+    }
+}
+
+/// Swiftfin-inspired macOS Cinema Item Detail Sheet (Backdrop + Poster + Sibling Episode Selector + Single-File Fix-Match)
+private struct MacCinemaDetailSheet: View {
+    let item: RemoteFileItem
+    let siteIDStr: String
+    let siblings: [RemoteFileItem]
+    let onPlay: (RemoteFileItem) -> Void
+    let onFixMatch: (String, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    private let store = MacCentersStore.shared
+    @State private var showFixMatch = false
+    @State private var fixTitle = ""
+    @State private var fixKind = "movie"
+
+    var body: some View {
+        let enr = store.enrichments["\(siteIDStr)|\(item.path)"]
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.black.opacity(0.3)).frame(height: 190)
+                    if let bu = enr?.backdropURL.isEmpty == false ? enr?.backdropURL : enr?.posterURL, let url = URL(string: bu) {
+                        AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
+                            .frame(height: 190).clipped().clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .bottom, endPoint: .top)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(enr?.title ?? store.cleanTitle(item.name)).font(.title2.bold()).foregroundStyle(.white)
+                        Text("\(enr?.year.map(String.init) ?? "") · \(Formatters.byteCount(item.size)) · \(item.path)")
+                            .font(.caption).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                    }.padding(16)
+                }
+
+                HStack(spacing: 10) {
+                    Button { onPlay(item); dismiss() } label: { Label("立即播放", systemImage: "play.fill") }
+                        .buttonStyle(.borderedProminent)
+                    Button {
+                        fixTitle = enr?.title ?? store.cleanTitle(item.name)
+                        fixKind = enr?.kind ?? "movie"
+                        showFixMatch.toggle()
+                    } label: { Label("单文件精确修正", systemImage: "wand.and.stars") }
+                    Spacer()
+                    Button("关闭") { dismiss() }
+                }
+
+                if showFixMatch {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("单文件匹配（绝不影响同目录其他文件）").font(.caption.bold())
+                        HStack {
+                            TextField("自定义片名", text: $fixTitle).textFieldStyle(.roundedBorder)
+                            Picker("", selection: $fixKind) {
+                                Text("电影").tag("movie"); Text("剧集").tag("tv"); Text("番剧").tag("anime"); Text("自摄").tag("video_personal")
+                            }.frame(width: 100)
+                            Button("应用") { onFixMatch(fixTitle, fixKind); showFixMatch = false }.buttonStyle(.borderedProminent)
+                        }
+                    }.padding(12).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                if let ov = enr?.overview, !ov.isEmpty {
+                    Text(ov).font(.body).foregroundStyle(.secondary)
+                }
+
+                if siblings.count > 1 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("同剧集 / 同目录选集（共 \(siblings.count) 集）").font(.headline)
+                        ForEach(siblings) { ep in
+                            Button { onPlay(ep); dismiss() } label: {
+                                HStack {
+                                    Image(systemName: ep.path == item.path ? "play.circle.fill" : "play.circle")
+                                        .foregroundStyle(ep.path == item.path ? Color.accentColor : .secondary)
+                                    Text(ep.name).lineLimit(1)
+                                    Spacer()
+                                    Text(Formatters.byteCount(ep.size)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .padding(.vertical, 6).padding(.horizontal, 10)
+                                .background(.quaternary.opacity(ep.path == item.path ? 0.5 : 0.2), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .frame(width: 620, height: 540)
     }
 }
 

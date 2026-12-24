@@ -102,6 +102,7 @@ func parsePageParams(r *http.Request) (cursor string, limit int) {
 
 func (s *Server) registerRoutes() {
 	s.registerBooks()
+	s.registerPhotos()
 	s.mux.HandleFunc("/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		ver, _ := s.Store.SchemaVersion()
 		_ = json.NewEncoder(w).Encode(map[string]any{

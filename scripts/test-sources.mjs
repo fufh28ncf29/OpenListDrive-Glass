@@ -18,8 +18,16 @@ test('Legado deep links and duplicate replacement',()=>{
 test('search to chapter via JSON selectors; no cross-origin or script execution',()=>{
  const s=source;
  assert.equal(ctx.queryURL(s,'a & b',2),'https://books.example/find?key=a%20%26%20b&page=2');
+ const postSource={...s,searchUrl:'/search,{"method":"POST","body":"q={{key}}&p={{page}}","charset":"gbk"}'};
+ const reqSpec=ctx.parseRequestSpec(postSource.searchUrl,postSource,'三体',2);
+ assert.equal(reqSpec.method,'POST');
+ assert.equal(reqSpec.body,'q=%E4%B8%89%E4%BD%93&p=2');
+ assert.equal(reqSpec.charset,'gbk');
  const [book]=ctx.values({data:[{name:'山',path:'/a'}]},s.ruleSearch.bookList);
  assert.equal(ctx.field(book,s.ruleSearch.name),'山');
+ // Legado ##regex##replace and || fallback rules
+ assert.equal(ctx.field({text:'正文[广告]结束'},'$.text##\\[广告\\]##'),'正文结束');
+ assert.equal(ctx.field({alt:'备选标题'},'$.missing||$.alt'),'备选标题');
  const uri=ctx.link(ctx.field(book,s.ruleSearch.bookUrl),s.bookSourceUrl,s);
  const [chapter]=ctx.values({list:[{title:'一',path:'/one'}]},s.ruleToc.chapterList);
  assert.equal(ctx.link(ctx.field(chapter,s.ruleToc.chapterUrl),uri,s),'https://books.example/one');

@@ -42,6 +42,10 @@ jobs:
         run: |
           go mod tidy
           go test -v -count=1 ./...
+      - name: Run shared BookReader & Legado book-source automated tests
+        run: |
+          node --version
+          node --test scripts/test-reader.mjs scripts/test-sources.mjs
 
   kmp-shared-core:
     name: KMP Shared Core (JVM Unit Tests)

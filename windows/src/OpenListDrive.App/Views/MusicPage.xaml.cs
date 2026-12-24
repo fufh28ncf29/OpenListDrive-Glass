@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Media;
 using OpenListDrive.App.Services;
 using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Media;
 using OpenListDrive.Core.Models;
 using OpenListDrive.Core.Paths;
 using OpenListDrive.Core.Storage;
@@ -20,21 +21,42 @@ public sealed record MusicGroupVm(string Name, string FilterKind, List<MusicSong
     public string CountText => $"{Songs.Count} 首歌曲";
 }
 
-public sealed class LyricRow(string text, string? translation, long timeMs) : System.ComponentModel.INotifyPropertyChanged
+public sealed class LyricRow(RichLyricLine rich) : System.ComponentModel.INotifyPropertyChanged
 {
-    public string Text => text;
-    public string Translation => translation ?? "";
-    public long TimeMs => timeMs;
-    public Visibility TranslationVisibility => string.IsNullOrWhiteSpace(translation) ? Visibility.Collapsed : Visibility.Visible;
+    public RichLyricLine Rich { get; } = rich;
+    public string Text => rich.Text;
+    public string Translation => rich.Translation ?? "";
+    public long TimeMs => rich.TimeMs;
+    public Visibility TranslationVisibility => string.IsNullOrWhiteSpace(rich.Translation) ? Visibility.Collapsed : Visibility.Visible;
+
     private bool _active;
-    public double Opacity => _active ? 1.0 : 0.55;
-    public double Size => _active ? 28.0 : 19.0;
+    private int _spokenChars;
+    public double Opacity => _active ? 1.0 : 0.48;
+    public double Size => _active ? 29.0 : 19.0;
+    public string SpokenText => _active ? (rich.HasKaraoke ? Text[..Math.Clamp(_spokenChars, 0, Text.Length)] : Text) : Text;
+    public string RemainingText => _active && rich.HasKaraoke ? Text[Math.Clamp(_spokenChars, 0, Text.Length)..] : "";
+
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     public void Activate(bool value)
     {
+        if (_active == value) return;
         _active = value;
+        if (!value) _spokenChars = 0;
         PropertyChanged?.Invoke(this, new(nameof(Size)));
         PropertyChanged?.Invoke(this, new(nameof(Opacity)));
+        PropertyChanged?.Invoke(this, new(nameof(SpokenText)));
+        PropertyChanged?.Invoke(this, new(nameof(RemainingText)));
+    }
+
+    public void UpdateKaraoke(long positionMs)
+    {
+        if (!_active || !rich.HasKaraoke) return;
+        int next = rich.GetHighlightedCharCount(positionMs);
+        if (next == _spokenChars) return;
+        _spokenChars = next;
+        PropertyChanged?.Invoke(this, new(nameof(SpokenText)));
+        PropertyChanged?.Invoke(this, new(nameof(RemainingText)));
     }
 }
 
@@ -53,6 +75,10 @@ public sealed partial class MusicPage : Page
     private byte[]? _lastCoverBytes;
     private DispatcherTimer? _progressTimer;
     private bool _updatingSlider;
+    private bool _fullscreenStage;
+    private double _fluidPhase;
+    private bool _fluidRunning;
+    private long _lastFluidTick;
 
     public MusicPage()
     {
@@ -65,20 +91,129 @@ public sealed partial class MusicPage : Page
         {
             LrclibToggle.IsChecked = _audio.LrclibAutoFetchEnabled;
             _audio.StateChanged += OnAudioStateChanged;
-            _progressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _progressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
             _progressTimer.Tick += (_, _) => SyncTimelineClock();
             _progressTimer.Start();
+            StartFluidAnimation();
             _ = LoadMusicIndexAsync();
             SyncNowPlayingUi();
         };
         Unloaded += (_, _) =>
         {
             StopMotion();
+            StopFluidAnimation();
             _scroll = null;
             _audio.StateChanged -= OnAudioStateChanged;
             _progressTimer?.Stop();
             _progressTimer = null;
         };
+    }
+
+    private void StartFluidAnimation()
+    {
+        if (_fluidRunning) return;
+        _fluidRunning = true;
+        _lastFluidTick = System.Diagnostics.Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += RenderFluidBackdrop;
+    }
+
+    private void StopFluidAnimation()
+    {
+        if (!_fluidRunning) return;
+        _fluidRunning = false;
+        CompositionTarget.Rendering -= RenderFluidBackdrop;
+    }
+
+    private void RenderFluidBackdrop(object? sender, object args)
+    {
+        if (!IsLoaded || ImmersiveStage.Visibility != Visibility.Visible || FluidMeshCanvas is null) return;
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        double dt = Math.Min(0.05, System.Diagnostics.Stopwatch.GetElapsedTime(_lastFluidTick, now).TotalSeconds);
+        _lastFluidTick = now;
+        _fluidPhase += dt * (_audio.IsPlaying ? 0.52 : 0.14);
+
+        double w = Math.Max(400, ImmersiveStage.ActualWidth);
+        double h = Math.Max(320, ImmersiveStage.ActualHeight);
+        Canvas.SetLeft(FluidOrb1, w * (0.16 + 0.18 * Math.Sin(_fluidPhase * 0.71)) - 270);
+        Canvas.SetTop(FluidOrb1, h * (0.24 + 0.18 * Math.Cos(_fluidPhase * 0.53)) - 270);
+
+        Canvas.SetLeft(FluidOrb2, w * (0.76 + 0.16 * Math.Cos(_fluidPhase * 0.61 + 1.4)) - 240);
+        Canvas.SetTop(FluidOrb2, h * (0.28 + 0.20 * Math.Sin(_fluidPhase * 0.49 + 0.8)) - 240);
+
+        Canvas.SetLeft(FluidOrb3, w * (0.58 + 0.22 * Math.Sin(_fluidPhase * 0.43 + 2.6)) - 260);
+        Canvas.SetTop(FluidOrb3, h * (0.76 + 0.15 * Math.Cos(_fluidPhase * 0.67 + 2.1)) - 260);
+
+        Canvas.SetLeft(FluidOrb4, w * (0.24 + 0.16 * Math.Cos(_fluidPhase * 0.57 + 4.0)) - 220);
+        Canvas.SetTop(FluidOrb4, h * (0.74 + 0.16 * Math.Sin(_fluidPhase * 0.41 + 3.1)) - 220);
+    }
+
+    private void ApplyFluidColors(Windows.UI.Color c1, Windows.UI.Color c2, Windows.UI.Color c3, Windows.UI.Color c4)
+    {
+        if (Orb1Core is null) return;
+        Orb1Core.Color = c1;
+        Orb2Core.Color = c2;
+        Orb3Core.Color = c3;
+        Orb4Core.Color = c4;
+    }
+
+    private async Task UpdateFluidPaletteFromCoverAsync(byte[] coverBytes)
+    {
+        try
+        {
+            using var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(coverBytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            ras.Seek(0);
+            var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras);
+            var transform = new Windows.Graphics.Imaging.BitmapTransform { ScaledWidth = 16, ScaledHeight = 16 };
+            var px = (await decoder.GetPixelDataAsync(
+                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                transform,
+                Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                Windows.Graphics.Imaging.ColorManagementMode.ColorManageToSRgb)).DetachPixelData();
+
+            // Sample 4 quadrant averages matching BetterLyrics FluidBackgroundRenderer c1..c4
+            Windows.UI.Color SampleQuadrant(int qx, int qy, byte alpha)
+            {
+                long r = 0, g = 0, b = 0, count = 0;
+                for (int y = qy * 8; y < (qy + 1) * 8; y++)
+                {
+                    for (int x = qx * 8; x < (qx + 1) * 8; x++)
+                    {
+                        int off = (y * 16 + x) * 4;
+                        if (off + 2 >= px.Length) continue;
+                        b += px[off]; g += px[off + 1]; r += px[off + 2]; count++;
+                    }
+                }
+                if (count == 0) return Windows.UI.Color.FromArgb(alpha, 76, 154, 255);
+                byte rr = (byte)Math.Clamp(r / count + 26, 35, 245);
+                byte gg = (byte)Math.Clamp(g / count + 22, 35, 245);
+                byte bb = (byte)Math.Clamp(b / count + 26, 35, 245);
+                return Windows.UI.Color.FromArgb(alpha, rr, gg, bb);
+            }
+
+            var c1 = SampleQuadrant(0, 0, 180);
+            var c2 = SampleQuadrant(1, 0, 165);
+            var c3 = SampleQuadrant(1, 1, 155);
+            var c4 = SampleQuadrant(0, 1, 140);
+            DispatcherQueue.TryEnqueue(() => ApplyFluidColors(c1, c2, c3, c4));
+        }
+        catch { }
+    }
+
+    private void ToggleFullscreenStage_Click(object sender, RoutedEventArgs e)
+    {
+        _fullscreenStage = !_fullscreenStage;
+        MusicHeaderRow.Visibility = _fullscreenStage ? Visibility.Collapsed : Visibility.Visible;
+        MusicFilterRow.Visibility = _fullscreenStage ? Visibility.Collapsed : Visibility.Visible;
+        MusicRootGrid.Padding = _fullscreenStage ? new Thickness(8, 8, 8, 86) : new Thickness(22, 16, 22, 102);
+        FullscreenStageIcon.Glyph = _fullscreenStage ? "\uE73F" : "\uE740";
+        FullscreenStageLabel.Text = _fullscreenStage ? "退出沉浸" : "全屏沉浸";
     }
 
     private void SyncTimelineClock()
@@ -95,8 +230,11 @@ public sealed partial class MusicPage : Page
             TrackProgressSlider.Value = Math.Clamp(pos.TotalSeconds, 0, dur.TotalSeconds);
             _updatingSlider = false;
         }
-        if (_audio.ActiveLyricIndex != _lastActiveLyricIdx)
+        int activeIdx = _audio.ActiveLyricIndex;
+        if (activeIdx != _lastActiveLyricIdx)
             SyncNowPlayingUi();
+        else if (activeIdx >= 0 && activeIdx < _rows.Length)
+            _rows[activeIdx].UpdateKaraoke((long)pos.TotalMilliseconds);
     }
 
     private void ShowAllMusicToggle_Click(object sender, RoutedEventArgs e) => _ = LoadMusicIndexAsync();
@@ -283,6 +421,7 @@ public sealed partial class MusicPage : Page
                     var bmp = await UiHelpers.CreateBitmapFromBytesAsync(_lastCoverBytes, decodePixelWidth: 512);
                     NowPlayingCover.Source = bmp;
                     LuminousBackdrop.Source = bmp;
+                    _ = UpdateFluidPaletteFromCoverAsync(_lastCoverBytes);
                 }
                 catch { }
             }
@@ -290,16 +429,21 @@ public sealed partial class MusicPage : Page
             {
                 NowPlayingCover.Source = null;
                 LuminousBackdrop.Source = null;
+                ApplyFluidColors(
+                    Windows.UI.Color.FromArgb(170, 59, 130, 246),
+                    Windows.UI.Color.FromArgb(153, 139, 92, 246),
+                    Windows.UI.Color.FromArgb(136, 236, 72, 153),
+                    Windows.UI.Color.FromArgb(119, 6, 182, 212));
             }
         }
 
-        var lyrics = _audio.Lyrics;
+        var lyrics = _audio.RichLyrics;
         var activeIdx = _audio.ActiveLyricIndex;
         if (!ReferenceEquals(lyrics, _lastLyrics))
         {
             StopMotion();
             _lastLyrics = lyrics;
-            _rows = lyrics.Select(l => new LyricRow(l.Text, l.Translation, l.TimeMs)).ToArray();
+            _rows = lyrics.Select(l => new LyricRow(l)).ToArray();
             LyricsList.ItemsSource = _rows;
             LyricsEmpty.Visibility = _rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             _lastActiveLyricIdx = -2;
@@ -311,6 +455,7 @@ public sealed partial class MusicPage : Page
         if (activeIdx < 0 || activeIdx >= _rows.Length) return;
         var current = _rows[activeIdx];
         current.Activate(true);
+        current.UpdateKaraoke((long)_audio.Position.TotalMilliseconds);
         if (LyricsList.ContainerFromItem(current) is null)
         {
             StopMotion();

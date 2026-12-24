@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <Grid Padding="22,16,22,102" RowSpacing="14">
+    <Grid x:Name="MusicRootGrid" Padding="22,16,22,102" RowSpacing="14">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -11,7 +11,7 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid ColumnSpacing="10">
+        <Grid x:Name="MusicHeaderRow" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -36,7 +36,7 @@
         </Grid>
 
         <!-- Mode Pills & Search -->
-        <Grid Grid.Row="1" ColumnSpacing="10">
+        <Grid x:Name="MusicFilterRow" Grid.Row="1" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="220" />
@@ -67,13 +67,61 @@
                 </StackPanel>
             </Border>
 
-            <!-- BetterLyrics / Apple Music Luminous Split Stage -->
-            <Border x:Name="ImmersiveStage" CornerRadius="22" BorderBrush="#28FFFFFF" BorderThickness="1" Background="#141824">
+            <!-- BetterLyrics / Apple Music Luminous Fluid Stage (Animated 4-Orb Mesh + Word-by-Word Karaoke + Fullscreen Immersion!) -->
+            <Border x:Name="ImmersiveStage" CornerRadius="22" BorderBrush="#28FFFFFF" BorderThickness="1" Background="#0D101A">
                 <Grid>
-                    <!-- Luminous blurred backdrop from embedded cover -->
-                    <Image x:Name="LuminousBackdrop" Stretch="UniformToFill" Opacity="0.24" />
-                    <Border Background="#9910141F" />
-                    <Grid Padding="28" ColumnSpacing="32">
+                    <!-- Album Cover Subtle Backdrop -->
+                    <Image x:Name="LuminousBackdrop" Stretch="UniformToFill" Opacity="0.22" />
+
+                    <!-- BetterLyrics-style Animated 4-Orb Fluid Gradient Mesh (GPU-composited on x64 & ARM64!) -->
+                    <Canvas x:Name="FluidMeshCanvas" IsHitTestVisible="False" Opacity="0.72">
+                        <Ellipse x:Name="FluidOrb1" Width="540" Height="540">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop x:Name="Orb1Core" Color="#AA3B82F6" Offset="0.0" />
+                                    <GradientStop Color="#003B82F6" Offset="1.0" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse x:Name="FluidOrb2" Width="480" Height="480">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop x:Name="Orb2Core" Color="#998B5CF6" Offset="0.0" />
+                                    <GradientStop Color="#008B5CF6" Offset="1.0" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse x:Name="FluidOrb3" Width="520" Height="520">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop x:Name="Orb3Core" Color="#88EC4899" Offset="0.0" />
+                                    <GradientStop Color="#00EC4899" Offset="1.0" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse x:Name="FluidOrb4" Width="440" Height="440">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop x:Name="Orb4Core" Color="#7706B6D4" Offset="0.0" />
+                                    <GradientStop Color="#0006B6D4" Offset="1.0" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                    </Canvas>
+
+                    <Border Background="#7A0B0E17" />
+
+                    <!-- Floating Fullscreen Apple Music Immersion Toggle -->
+                    <Button x:Name="FullscreenStageBtn" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="18"
+                            Height="36" CornerRadius="18" Padding="14,0" Background="#28FFFFFF" Foreground="White"
+                            BorderBrush="#38FFFFFF" BorderThickness="1" Click="ToggleFullscreenStage_Click" Canvas.ZIndex="10">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon x:Name="FullscreenStageIcon" Glyph="&#xE740;" FontSize="12" />
+                            <TextBlock x:Name="FullscreenStageLabel" Text="全屏沉浸" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+
+                    <Grid Padding="28" ColumnSpacing="36">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="340" />
                             <ColumnDefinition Width="*" />
@@ -91,7 +139,7 @@
                                 <TextBlock x:Name="NowPlayingTitle" Text="从下方或「全部歌曲」点一首歌开始播放" Foreground="White" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="310" />
                                 <TextBlock x:Name="NowPlayingArtistAlbum" Text="支持无损 FLAC / MP3 / M4A / ALAC 串流" Foreground="#B8FFFFFF" FontSize="13" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="310" />
                                 <Border HorizontalAlignment="Center" Padding="10,2" CornerRadius="10" Background="#24FFFFFF">
-                                    <TextBlock x:Name="NowPlayingLyricSource" Text="本地 .lrc · LRCLIB · 网易云双语" Foreground="#C8FFFFFF" FontSize="11" />
+                                    <TextBlock x:Name="NowPlayingLyricSource" Text="本地 .ttml/.lrc · 网易云逐字 YRC · LRCLIB" Foreground="#C8FFFFFF" FontSize="11" />
                                 </Border>
                             </StackPanel>
                             <StackPanel Spacing="2" Width="300" HorizontalAlignment="Center">
@@ -110,16 +158,18 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- Right: BetterLyrics Style Large Smooth Synced Lyrics -->
+                        <!-- Right: BetterLyrics Style Virtualized Spring-Scrolled Word-by-Word Karaoke Lyrics -->
                         <Grid Grid.Column="1">
                             <TextBlock x:Name="LyricsEmpty" Text="暂无同步歌词" Foreground="#A0FFFFFF" FontSize="18" Margin="18,48" />
                             <ListView x:Name="LyricsList" IsItemClickEnabled="True" ItemClick="Lyric_Click"
-                                      SelectionMode="None" Padding="12,48,12,120" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                                      SelectionMode="None" Padding="12,56,12,140" ScrollViewer.VerticalScrollBarVisibility="Hidden">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Margin="0,9" Spacing="3" Opacity="{Binding Opacity}">
-                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="{Binding Size}" FontWeight="SemiBold" Foreground="White" />
-                                            <TextBlock Text="{Binding Translation}" TextWrapping="Wrap" FontSize="16" Foreground="#D8FFFFFF" Visibility="{Binding TranslationVisibility}" />
+                                        <StackPanel Margin="0,10" Spacing="4" Opacity="{Binding Opacity}">
+                                            <TextBlock TextWrapping="Wrap" FontSize="{Binding Size}" FontWeight="Bold">
+                                                <Run Text="{Binding SpokenText}" Foreground="White" /><Run Text="{Binding RemainingText}" Foreground="#66FFFFFF" />
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Translation}" TextWrapping="Wrap" FontSize="16" Foreground="#D4DCEBFF" Visibility="{Binding TranslationVisibility}" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

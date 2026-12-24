@@ -717,6 +717,47 @@ public sealed partial class DevicesPage : Page
             await OpenDockerLogsDialogAsync(c.Name);
     }
 
+    private async void ContainerDetail_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DsmDockerContainer c) return;
+        if (!await EnsureDsmAsync()) return;
+        try
+        {
+            var det = await DsmClient.FetchContainerDetailAsync(c.Name);
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"镜像：{det.Image}");
+            sb.AppendLine($"状态：{(string.IsNullOrWhiteSpace(det.Status) ? c.Status : det.Status)}");
+            sb.AppendLine($"网络：{det.NetworkMode} · 重启策略：{det.RestartPolicy}");
+            if (det.MemoryLimitMb > 0) sb.AppendLine($"内存上限：{det.MemoryLimitMb} MB · CPU 权重：{det.CpuPriority}");
+            if (!string.IsNullOrWhiteSpace(DsmClient.LastObservedTlsSha256))
+                sb.AppendLine($"DSM TLS SHA-256：{DsmClient.LastObservedTlsSha256[..Math.Min(24, DsmClient.LastObservedTlsSha256.Length)]}…");
+            sb.AppendLine();
+            sb.AppendLine($"端口映射（{det.PortMappings.Count}）：");
+            sb.AppendLine(det.PortMappings.Count > 0 ? string.Join("\n", det.PortMappings.Select(x => "  • " + x)) : "  无");
+            sb.AppendLine();
+            sb.AppendLine($"卷挂载（{det.VolumeMounts.Count}）：");
+            sb.AppendLine(det.VolumeMounts.Count > 0 ? string.Join("\n", det.VolumeMounts.Select(x => "  • " + x)) : "  无");
+            sb.AppendLine();
+            sb.AppendLine($"环境变量键（{det.EnvKeys.Count}，值已脱敏）：");
+            sb.AppendLine(det.EnvKeys.Count > 0 ? "  " + string.Join(", ", det.EnvKeys) : "  无");
+
+            var dlg = new ContentDialog
+            {
+                Title = $"容器详情 — {det.Name}",
+                Content = new ScrollViewer
+                {
+                    Content = new TextBlock { Text = sb.ToString(), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"), FontSize = 12 },
+                    MaxHeight = 500,
+                    MinWidth = 500
+                },
+                CloseButtonText = "关闭",
+                XamlRoot = XamlRoot
+            };
+            await dlg.ShowAsync();
+        }
+        catch (Exception ex) { _coordinator.PostError($"读取容器详情失败：{ex.Message}"); }
+    }
+
     private async Task OpenDockerLogsDialogAsync(string? containerFilter)
     {
         if (!await EnsureDsmAsync()) return;
@@ -1072,18 +1113,30 @@ public sealed partial class DevicesPage : Page
             finally { _isGalleryDialogOpen = false; }
             return;
         }
-        if (tile.DisplayName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        if (BooksPage.SupportsInline(tile.DisplayName))
         {
             if (_isGalleryDialogOpen) return;
             _isGalleryDialogOpen = true;
-            var viewer = new WebView2 { Height = Math.Max(260, Math.Min(760, ActualHeight - 180)) };
+            var viewer = new WebView2 { Height = Math.Max(320, Math.Min(780, ActualHeight - 160)) };
             try
             {
-                viewer.Source = _coordinator.MediaStreamProxy.RegisterExternalStreamUri(
+                await viewer.EnsureCoreWebView2Async();
+                var proxyUri = _coordinator.MediaStreamProxy.RegisterExternalStreamUri(
                     new Uri(DsmClient.BuildFileStationDownloadUrl(tile.Raw.Path, inlineOpen: true)),
                     DsmClient.GetDsmAuthHeaders(), tile.DisplayName, allowInsecureTls: true);
+                if (tile.DisplayName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    viewer.Source = proxyUri;
+                }
+                else
+                {
+                    var readerDir = Path.Combine(AppContext.BaseDirectory, "Assets", "BookReader");
+                    viewer.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        "bookreader.openlistdrive.local", readerDir, Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+                    viewer.Source = new Uri($"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(proxyUri.ToString())}&name={Uri.EscapeDataString(tile.DisplayName)}");
+                }
                 var dialog = new ContentDialog { Title = tile.DisplayName, XamlRoot = XamlRoot, Content = viewer, CloseButtonText = "关闭" };
-                dialog.Resources["ContentDialogMaxWidth"] = Math.Max(320d, Math.Min(1100d, ActualWidth - 48));
+                dialog.Resources["ContentDialogMaxWidth"] = Math.Max(420d, Math.Min(1160d, ActualWidth - 48));
                 await dialog.ShowAsync();
             }
             catch (Exception ex) { _coordinator.PostError(ex.Message); }

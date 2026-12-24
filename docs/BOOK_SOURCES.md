@@ -1,11 +1,15 @@
-# 在线书源
+# 在线书源（Legado 兼容引擎）
 
-在图书中心选择“在线书源”。粘贴 JSON、订阅地址或阅读的 legado / yuedu 导入链接。支持文件选择的内嵌浏览器也可以选择本地 JSON。导入会按 bookSourceUrl 更新同名网址，选择启用的站点后搜索，进入目录后按章阅读。“继续阅读”恢复本机最近一章。书源清单与进度仅存于本机 glass-engine.db。
+在四端图书中心点击「在线书源」即可打开共享本机 Legado 书源引擎（由 `engine-go` `/v1/book-ui` + `/v1/book-fetch` + `/v1/book-library` 提供，完全本地离线存储于 `glass-engine.db`）。
 
-## 兼容范围
+## 已支持能力
+- **导入方式**：粘贴 Legado JSON 数组/单对象、`legado://` / `yuedu://` 导入链接、订阅 URL 或本地 `.json` 文件（按 `bookSourceUrl` 自动覆盖更新）。
+- **请求与解码**：公开 HTTP(S) 标准端口的 `GET` 与 `POST` 搜索请求、安全自定义请求头、UTF-8 / GBK / GB2312 / GB18030 / Big5 自动解码。
+- **规则引擎**：CSS 选择器、`class.`/`tag.`/`id.` 传统语法、`@XPath:` / `//...` XPath、`@json:` JSONPath、`||` 备选规则、`&&` 合并规则、`##正则##替换` 广告清洗、以及 `nextContentUrl` 多页正文自动拼接（单章最多 6 页）。
+- **阅读体验**：我的书架收藏、自动记录章节进度、多书源聚合搜书与换源、5 套主题（暗夜/浅色/羊皮纸/护眼绿/纯黑 OLED）、字号调节与键盘左右切章。
 
-仅支持 UTF-8、公开 HTTP(S) 标准端口、同源 GET、{{key}} 与 {{page}}、CSS、基础 class/tag/id 与 @text/ownText/href、简单 JSON 属性与数组。书源站点会收到搜索词和访问请求。请只使用可信并有权访问的来源。没有内置资源站点。不执行用户脚本，不传用户 Cookie。动态请求、登录、口令、验证码、多页正文合并、正则替换及复杂 JSONPath 暂不支持。导入成功仅代表结构检查通过。
+## 安全边界
+严格执行 SSRF 阻断（禁止内网/回环/元数据地址与跨站跳转）、不执行 `@js:` / `<js>` 任意脚本、不转发 Cookie / Authorization，且不内置任何第三方书源站点。
 
-## 来源
-
-移植自 [Aminark/legado-ios](https://github.com/Aminark/legado-ios/tree/f56ce1fa4db595832d58ce4ec67f3963e8ebe631/Sources/LegadoCore/Import) 的 RuleImportInput.parse、isDeepLink 与 BookSourceImporter.prepare 的覆盖策略，保留上游作者版权，遵循上游 [GPL-3.0](https://github.com/Aminark/legado-ios/blob/f56ce1fa4db595832d58ce4ec67f3963e8ebe631/LICENSE)。Glass 将这些 Swift 逻辑改为共享 Web 脚本，规则执行与本机网络接口另行实现。未引入整个 LegadoCore。
+## 来源与授权
+规则导入解析与覆盖合并逻辑移植自 [Aminark/legado-ios](https://github.com/Aminark/legado-ios)（GPL-3.0，见 `THIRD_PARTY_LICENSES/`）。

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using OpenListDrive.Core.Logging;
+using OpenListDrive.Core.Media;
 using OpenListDrive.Core.Storage;
 
 namespace OpenListDrive.Service;
@@ -29,8 +30,8 @@ public sealed class GlassEngineClient : IDisposable
     public bool IsRunning => _process is { HasExited: false } && Port > 0;
     public string BaseUrl => Port > 0 ? $"http://127.0.0.1:{Port}" : "";
 
-    public sealed record LyricsLineDto(long TimeMs, string Text, string Translation);
-    public sealed record LyricsResultDto(string Source, List<LyricsLineDto> Lines);
+    public sealed record LyricsLineDto(long TimeMs, long EndTimeMs, string Text, string Translation, IReadOnlyList<LyricSyllable> Syllables);
+    public sealed record LyricsResultDto(string Source, bool HasKaraoke, List<LyricsLineDto> Lines);
     public sealed record BookHighlightDto(string Id, string SiteId, string RemotePath, string Cfi, string Color, string Quote, string Note, string Chapter, double CreatedAt);
     public sealed record PagedIndexDto(List<JsonElement> Items, int TotalCount, bool HasMore, string NextCursor);
     public sealed record SyncDeltaExportDto(string CloudPath, long EndSeq, int Count, string Jsonl);
@@ -186,18 +187,31 @@ public sealed class GlassEngineClient : IDisposable
             if (!resp.IsSuccessStatusCode) return null;
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
             var src = doc.RootElement.TryGetProperty("source", out var s) ? s.GetString() ?? "none" : "none";
+            var hasKaraoke = doc.RootElement.TryGetProperty("has_karaoke", out var hk) && hk.GetBoolean();
             var lines = new List<LyricsLineDto>();
             if (doc.RootElement.TryGetProperty("lines", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var el in arr.EnumerateArray())
                 {
                     var t = el.TryGetProperty("time_ms", out var tm) ? tm.GetInt64() : 0;
+                    var endT = el.TryGetProperty("end_time_ms", out var et) ? et.GetInt64() : t + 3000;
                     var tx = el.TryGetProperty("text", out var txt) ? txt.GetString() ?? "" : "";
                     var tr = el.TryGetProperty("translation", out var trl) ? trl.GetString() ?? "" : "";
-                    if (!string.IsNullOrWhiteSpace(tx)) lines.Add(new LyricsLineDto(t, tx, tr));
+                    var syls = new List<LyricSyllable>();
+                    if (el.TryGetProperty("syllables", out var sArr) && sArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var sy in sArr.EnumerateArray())
+                        {
+                            var ss = sy.TryGetProperty("start_ms", out var sm) ? sm.GetInt64() : t;
+                            var se = sy.TryGetProperty("end_ms", out var em) ? em.GetInt64() : ss + 200;
+                            var st = sy.TryGetProperty("text", out var stx) ? stx.GetString() ?? "" : "";
+                            if (st.Length > 0) syls.Add(new LyricSyllable(ss, se, st));
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(tx)) lines.Add(new LyricsLineDto(t, endT, tx, tr, syls));
                 }
             }
-            return new LyricsResultDto(src, lines);
+            return new LyricsResultDto(src, hasKaraoke, lines);
         }
         catch { return null; }
     }

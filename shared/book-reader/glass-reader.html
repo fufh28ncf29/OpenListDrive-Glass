@@ -106,6 +106,21 @@
   .tap-zone-prev, .tap-zone-next { position: fixed; top: 64px; bottom: 68px; width: 12%; z-index: 15; }
   .tap-zone-prev { left: 0; }
   .tap-zone-next { right: 0; }
+
+  /* Readest-style Inline Floating Selection Highlight Popover Toolbar */
+  #sel-popover {
+    position: fixed; z-index: 55; display: none; align-items: center; gap: 6px;
+    padding: 7px 10px; border-radius: 20px;
+    background: var(--panel-bg); border: 1px solid var(--border);
+    backdrop-filter: blur(22px) saturate(170%); -webkit-backdrop-filter: blur(22px) saturate(170%);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.34);
+  }
+  #sel-popover.visible { display: inline-flex; }
+  .hl-dot {
+    width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.45);
+    cursor: pointer; padding: 0; transition: transform .12s ease;
+  }
+  .hl-dot:hover { transform: scale(1.18); }
 </style>
 </head>
 <body class="theme-dark">
@@ -148,6 +163,17 @@
 
 <div id="status-toast">正在打开电子书引擎…</div>
 
+<!-- Readest-style Inline Selection Highlight & Annotation Floating Popover -->
+<div id="sel-popover" role="toolbar" aria-label="划词操作">
+  <button class="hl-dot" data-hl="yellow" style="background:#f5c542" title="黄色高亮"></button>
+  <button class="hl-dot" data-hl="green"  style="background:#4ade80" title="绿色高亮"></button>
+  <button class="hl-dot" data-hl="blue"   style="background:#60a5fa" title="蓝色高亮"></button>
+  <button class="hl-dot" data-hl="pink"   style="background:#f472b6" title="粉色高亮"></button>
+  <button class="pill-btn" id="pop-note" title="高亮并写批注">批注</button>
+  <button class="pill-btn" id="pop-copy" title="复制摘录">复制</button>
+  <button class="pill-btn" id="pop-tts"  title="朗读所选段落">朗读</button>
+</div>
+
 <script type="module">
 import './view.js';
 import { Overlayer } from './overlayer.js';
@@ -173,7 +199,7 @@ titleEl.textContent = bookName.replace(/\.[^.]+$/, '');
 const prefsKey = 'openlist.glass.reader.prefs.v2';
 const prefs = Object.assign({
   theme: 'dark', fontSize: 18, lineHeight: 1.75, fontFamily: 'serif',
-  flow: 'paginated', columns: 'auto', ttsRate: 1.15
+  flow: 'paginated', columns: 'auto', marginPct: 7, ttsRate: 1.15
 }, JSON.parse(localStorage.getItem(prefsKey) || '{}'));
 
 const notesKey = 'openlist.glass.reader.notes.' + encodeURIComponent(bookName);
@@ -231,12 +257,14 @@ function applyTypography() {
   txtEl.style.fontSize = prefs.fontSize + 'px';
   txtEl.style.lineHeight = String(prefs.lineHeight);
   txtEl.style.fontFamily = family;
+  txtEl.style.paddingLeft = Math.max(16, prefs.marginPct * 12) + 'px';
+  txtEl.style.paddingRight = Math.max(16, prefs.marginPct * 12) + 'px';
 
   if (foliateView?.renderer) {
     foliateView.renderer.setAttribute('flow', prefs.flow);
     const maxCols = prefs.columns === 'single' ? 1 : (prefs.columns === 'dual' ? 2 : (window.innerWidth >= 960 ? 2 : 1));
     foliateView.renderer.setAttribute('max-column-count', String(maxCols));
-    foliateView.renderer.setAttribute('gap', '6%');
+    foliateView.renderer.setAttribute('gap', Math.max(3, prefs.marginPct) + '%');
     foliateView.renderer.setStyles?.(`
       html, body { background: ${bg} !important; color: ${fg} !important;
         font-family: ${family} !important; font-size: ${prefs.fontSize}px !important;
@@ -256,18 +284,72 @@ function flattenToc(items, depth = 0, out = []) {
 }
 
 // foliate-js owns the range CFI and overlay lifecycle, including reflow and section changes.
+// Readest-style inline floating selection popover allows 1-tap highlight, annotate, copy, or TTS right on selected text!
 const ink = {yellow:'#f5c542', green:'#4ade80', blue:'#60a5fa', pink:'#f472b6'};
+const popEl = typeof document !== 'undefined' ? document.getElementById('sel-popover') : null;
 let selection = null;
+function hidePopover() { popEl?.classList.remove('visible'); }
+function showPopoverAt(doc, range) {
+  if (!popEl) return;
+  try {
+    const r = range.getBoundingClientRect();
+    const frame = doc.defaultView?.frameElement?.getBoundingClientRect() || { left: 0, top: 0 };
+    const x = Math.max(12, Math.min(window.innerWidth - 310, frame.left + r.left + r.width / 2 - 140));
+    const y = Math.max(66, Math.min(window.innerHeight - 110, frame.top + r.top - 48));
+    popEl.style.left = x + 'px';
+    popEl.style.top = y + 'px';
+    popEl.classList.add('visible');
+  } catch { hidePopover(); }
+}
 function captureSelection(doc, index) {
   const selected = doc.getSelection();
   if (!selected?.rangeCount || selected.isCollapsed) return null;
   const range = selected.getRangeAt(0);
   const quote = range.toString().trim();
   if (!quote) return null;
-  return { quote, cfi: foliateView.getCFI(index, range) };
+  return { quote, cfi: foliateView.getCFI(index, range), doc, range };
 }
 function paintNote(n) {
   if (n.range && n.cfi) foliateView.addAnnotation({value:n.cfi, color:n.color}).catch(() => {});
+}
+function commitHighlight(colorKey, openNoteEditor = false) {
+  if (!selection) return;
+  const note = {
+    id: String(Date.now()), cfi: selection.cfi || lastCfi, color: colorKey || 'yellow', range: true,
+    fraction: lastFraction, chapter: lastChapterLabel || '进度 ' + Math.round(lastFraction * 100) + '%',
+    quote: selection.quote, createdAt: new Date().toLocaleString()
+  };
+  notes = notes.filter(n => !(n.range && n.cfi === note.cfi));
+  notes.unshift(note);
+  saveNotes();
+  paintNote(note);
+  try { selection.doc?.getSelection?.()?.removeAllRanges?.(); } catch {}
+  selection = null;
+  hidePopover();
+  if (openNoteEditor) {
+    openDrawer('notes');
+    setTimeout(() => drawerBody.querySelector('.note-card textarea')?.focus(), 40);
+  }
+}
+if (popEl) {
+  popEl.querySelectorAll('[data-hl]').forEach(b => b.onclick = () => commitHighlight(b.dataset.hl, false));
+  const popNote = document.getElementById('pop-note');
+  if (popNote) popNote.onclick = () => commitHighlight('yellow', true);
+  const popCopy = document.getElementById('pop-copy');
+  if (popCopy) popCopy.onclick = () => {
+    if (selection?.quote) navigator.clipboard?.writeText(selection.quote).catch(() => {});
+    hidePopover();
+  };
+  const popTts = document.getElementById('pop-tts');
+  if (popTts) popTts.onclick = () => {
+    if (selection?.quote && 'speechSynthesis' in window) {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(selection.quote);
+      u.lang = 'zh-CN'; u.rate = prefs.ttsRate || 1.15;
+      speechSynthesis.speak(u);
+    }
+    hidePopover();
+  };
 }
 function bindAnnotations(view) {
   view.addEventListener('draw-annotation', ({detail: {draw, annotation}}) =>
@@ -281,14 +363,26 @@ function bindAnnotations(view) {
     }
   }));
   view.addEventListener('load', ({detail: {doc, index}}) => {
-    doc.addEventListener('selectionchange', () => {
-      const range = captureSelection(doc, index);
-      if (range) selection = range;
-      else if (doc.hasFocus() && !drawerEl.classList.contains('open')) selection = null;
+    const syncSel = () => {
+      const hit = captureSelection(doc, index);
+      if (hit) { selection = hit; showPopoverAt(doc, hit.range); }
+      else if (doc.hasFocus() && !drawerEl.classList.contains('open')) { selection = null; hidePopover(); }
+    };
+    doc.addEventListener('selectionchange', syncSel);
+    doc.addEventListener('mouseup', () => setTimeout(syncSel, 20));
+    doc.addEventListener('touchend', () => setTimeout(syncSel, 60));
+    doc.addEventListener('click', e => {
+      if (doc.getSelection()?.isCollapsed && !e.target?.closest?.('a')) {
+        const w = doc.documentElement?.clientWidth || window.innerWidth;
+        if (e.clientX > w * 0.25 && e.clientX < w * 0.75) {
+          document.body.classList.toggle('bars-hidden');
+        }
+      }
     });
   });
   view.addEventListener('show-annotation', ({detail: {value}}) => {
     selection = null;
+    hidePopover();
     openDrawer('notes');
     Array.from(drawerBody.querySelectorAll('.note-card')).find(el => el.dataset.cfi === value)?.scrollIntoView({block:'center'});
   });
@@ -459,6 +553,10 @@ function renderDrawer() {
         <input id="rng-lh" type="range" min="13" max="24" value="${Math.round(prefs.lineHeight*10)}" />
       </div>
       <div class="setting-group">
+        <div class="setting-label"><span>页边距 / 栏距</span><span id="lbl-mg">${prefs.marginPct}%</span></div>
+        <input id="rng-mg" type="range" min="3" max="15" value="${prefs.marginPct}" />
+      </div>
+      <div class="setting-group">
         <div class="setting-label"><span>字体风格</span></div>
         <div style="display:flex;gap:6px;">
           <button class="pill-btn ${prefs.fontFamily==='serif'?'active':''}" data-ff="serif">宋体/衬线</button>
@@ -484,6 +582,8 @@ function renderDrawer() {
     rngFs.oninput = () => { prefs.fontSize = Number(rngFs.value); drawerBody.querySelector('#lbl-fs').textContent = prefs.fontSize + 'px'; savePrefs(); };
     const rngLh = drawerBody.querySelector('#rng-lh');
     rngLh.oninput = () => { prefs.lineHeight = Number(rngLh.value) / 10; drawerBody.querySelector('#lbl-lh').textContent = String(prefs.lineHeight); savePrefs(); };
+    const rngMg = drawerBody.querySelector('#rng-mg');
+    rngMg.oninput = () => { prefs.marginPct = Number(rngMg.value); drawerBody.querySelector('#lbl-mg').textContent = prefs.marginPct + '%'; savePrefs(); };
   }
 }
 

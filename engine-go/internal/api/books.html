@@ -1,32 +1,81 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>在线书源</title>
+<title>在线书源 · Legado</title>
 <style>
-:root{color-scheme:light dark;font:16px/1.6 system-ui;--accent:#3065ca}
-body{max-width:760px;margin:auto;padding:12px 18px 80px;overflow-wrap:anywhere}
-button,input,select,textarea{font:inherit;color:inherit;border:1px solid #8886;background:#8881;border-radius:12px;padding:8px 12px;box-sizing:border-box;min-width:0;max-width:100%}
-button{cursor:pointer}button:hover{background:#8883}button:disabled{opacity:.45}
-.primary{background:var(--accent);color:white}textarea,select{width:100%}
-.row{display:flex;align-items:center;gap:8px;margin:10px 0;flex-wrap:wrap}input{flex:1}
-h2{margin:14px 0}summary{cursor:pointer}details{margin-top:14px;border:1px solid #8884;padding:12px;border-radius:14px}
-#status{font-size:14px;opacity:.8}article{font:20px/1.95 Georgia,serif;white-space:pre-wrap;margin:20px 0}
-#results>button{display:block;text-align:left;width:100%;margin:6px 0}
+:root{color-scheme:light dark;--bg:#111319;--fg:#e7ebf2;--muted:#98a2b3;--card:rgba(28,33,46,.82);--border:rgba(255,255,255,.12);--accent:#4c9aff;--fs:19px;--lh:1.95}
+body.t-light{--bg:#fafafa;--fg:#1d2129;--muted:#5c6676;--card:rgba(255,255,255,.92);--border:rgba(0,0,0,.09)}
+body.t-sepia{--bg:#f5eedc;--fg:#3c3123;--muted:#786752;--card:rgba(247,239,220,.94);--border:rgba(60,49,35,.13)}
+body.t-sage{--bg:#e5efe6;--fg:#1f3324;--muted:#4b6852;--card:rgba(232,243,234,.94);--border:rgba(31,51,36,.13)}
+body.t-oled{--bg:#000;--fg:#d8dde6;--muted:#7d8796;--card:rgba(14,14,18,.94);--border:rgba(255,255,255,.1)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;transition:background .2s,color .2s}
+.wrap{max-width:860px;margin:0 auto;padding:16px 18px 96px;overflow-wrap:anywhere}
+.glass{background:var(--card);border:1px solid var(--border);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);border-radius:20px;padding:14px 16px;box-shadow:0 10px 28px rgba(0,0,0,.18)}
+.row{display:flex;align-items:center;gap:8px;margin:10px 0;flex-wrap:wrap}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--border);background:rgba(128,128,128,.12);border-radius:14px;padding:8px 13px;min-width:0;max-width:100%}
+button{cursor:pointer;font-weight:600}button:hover{background:rgba(128,128,128,.24)}button:disabled{opacity:.42;cursor:default}
+.primary{background:var(--accent);color:#fff;border-color:transparent}.primary:hover{filter:brightness(1.08)}
+input[type=search],input[type=text]{flex:1;min-width:160px}textarea,select{width:100%}
+h2{margin:12px 0 8px;font-size:20px}
+.muted{font-size:12px;color:var(--muted)}
+#status{font-size:13px;color:var(--accent);min-height:20px;margin:8px 2px}
+.card-btn{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%;margin:7px 0;padding:11px 14px;border-radius:14px;background:var(--card)}
+.card-btn small{display:block;font-weight:400;color:var(--muted);margin-top:2px}
+article{font-size:var(--fs);line-height:var(--lh);font-family:Georgia,"Songti SC","STSong","PingFang SC",serif;white-space:pre-wrap;margin:20px 0;padding:18px 20px;border-radius:20px;background:var(--card);border:1px solid var(--border)}
+.theme-dots{display:inline-flex;gap:6px;align-items:center}
+.dot{width:24px;height:24px;border-radius:50%;padding:0;border:2px solid var(--border)}
+.badge{font-size:11px;padding:2px 8px;border-radius:10px;background:rgba(76,154,255,.18);color:var(--accent)}
+.hidden{display:none!important}
 </style>
+<body><div class="wrap">
 <section id="home">
-<h2>在线书源</h2>
-<select aria-label="当前书源" id="source"></select>
-<div class="row"><input id="key" placeholder="书名或作者" type="search"><button class="primary" id="search">搜索</button><button id="resume">继续阅读</button></div>
-<details id="manage"><summary>导入与管理书源</summary>
-<p>支持 UTF-8、公开网页 GET、CSS 和简单 JSON 路径。请仅导入可信书源，搜索词将发送给所选站点。相同网址会更新。</p>
-<textarea rows="3" id="input" placeholder="粘贴阅读书源 JSON、订阅网址或阅读导入链接"></textarea>
-<div class="row"><input type="file" id="file" accept=".json,application/json"><button id="add">导入</button></div>
-<div id="sources"></div></details>
+  <div class="glass">
+    <div class="row" style="margin-top:0;justify-content:space-between">
+      <h2 style="margin:0">在线书源 · Legado</h2>
+      <div class="tabs" style="margin:0">
+        <button id="tab-shelf" class="primary">我的书架</button>
+        <button id="tab-search">搜书</button>
+        <button id="tab-manage">书源管理</button>
+      </div>
+    </div>
+
+    <div id="pane-shelf">
+      <div class="row">
+        <button id="resume" class="primary">继续上次阅读</button>
+        <span class="muted">支持书架收藏、自动记录章节进度与跨书源换源</span>
+      </div>
+      <div id="shelf-list"></div>
+    </div>
+
+    <div id="pane-search" class="hidden">
+      <div class="row">
+        <select aria-label="当前书源" id="source" style="flex:1"></select>
+      </div>
+      <div class="row">
+        <input id="key" placeholder="输入书名或作者（支持 GET / POST 书源与聚合换源）" type="search">
+        <button class="primary" id="search">单源搜索</button>
+        <button id="search-all">全源聚合搜</button>
+      </div>
+    </div>
+
+    <div id="pane-manage" class="hidden">
+      <p class="muted" style="margin:4px 0 8px">移植自 Aminark/legado-ios：支持 Legado JSON、legado:// / yuedu:// 导入链接、订阅 URL、GET/POST、GBK/UTF-8 自动解码、CSS/XPath/JSONPath、|| 备选与 ##正则清洗##。仅向公网标准端口发起请求，禁止脚本与 Cookie 泄露。</p>
+      <textarea rows="3" id="input" placeholder="粘贴 Legado 书源 JSON、订阅网址或 legado://import/bookSource?src=..."></textarea>
+      <div class="row"><input type="file" id="file" accept=".json,application/json"><button class="primary" id="add">导入书源</button></div>
+      <div id="sources"></div>
+    </div>
+  </div>
 </section>
-<p role="status" id="status"></p><div id="nav" class="row"></div><div id="results"></div>
+<p role="status" id="status"></p>
+<div id="nav" class="row"></div>
+<div id="results"></div>
+</div>
 <script>
 'use strict';
-// Adapted from Aminark/legado-ios (GPL-3.0) RuleImportInput.parse/isDeepLink
-// and BookSourceImporter.prepare (.replace). See docs/BOOK_SOURCES.md.
+// Adapted from Aminark/legado-ios (GPL-3.0) RuleImportInput.parse/isDeepLink,
+// BookSourceImporter.prepare, and Legado rule combinators (##regex##replace, ||, &&, XPath, POST, GBK).
+// See docs/BOOK_SOURCES.md and THIRD_PARTY_LICENSES/.
 function importInput(value,nested=false){
   value=value.trim();
   if(/^[{[]/.test(value))return JSON.parse(value);
@@ -52,62 +101,141 @@ function mergeSources(existing,items){
       if(!/^https?:$/.test(url.protocol)||url.username||url.password||!s.bookSourceName||!s.searchUrl||
         !s.ruleSearch?.bookList||!s.ruleSearch.name||!s.ruleSearch.bookUrl||!s.ruleToc?.chapterList||
         !s.ruleToc.chapterName||!s.ruleToc.chapterUrl||!s.ruleContent?.content||s.loginUrl||s.jsLib||
-        /@js:|<js>|javascript:|,\s*\{["']method|##/i.test(JSON.stringify([s.searchUrl,s.ruleSearch,s.ruleBookInfo,s.ruleToc,s.ruleContent])))throw Error();
+        /@js:|<js>|javascript:/i.test(JSON.stringify([s.searchUrl,s.ruleSearch,s.ruleBookInfo,s.ruleToc,s.ruleContent])))throw Error();
       merged.set(s.bookSourceUrl,s);accepted++;
     }catch{skipped++}
   }
-  if(!accepted)throw Error('无可用书源。请检查搜索、目录、正文规则。暂不支持 JS、登录、POST 和正则替换。');
+  if(!accepted)throw Error('无可用书源。请检查搜索、目录、正文规则（暂不支持 @js / <js> 脚本与登录态）。');
   return {sources:[...merged.values()],accepted,skipped};
 }
 function link(value,base,source){
   if(!value)throw Error('缺少链接');
-  const url=new URL(value,base);
-  if(url.origin!==new URL(source.bookSourceUrl).origin||url.username||url.password)throw Error('已阻止跨站书源链接');
+  const clean=String(value).trim();
+  const url=new URL(clean,base);
+  if(!/^https?:$/.test(url.protocol)||url.origin!==new URL(source.bookSourceUrl).origin||url.username||url.password)
+    throw Error('已阻止跨站书源链接');
   return url.href;
 }
-function queryURL(s,key,page){
-  const path=s.searchUrl.replace(/\{\{key\}\}|searchKey/g,()=>encodeURIComponent(key)).replace(/\{\{page\}\}|searchPage/g,()=>String(page));
-  if(path.includes('{{')||/,\s*\{/.test(path))throw Error('暂不支持动态请求规则');
-  return link(path,s.bookSourceUrl,s);
+function parseRequestSpec(raw,source,key='',page=1){
+  const comma=raw.indexOf(',{');
+  let urlTpl=raw,opts={};
+  if(comma>0&&raw.trim().endsWith('}')){
+    urlTpl=raw.slice(0,comma).trim();
+    opts=JSON.parse(raw.slice(comma+1));
+  }
+  const fill=str=>String(str||'').replace(/\{\{key\}\}|searchKey/g,()=>encodeURIComponent(key)).replace(/\{\{page\}\}|searchPage/g,()=>String(page));
+  const targetUrl=fill(urlTpl);
+  if(targetUrl.includes('{{'))throw Error('暂不支持复杂模板表达式');
+  const method=(opts.method||'GET').toUpperCase();
+  if(method!=='GET'&&method!=='POST')throw Error('仅支持 GET / POST 书源请求');
+  const body=method==='POST'?fill(opts.body||''):'';
+  return {url:link(targetUrl,source.bookSourceUrl,source),method,body,headers:opts.headers||{},charset:opts.charset||''};
 }
-function values(root,rule){
-  if(!rule||!root)return [];
+function queryURL(s,key,page){
+  return parseRequestSpec(s.searchUrl,s,key,page).url;
+}
+function splitRegexRule(rule){
+  const parts=String(rule||'').split('##');
+  return {expr:parts[0].trim(),pattern:parts[1]||'',replace:parts[2]||'',onlyFirst:parts.length>3};
+}
+function applyRegexCleanup(text,spec){
+  if(!spec.pattern)return text;
+  try{
+    const rx=new RegExp(spec.pattern,spec.onlyFirst?'':'g');
+    return String(text).replace(rx,spec.replace);
+  }catch{return text}
+}
+function evalSingleRule(root,rawExpr){
+  const expr=rawExpr.trim();
+  if(!expr||!root)return [];
   if(!root.querySelectorAll){
-    const parts=rule.replace(/^@json:/i,'').replace(/^\$\.?/,'').replace(/\[(\d+|\*)\]/g,'.$1').split('.').filter(Boolean);
+    const parts=expr.replace(/^@json:/i,'').replace(/^\$\.?/,'').replace(/\[(\d+|\*)\]/g,'.$1').split('.').filter(Boolean);
     let nodes=[root];
     for(const part of parts)nodes=nodes.flatMap(n=>part==='*'?(Array.isArray(n)?n:[]):(n!=null&&Object.hasOwn(n,part)?[n[part]]:[]));
     return nodes.flat();
   }
+  if(/^(@xpath:|\/\/)/i.test(expr)&&typeof XPathResult!=='undefined'){
+    const xp=expr.replace(/^@xpath:/i,'');
+    const doc=root.ownerDocument||root;
+    const snap=doc.evaluate(xp,root,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null);
+    const out=[];
+    for(let i=0;i<snap.snapshotLength;i++)out.push(snap.snapshotItem(i));
+    return out;
+  }
   let nodes=[root];
-  for(let part of rule.replace(/^@css:/i,'').split('@').filter(Boolean)){
+  for(let part of expr.replace(/^@css:/i,'').split('@').filter(Boolean)){
     if(part==='text'||part==='textNodes'||part==='ownText'||part==='html'){
       return nodes.map(n=>{
-        if(part==='textNodes'||part==='ownText')return Array.from(n.childNodes).filter(x=>x.nodeType===3).map(x=>x.textContent.trim()).join('\n');
+        if(part==='textNodes'||part==='ownText')return Array.from(n.childNodes||[]).filter(x=>x.nodeType===3).map(x=>x.textContent.trim()).filter(Boolean).join('\n');
         const c=n.cloneNode(true);
-        c.querySelectorAll('script,style,noscript,iframe').forEach(x=>x.remove());
-        c.querySelectorAll('br,p,div').forEach(x=>x.after('\n'));
+        c.querySelectorAll?.('script,style,noscript,iframe').forEach(x=>x.remove());
+        c.querySelectorAll?.('br,p,div').forEach(x=>x.after('\n'));
         return c.textContent.trim();
       });
     }
-    if(/^(href|src|title|content|data-[\w-]+)$/.test(part))return nodes.map(n=>n.getAttribute(part)||'');
+    if(/^(href|src|title|content|data-[\w-]+)$/.test(part))return nodes.map(n=>n.getAttribute?.(part)||'');
     const legacy=part.match(/^(class|tag|id)\.([-\w]+)(?:\.(-?\d+))?$/);
     if(legacy)part=({class:'.',tag:'',id:'#'})[legacy[1]]+legacy[2];
     nodes=nodes.flatMap(n=>{
+      if(!n.querySelectorAll)return [];
       const a=Array.from(n.querySelectorAll(part));
       return legacy?.[3]?[a.at(Number(legacy[3]))].filter(Boolean):a;
     });
   }
   return nodes;
 }
-function field(root,rule){return values(root,rule).map(v=>v?.textContent??v).join('\n').trim()}
+function values(root,rule){
+  if(!rule||!root)return [];
+  if(rule.includes('||')){
+    for(const alt of rule.split('||')){
+      const hit=values(root,alt);
+      if(hit.length)return hit;
+    }
+    return [];
+  }
+  if(rule.includes('&&')){
+    return rule.split('&&').flatMap(seg=>values(root,seg));
+  }
+  const spec=splitRegexRule(rule);
+  const raw=evalSingleRule(root,spec.expr);
+  if(!spec.pattern)return raw;
+  return raw.map(v=>applyRegexCleanup(v?.textContent??v,spec));
+}
+function field(root,rule){
+  if(!rule||!root)return '';
+  return values(root,rule).map(v=>v?.textContent??v).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+function decodePayload(data){
+  if(data.b64&&typeof TextDecoder!=='undefined'&&typeof atob==='function'){
+    try{
+      const bin=atob(data.b64),bytes=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+      return new TextDecoder(data.charset||'gb18030',{fatal:false}).decode(bytes);
+    }catch{}
+  }
+  return data.text||'';
+}
 const el=id=>document.getElementById(id),token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
-let state={},busy=false;
+let state={sources:[],shelf:[],prefs:{theme:'dark',fs:19,lh:1.95}},busy=false,activeTab='shelf';
 const message=t=>el('status').textContent=t;
+function applyPrefs(){
+  const p=state.prefs||{};
+  document.body.className=p.theme&&p.theme!=='dark'?'t-'+p.theme:'';
+  document.documentElement.style.setProperty('--fs',(p.fs||19)+'px');
+  document.documentElement.style.setProperty('--lh',String(p.lh||1.95));
+}
 function node(parent,tag,text,action){
   const n=document.createElement(tag);n.textContent=text;
   if(action)n.onclick=()=>run(action);
   parent.append(n);return n;
+}
+function switchTab(tab){
+  activeTab=tab;
+  ['shelf','search','manage'].forEach(t=>{
+    el('pane-'+t).classList.toggle('hidden',t!==tab);
+    el('tab-'+t).className=t===tab?'primary':'';
+  });
 }
 async function run(action){
   if(busy)return;
@@ -121,94 +249,191 @@ async function api(path,body){
   if(!response.ok)throw Error((path==='fetch'?'书源请求失败，请检查网址和站点可用性':'本地书源读写失败')+' ('+response.status+')');
   return response.json();
 }
-async function save(next){state=await api('library',next)}
+async function save(next){state=await api('library',next);applyPrefs();}
 function draw(selected=el('source').value){
-  el('source').replaceChildren();el('sources').replaceChildren();
+  state.sources=state.sources||[];state.shelf=state.shelf||[];
+  el('source').replaceChildren();el('sources').replaceChildren();el('shelf-list').replaceChildren();
   for(const s of state.sources){
     const id=s.bookSourceUrl;
     if(s.enabled!==false)el('source').add(new Option(s.bookSourceName+' · '+new URL(id).host,id,false,id===selected));
     const row=node(el('sources'),'div','');row.className='row';
-    node(row,'span',s.bookSourceName+' · '+new URL(id).host);
+    const lbl=node(row,'span',s.bookSourceName+' · '+new URL(id).host);lbl.style.flex='1';
     node(row,'button',s.enabled===false?'启用':'停用',async()=>{
-      await save({...state,sources:state.sources.map(x=>x===s?{...x,enabled:x.enabled===false}:x)});draw();reset(true);
+      await save({...state,sources:state.sources.map(x=>x===s?{...x,enabled:x.enabled===false}:x)});draw();
     });
     node(row,'button','删除',async()=>{
-      await save({...state,sources:state.sources.filter(x=>x!==s),last:state.last?.source===id?null:state.last});draw();reset(true);
+      await save({...state,sources:state.sources.filter(x=>x!==s),last:state.last?.source===id?null:state.last});draw();
     });
   }
+  if(!state.shelf.length){
+    node(el('shelf-list'),'p','书架空空如也 — 切换到「书源管理」导入 Legado 书源后即可搜书并加入书架。').className='muted';
+  }else{
+    for(const b of state.shelf){
+      const src=state.sources.find(x=>x.bookSourceUrl===b.source&&x.enabled!==false);
+      const btn=document.createElement('button');btn.className='card-btn';
+      const info=document.createElement('div');
+      info.innerHTML='<strong></strong><small></small>';
+      info.querySelector('strong').textContent=b.name;
+      info.querySelector('small').textContent=(b.author?b.author+' · ':'')+(b.chapterTitle||'从第一章开始')+' · '+(src?src.bookSourceName:'书源已停用');
+      btn.append(info);
+      const rm=document.createElement('span');rm.className='badge';rm.textContent='阅读';
+      btn.append(rm);
+      btn.onclick=()=>run(()=>src?toc(src,b):Promise.reject(Error('该书源已停用或删除')));
+      el('shelf-list').append(btn);
+    }
+  }
   el('search').disabled=!el('source').value;
+  el('search-all').disabled=!el('source').options.length;
   el('resume').disabled=!state.sources.some(x=>x.enabled!==false&&x.bookSourceUrl===state.last?.source);
-  if(!el('source').value)el('manage').open=true;
+  if(!state.sources.length)switchTab('manage');
 }
 function reset(home){
-  el('home').hidden=!home;
+  el('home').classList.toggle('hidden',!home);
   el('nav').replaceChildren();el('results').replaceChildren();window.scrollTo(0,0);
 }
-async function read(url){
-  const data=await api('fetch',{url});
-  const body=data.text.trim();
+async function readSpec(spec){
+  const data=await api('fetch',spec);
+  const body=decodePayload(data).trim();
   return {url:data.url,doc:/^[{[]/.test(body)?JSON.parse(body):new DOMParser().parseFromString(body,'text/html')};
 }
+async function read(url,charset=''){return readSpec({url,method:'GET',charset})}
 async function search(s,key,page=1){
   if(!key)throw Error('请先输入书名');
-  const r=s.ruleSearch,{doc,url}=await read(queryURL(s,key,page));
+  const r=s.ruleSearch,spec=parseRequestSpec(s.searchUrl,s,key,page);
+  const {doc,url}=await readSpec(spec);
   const items=values(doc,r.bookList);
-  reset(true);el('manage').open=false;
+  reset(true);switchTab('search');
   if(!items.length)message('没有匹配结果，请检查关键词或搜索规则');
   if(page>1)node(el('nav'),'button','上一页',()=>search(s,key,page-1));
   if(items.length&&/page/i.test(s.searchUrl))node(el('nav'),'button','下一页',()=>search(s,key,page+1));
   for(const row of items.slice(0,150)){
-    const name=field(row,r.name),author=field(row,r.author);
-    if(name)node(el('results'),'button',[name,author].filter(Boolean).join(' · '),()=>toc(s,{source:s.bookSourceUrl,name,url:link(field(row,r.bookUrl),url,s),key,page}));
+    const name=field(row,r.name),author=field(row,r.author),intro=field(row,r.intro);
+    if(!name)continue;
+    const btn=document.createElement('button');btn.className='card-btn';
+    const d=document.createElement('div');
+    const st=document.createElement('strong');st.textContent=name;
+    const sm=document.createElement('small');sm.textContent=[author,s.bookSourceName,intro?.slice(0,50)].filter(Boolean).join(' · ');
+    d.append(st,sm);btn.append(d);
+    btn.onclick=()=>run(()=>toc(s,{source:s.bookSourceUrl,name,author,url:link(field(row,r.bookUrl),url,s),key,page}));
+    el('results').append(btn);
   }
+}
+async function searchAll(key){
+  if(!key)throw Error('请先输入书名');
+  const active=state.sources.filter(s=>s.enabled!==false).slice(0,12);
+  reset(true);switchTab('search');
+  let hits=0;
+  for(const s of active){
+    try{
+      const r=s.ruleSearch,{doc,url}=await readSpec(parseRequestSpec(s.searchUrl,s,key,1));
+      for(const row of values(doc,r.bookList).slice(0,12)){
+        const name=field(row,r.name),author=field(row,r.author);
+        if(!name)continue;hits++;
+        const btn=document.createElement('button');btn.className='card-btn';
+        const d=document.createElement('div');
+        const st=document.createElement('strong');st.textContent=name;
+        const sm=document.createElement('small');sm.textContent=[author,s.bookSourceName].filter(Boolean).join(' · ');
+        d.append(st,sm);btn.append(d);
+        btn.onclick=()=>run(()=>toc(s,{source:s.bookSourceUrl,name,author,url:link(field(row,r.bookUrl),url,s),key,page:1}));
+        el('results').append(btn);
+      }
+    }catch{}
+  }
+  message(hits?'全源聚合找到 '+hits+' 条结果':'所有已启用书源均无匹配结果');
 }
 async function toc(s,book){
   let data=await read(link(book.url,s.bookSourceUrl,s));
-  if(s.ruleBookInfo?.tocUrl)data=await read(link(field(data.doc,s.ruleBookInfo.tocUrl),data.url,s));
+  if(s.ruleBookInfo?.tocUrl){
+    const tocHref=field(data.doc,s.ruleBookInfo.tocUrl);
+    if(tocHref)data=await read(link(tocHref,data.url,s));
+  }
   const rule=s.ruleToc,rows=values(data.doc,rule.chapterList.replace(/^-/,''));
   if(!rows.length)throw Error('目录为空，请检查目录规则');
   if(rule.chapterList.startsWith('-'))rows.reverse();
-  const chapters=rows.map(x=>({name:field(x,rule.chapterName),path:field(x,rule.chapterUrl)}));
-  const back=()=>{reset(true);draw(s.bookSourceUrl);el('key').value=book.key;return search(s,book.key,book.page)};
+  const chapters=rows.map(x=>({name:field(x,rule.chapterName),path:field(x,rule.chapterUrl)})).filter(c=>c.name&&c.path);
+  const back=()=>{reset(true);draw(s.bookSourceUrl);};
+  const inShelf=()=>state.shelf.some(x=>x.url===book.url&&x.source===book.source);
+  async function toggleShelf(curChapter){
+    const next=inShelf()
+      ?state.shelf.filter(x=>!(x.url===book.url&&x.source===book.source))
+      :[{...book,chapterTitle:curChapter?.name||'',path:curChapter?.path||book.path||''},...state.shelf];
+    await save({...state,shelf:next});
+    message(inShelf()?'已加入书架':'已移出书架');
+  }
   function list(index=0){
     reset(false);
-    node(el('nav'),'button','← 书源',back);
+    node(el('nav'),'button','← 返回书架',back);
     node(el('nav'),'strong',book.name+' · '+chapters.length+' 章');
+    node(el('nav'),'button',inShelf()?'移出书架':'+ 加入书架',async()=>{await toggleShelf(chapters[index]);list(index);});
+    node(el('nav'),'button','换源搜索',()=>{el('key').value=book.name;return searchAll(book.name);});
     const offset=Math.floor(index/150)*150;
     if(offset)node(el('nav'),'button','前 150 章',()=>list(offset-150));
     if(offset+150<chapters.length)node(el('nav'),'button','后 150 章',()=>list(offset+150));
-    chapters.slice(offset,offset+150).forEach((c,j)=>node(el('results'),'button',c.name,()=>chapter(offset+j)));
+    chapters.slice(offset,offset+150).forEach((c,j)=>{
+      const b=node(el('results'),'button',c.name,()=>chapter(offset+j));b.className='card-btn';
+    });
   }
   async function chapter(index){
-    const c=chapters[index],url=link(c.path,data.url,s);
-    const result=await read(url),content=field(result.doc,s.ruleContent.content);
+    const c=chapters[index];
+    let curUrl=link(c.path,data.url,s),parts=[],seen=new Set();
+    for(let p=0;p<6&&!seen.has(curUrl);p++){
+      seen.add(curUrl);
+      const res=await read(curUrl);
+      const chunk=field(res.doc,s.ruleContent.content);
+      if(chunk)parts.push(chunk);
+      const nextHref=s.ruleContent.nextContentUrl?field(res.doc,s.ruleContent.nextContentUrl):'';
+      if(!nextHref)break;
+      try{curUrl=link(nextHref,res.url,s);}catch{break}
+    }
+    const content=parts.join('\n\n').trim();
     if(!content)throw Error('正文为空，请检查正文规则');
-    await save({...state,last:{...book,index,path:c.path}});
+    const updatedBook={...book,index,path:c.path,chapterTitle:c.name};
+    const nextShelf=state.shelf.map(x=>x.url===book.url&&x.source===book.source?updatedBook:x);
+    await save({...state,shelf:nextShelf,last:updatedBook});
     reset(false);
     const controls=parent=>{
+      node(parent,'button','← 书架',back);
       node(parent,'button','目录',()=>list(index));
       if(index>0)node(parent,'button','上一章',()=>chapter(index-1));
       if(index+1<chapters.length)node(parent,'button','下一章',()=>chapter(index+1));
+      node(parent,'button',inShelf()?'已在书架':'+ 书架',()=>toggleShelf(c));
+      node(parent,'button','A-',async()=>{await save({...state,prefs:{...(state.prefs||{}),fs:Math.max(14,(state.prefs?.fs||19)-2)}});});
+      node(parent,'button','A+',async()=>{await save({...state,prefs:{...(state.prefs||{}),fs:Math.min(30,(state.prefs?.fs||19)+2)}});});
+      const dots=document.createElement('span');dots.className='theme-dots';
+      [['dark','#111319'],['light','#fafafa'],['sepia','#f5eedc'],['sage','#e5efe6'],['oled','#000']].forEach(([t,bg])=>{
+        const d=document.createElement('button');d.className='dot';d.style.background=bg;d.title=t;
+        d.onclick=()=>run(()=>save({...state,prefs:{...(state.prefs||{}),theme:t}}));
+        dots.append(d);
+      });
+      parent.append(dots);
     };
     controls(el('nav'));
     node(el('results'),'h2',c.name);node(el('results'),'article',content);
     const footer=node(el('results'),'div','');footer.className='row';controls(footer);
+    window.onkeydown=e=>{
+      if(e.key==='ArrowLeft'&&index>0)run(()=>chapter(index-1));
+      else if(e.key==='ArrowRight'&&index+1<chapters.length)run(()=>chapter(index+1));
+    };
   }
   const index=chapters.findIndex(c=>c.path===book.path);
   if(index>=0)await chapter(index);else list();
 }
+el('tab-shelf').onclick=()=>{switchTab('shelf');draw();};
+el('tab-search').onclick=()=>switchTab('search');
+el('tab-manage').onclick=()=>switchTab('manage');
 el('add').onclick=()=>run(async()=>{
   const file=el('file').files[0];
   if(file?.size>4194304)throw Error('请使用 4 MB 内的书源文件');
   let input=importInput(file?await file.text():el('input').value);
-  if(typeof input==='string')input=JSON.parse((await api('fetch',{url:input})).text.trim());
+  if(typeof input==='string')input=JSON.parse(decodePayload(await api('fetch',{url:input,method:'GET'})).trim());
   const {sources,accepted,skipped}=mergeSources(state.sources,input);
-  await save({...state,sources});el('input').value='';el('file').value='';draw();reset(true);
-  message('已接收 '+accepted+' 条，跳过 '+skipped+' 条不完整或不支持的规则。共 '+sources.length+' 个书源。');
+  await save({...state,sources});el('input').value='';el('file').value='';draw();switchTab('search');
+  message('已接收 '+accepted+' 条，跳过 '+skipped+' 条不支持规则。共 '+sources.length+' 个书源。');
 });
-el('source').onchange=()=>reset(true);
+el('source').onchange=()=>el('results').replaceChildren();
 el('search').onclick=()=>run(()=>search(state.sources.find(s=>s.bookSourceUrl===el('source').value),el('key').value.trim()));
+el('search-all').onclick=()=>run(()=>searchAll(el('key').value.trim()));
 el('key').onkeydown=e=>{if(e.key==='Enter')el('search').click()};
 el('resume').onclick=()=>run(()=>toc(state.sources.find(s=>s.bookSourceUrl===state.last.source),state.last));
-run(async()=>{state={sources:[],...await api('library')};draw(state.last?.source)});
-</script></html>
+run(async()=>{state={sources:[],shelf:[],prefs:{theme:'dark',fs:19,lh:1.95},...await api('library')};applyPrefs();draw(state.last?.source)});
+</script></body></html>

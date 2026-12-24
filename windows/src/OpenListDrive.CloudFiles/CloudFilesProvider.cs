@@ -258,6 +258,12 @@ public sealed class CloudFilesProvider : IDisposable
                             // User chose "始终在此设备上保留" on an unpopulated cloud folder -> populate & hydrate recursively!
                             SchedulePinnedFolderHydration(config, fullPath);
                         }
+                        else if (isUnpinned && !isPinned && isPlaceholder && !isPartial && !isCloudOnlyAttr)
+                        {
+                            // User chose "释放空间" on a folder -> dehydrate all hydrated in-sync files inside without triggering FETCH_PLACEHOLDERS!
+                            ScheduleUnpinnedFolderDehydration(config, fullPath);
+                            queue.Enqueue(fullPath);
+                        }
                         else if (!isPartial && !isCloudOnlyAttr)
                         {
                             // Already locally populated cloud folder -> safe to scan inside WITHOUT triggering FETCH_PLACEHOLDERS!
@@ -332,6 +338,11 @@ public sealed class CloudFilesProvider : IDisposable
             if (isPinned && isPlaceholder)
             {
                 SchedulePinnedFolderHydration(config, fullLocalPath);
+                return;
+            }
+            if (isUnpinned && !isPinned && isPlaceholder)
+            {
+                ScheduleUnpinnedFolderDehydration(config, fullLocalPath);
                 return;
             }
             if (!isPlaceholder)
@@ -533,6 +544,74 @@ public sealed class CloudFilesProvider : IDisposable
         });
     }
 
+    private void ScheduleUnpinnedFolderDehydration(CloudSyncRootConfig config, string folderLocalPath)
+    {
+        var key = "DEHYDRATE_DIR::" + folderLocalPath;
+        if (!_inFlightDehydrations.TryAdd(key, 1)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var stack = new Stack<string>();
+                stack.Push(folderLocalPath);
+                int visited = 0;
+                while (stack.Count > 0 && visited < 2000)
+                {
+                    var dir = stack.Pop();
+                    visited++;
+                    var handle = CfApiNative.FindFirstFileW(dir.TrimEnd('\\') + @"\*", out var data);
+                    if (handle == CfApiNative.INVALID_HANDLE_VALUE) continue;
+                    var childDirs = new List<string>();
+                    var childFiles = new List<string>();
+                    try
+                    {
+                        do
+                        {
+                            var name = data.cFileName;
+                            if (string.IsNullOrEmpty(name) || name == "." || name == "..") continue;
+                            var full = Path.Combine(dir, name);
+                            var attrs = data.dwFileAttributes;
+                            var isDir = (attrs & CfApiNative.FILE_ATTRIBUTE_DIRECTORY) != 0;
+                            var isCloudOnly = (attrs & (CfApiNative.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | CfApiNative.FILE_ATTRIBUTE_RECALL_ON_OPEN | CfApiNative.FILE_ATTRIBUTE_OFFLINE)) != 0;
+                            var state = CfApiNative.GetPlaceholderStateSafe(attrs, data.dwReserved0);
+                            var isPlaceholder = (state & CfApiNative.CF_PLACEHOLDER_STATE.PLACEHOLDER) != 0;
+                            var isPartial = (state & CfApiNative.CF_PLACEHOLDER_STATE.PARTIAL) != 0;
+                            var isInSync = (state & CfApiNative.CF_PLACEHOLDER_STATE.IN_SYNC) != 0;
+
+                            if (isDir)
+                            {
+                                // Only walk already-populated directories so we NEVER trigger FETCH_PLACEHOLDERS!
+                                if (isPlaceholder && !isPartial && !isCloudOnly)
+                                    childDirs.Add(full);
+                            }
+                            else if (isPlaceholder && isInSync && !isPartial && !isCloudOnly && (attrs & CfApiNative.FILE_ATTRIBUTE_PINNED) == 0)
+                            {
+                                childFiles.Add(full);
+                            }
+                        }
+                        while (CfApiNative.FindNextFileW(handle, out data));
+                    }
+                    finally { CfApiNative.FindClose(handle); }
+
+                    foreach (var sub in childDirs) stack.Push(sub);
+                    foreach (var file in childFiles)
+                    {
+                        try { await ReleaseFileAsync(config, file, explicitRequest: true); }
+                        catch (Exception ex)
+                        {
+                            DiagnosticLogger.Shared.Warn("CloudFiles", $"文件夹释放空间跳过 {Path.GetFileName(file)}: {ex.Message}");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLogger.Shared.Warn("CloudFiles", $"文件夹释放空间异常 '{folderLocalPath}': {ex.Message}");
+            }
+            finally { _inFlightDehydrations.TryRemove(key, out _); }
+        });
+    }
+
     private async Task ReleaseFileAsync(CloudSyncRootConfig config, string path, bool explicitRequest)
     {
         var relative = Path.GetRelativePath(config.LocalRootPath, path);
@@ -607,12 +686,18 @@ public sealed class CloudFilesProvider : IDisposable
         if (hr != CfApiNative.S_OK) Marshal.ThrowExceptionForHR(hr);
     }
 
-    public async Task FreeLocalSpaceSafelyAsync(string localFilePath)
+    public async Task FreeLocalSpaceSafelyAsync(string localPath)
     {
-        var path = Path.GetFullPath(localFilePath);
+        var path = Path.GetFullPath(localPath);
         var config = _connections.Values.Select(c => c.Config)
-            .Where(c => path.StartsWith(Path.GetFullPath(c.LocalRootPath).TrimEnd('\\') + @"\", StringComparison.OrdinalIgnoreCase))
-            .MaxBy(c => c.LocalRootPath.Length) ?? throw new InvalidOperationException("文件不在已连接的同步根内");
+            .Where(c => path.Equals(Path.GetFullPath(c.LocalRootPath), StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(Path.GetFullPath(c.LocalRootPath).TrimEnd('\\') + @"\", StringComparison.OrdinalIgnoreCase))
+            .MaxBy(c => c.LocalRootPath.Length) ?? throw new InvalidOperationException("路径不在已连接的同步根内");
+        if (Directory.Exists(path))
+        {
+            ScheduleUnpinnedFolderDehydration(config, path);
+            return;
+        }
         if (!_inFlightDehydrations.TryAdd(path, 1))
             throw new InvalidOperationException("该文件正在处理释放请求");
         try { await Task.Run(() => ReleaseFileAsync(config, path, true)); }

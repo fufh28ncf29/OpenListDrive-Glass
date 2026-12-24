@@ -26,7 +26,7 @@ public sealed partial class BooksPage : Page
     private RemoteFileItem? _activeBook;
     private bool _webViewInitialized;
     private Guid? _readerSite;
-    public bool PreviewOnly { get; init; }
+    public bool PreviewOnly { get; set; }
     public Action? ReturnToFiles { get; set; }
     public static bool SupportsInline(string name) => Path.GetExtension(name).ToLowerInvariant() is
         ".pdf" or ".epub" or ".txt" or ".md" or ".markdown" or ".mobi" or ".azw3" or ".fb2" or ".cbz";

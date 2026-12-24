@@ -3,7 +3,6 @@ package api
 import (
 	"crypto/sha256"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
@@ -39,4 +38,17 @@ func TestBookAccess(t *testing.T) {
 	const data = `{"sources":[],"last":{"index":4}}`
 	check("POST","/v1/book-library",key,data,200)
 	if check("GET","/v1/book-library",key,"",200) != data { t.Fatal("wrong library") }
+	check("POST","/v1/book-fetch",key,`{"url":"https://books.example/s","method":"DELETE"}`,400)
+	if !allowedBookHeader("Referer") || allowedBookHeader("Cookie") || allowedBookHeader("Authorization") {
+		t.Fatal("book header allowlist violation")
+	}
+	if got := detectBookCharset("text/html; charset=gbk", []byte("hi")); got != "gb18030" {
+		t.Fatalf("expected gb18030, got %s", got)
+	}
+	if got := detectBookCharset("text/html", []byte(`<meta charset="gb2312">`)); got != "gb18030" {
+		t.Fatalf("expected meta gb18030, got %s", got)
+	}
+	if got := detectBookCharset("text/html", []byte("正常UTF-8正文")); got != "utf-8" {
+		t.Fatalf("expected utf-8, got %s", got)
+	}
 }

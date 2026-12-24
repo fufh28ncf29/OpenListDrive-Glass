@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed books.html
@@ -50,17 +52,24 @@ var bookHTTP = &http.Client{
 	Timeout: 16 * time.Second,
 	Transport: &http.Transport{
 		MaxResponseHeaderBytes: 65536,
-		MaxIdleConns: 4, IdleConnTimeout: time.Minute,
+		MaxIdleConns:           4,
+		IdleConnTimeout:        time.Minute,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(address)
-			if err != nil { return nil, err }
+			if err != nil {
+				return nil, err
+			}
 			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-			if err != nil { return nil, err }
+			if err != nil {
+				return nil, err
+			}
 			for _, ip := range ips {
 				if publicBookIP(ip) {
-					dial := net.Dialer{Timeout: 5*time.Second}
-					conn, err := dial.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(),port))
-					if err == nil { return conn, nil }
+					dial := net.Dialer{Timeout: 5 * time.Second}
+					conn, err := dial.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+					if err == nil {
+						return conn, nil
+					}
 				}
 			}
 			return nil, errors.New("no reachable public address")
@@ -77,7 +86,43 @@ var bookHTTP = &http.Client{
 func bookURL(u *url.URL) bool {
 	return u != nil && u.Hostname() != "" && u.User == nil &&
 		((u.Scheme == "https" && (u.Port() == "" || u.Port() == "443")) ||
-		 (u.Scheme == "http" && (u.Port() == "" || u.Port() == "80")))
+			(u.Scheme == "http" && (u.Port() == "" || u.Port() == "80")))
+}
+
+func allowedBookHeader(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "user-agent", "accept", "accept-language", "referer", "content-type", "x-requested-with":
+		return true
+	default:
+		return false
+	}
+}
+
+func detectBookCharset(contentType string, raw []byte) string {
+	lowerCT := strings.ToLower(contentType)
+	for _, cs := range []string{"gb18030", "gbk", "gb2312", "big5", "utf-8"} {
+		if strings.Contains(lowerCT, cs) {
+			if cs == "gb2312" || cs == "gbk" {
+				return "gb18030"
+			}
+			return cs
+		}
+	}
+	headLen := len(raw)
+	if headLen > 2048 {
+		headLen = 2048
+	}
+	head := strings.ToLower(string(raw[:headLen]))
+	if strings.Contains(head, "charset=gb") || strings.Contains(head, `charset="gb`) {
+		return "gb18030"
+	}
+	if strings.Contains(head, "charset=big5") || strings.Contains(head, `charset="big5`) {
+		return "big5"
+	}
+	if !utf8.Valid(raw) {
+		return "gb18030"
+	}
+	return "utf-8"
 }
 
 func (s *Server) registerBooks() {
@@ -94,8 +139,8 @@ func (s *Server) registerBooks() {
 		switch r.Method {
 		case "POST":
 			var err error
-			data, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
-			if err != nil || !json.Valid(data) || len(data)==0 || data[0]!='{' {
+			data, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+			if err != nil || !json.Valid(data) || len(data) == 0 || data[0] != '{' {
 				http.Error(w, "invalid library", 400)
 				return
 			}
@@ -112,15 +157,42 @@ func (s *Server) registerBooks() {
 		_, _ = w.Write(data)
 	})
 	s.mux.HandleFunc("/v1/book-fetch", func(w http.ResponseWriter, r *http.Request) {
-		var q struct { URL string }
-		if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&q) != nil {
+		var q struct {
+			URL     string            `json:"url"`
+			Method  string            `json:"method"`
+			Body    string            `json:"body"`
+			Headers map[string]string `json:"headers"`
+			Charset string            `json:"charset"`
+		}
+		if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&q) != nil {
 			w.WriteHeader(400)
 			return
 		}
-		req, err := http.NewRequestWithContext(r.Context(), "GET", q.URL, nil)
+		method := strings.ToUpper(strings.TrimSpace(q.Method))
+		if method == "" {
+			method = http.MethodGet
+		}
+		if method != http.MethodGet && method != http.MethodPost {
+			w.WriteHeader(400)
+			return
+		}
+		var bodyReader io.Reader
+		if method == http.MethodPost {
+			bodyReader = strings.NewReader(q.Body)
+		}
+		req, err := http.NewRequestWithContext(r.Context(), method, q.URL, bodyReader)
 		if err != nil || !bookURL(req.URL) {
 			w.WriteHeader(400)
 			return
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+		}
+		for k, v := range q.Headers {
+			if allowedBookHeader(k) && len(v) <= 512 && !strings.ContainsAny(v, "\r\n") {
+				req.Header.Set(k, v)
+			}
 		}
 		resp, err := bookHTTP.Do(req)
 		if err != nil {
@@ -128,7 +200,7 @@ func (s *Server) registerBooks() {
 			return
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			w.WriteHeader(502)
 			return
 		}
@@ -137,7 +209,23 @@ func (s *Server) registerBooks() {
 			w.WriteHeader(413)
 			return
 		}
+		cs := strings.ToLower(strings.TrimSpace(q.Charset))
+		if cs == "" {
+			cs = detectBookCharset(resp.Header.Get("Content-Type"), data)
+		} else if cs == "gbk" || cs == "gb2312" {
+			cs = "gb18030"
+		}
+		out := map[string]string{
+			"url":     resp.Request.URL.String(),
+			"charset": cs,
+		}
+		if cs == "utf-8" && utf8.Valid(data) {
+			out["text"] = string(data)
+		} else {
+			out["b64"] = base64.StdEncoding.EncodeToString(data)
+			out["text"] = string(data)
+		}
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]string{"url": resp.Request.URL.String(), "text": string(data)})
+		_ = json.NewEncoder(w).Encode(out)
 	})
 }

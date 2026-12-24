@@ -588,41 +588,60 @@ public sealed class LanStashDsmClient : IDisposable
                 continue;
             }
             if (node is not JsonObject obj) continue;
-            var time = FirstNonEmpty(
-                ReadStr(obj, "time"),
-                ReadStr(obj, "created"),
-                ReadStr(obj, "timestamp"),
-                ReadStr(obj, "date"),
-                ReadStr(obj, "event_time"),
-                ReadStr(obj, "create_time"),
-                ReadStr(obj, "created_at"));
-            var level = FirstNonEmpty(
-                ReadStr(obj, "level"),
-                ReadStr(obj, "loglevel"),
-                ReadStr(obj, "severity"),
-                ReadStr(obj, "stream"),
-                ReadStr(obj, "type"),
-                "INFO");
-            var container = FirstNonEmpty(
-                ReadStr(obj, "container"),
-                ReadStr(obj, "name"),
-                ReadStr(obj, "user"),
-                ReadStr(obj, "username"),
-                fallbackContainer ?? "Docker");
-            var msg = FirstNonEmpty(
-                ReadStr(obj, "event"),
-                ReadStr(obj, "text"),
-                ReadStr(obj, "log"),
-                ReadStr(obj, "message"),
-                ReadStr(obj, "description"),
-                ReadStr(obj, "msg"),
-                ReadStr(obj, "content"),
-                ReadStr(obj, "detail"));
+            var time = FirstContainerString(obj, "time", "timestamp", "date", "event_time", "create_time", "created_at", "created") ?? "";
+            var level = ParseServiceEventLevel(FirstContainerString(obj, "level", "severity", "type", "priority", "loglevel", "stream"));
+            var container = FirstContainerString(obj, "container", "name") ??
+                ActivityText(obj, "user", "username", "owner", "account", "user_name") ?? fallbackContainer ?? "Docker";
+            var msg = ActivityText(obj, "event", "message", "description", "msg", "content", "detail", "text", "log");
             if (string.IsNullOrWhiteSpace(msg)) continue;
             list.Add(new DsmDockerLogEntry(time, level, container, msg));
         }
         return list;
     }
+
+    // Source: LanStash @8f9a15cca, DsmRepository.ContainerManager.Private.cs.
+    // Adaptations: keep malformed rows local, expose levels as text and preserve stdout/stderr.
+    private static string? FirstContainerString(JsonObject item, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (item[key] is not JsonValue value)
+            {
+                continue;
+            }
+            if (value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+            {
+                return text.Trim();
+            }
+            if (value.TryGetValue<long>(out var number))
+            {
+                return number.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+        return null;
+    }
+
+    private static string? ActivityText(JsonObject row, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (row[key] is null) continue;
+            if (row[key] is JsonValue value && value.TryGetValue<string>(out var text)) {
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            // A single malformed DSM event should not hide the remaining console lines.
+        }
+        return null;
+    }
+
+    private static string ParseServiceEventLevel(string? level) =>
+        level?.Trim().ToLowerInvariant() switch
+        {
+            "info" or "information" or "0" => "INFO",
+            "warning" or "warn" or "1" => "WARNING",
+            "error" or "err" or "2" => "ERROR",
+            _ => level ?? "INFO",
+        };
 
     public async Task<IReadOnlyList<DsmDockerImage>> ListDockerImagesAsync(CancellationToken ct = default)
     {

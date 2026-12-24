@@ -10,7 +10,7 @@ using OpenListDrive.Core.Storage;
 
 namespace OpenListDrive.App.Views;
 
-public sealed record MusicSongRowVm(RemoteFileItem File, string Title, string Artist, string Album, string FolderName)
+public sealed record MusicSongRowVm(RemoteFileItem File, string Title, string Artist, string Album, string FolderName, int? TrackNumber)
 {
     public string SizeDisplay => UiHelpers.FormatBytes(File.Size);
 }
@@ -20,13 +20,32 @@ public sealed record MusicGroupVm(string Name, string FilterKind, List<MusicSong
     public string CountText => $"{Songs.Count} 首歌曲";
 }
 
+public sealed class LyricRow(string text, string? translation, long timeMs) : System.ComponentModel.INotifyPropertyChanged
+{
+    public string Text => text;
+    public string Translation => translation ?? "";
+    public long TimeMs => timeMs;
+    public Visibility TranslationVisibility => string.IsNullOrWhiteSpace(translation) ? Visibility.Collapsed : Visibility.Visible;
+    private bool _active;
+    public double Opacity => _active ? 1.0 : 0.55;
+    public double Size => _active ? 28.0 : 19.0;
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    public void Activate(bool value)
+    {
+        _active = value;
+        PropertyChanged?.Invoke(this, new(nameof(Size)));
+        PropertyChanged?.Invoke(this, new(nameof(Opacity)));
+    }
+}
+
 public sealed partial class MusicPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
     private readonly AudioPlaybackService _audio = AudioPlaybackService.Shared;
     private List<MusicSongRowVm> _allSongs = new();
     private string _activeTab = "immersive";
-    private int _lastRenderedLyricCount = -1;
+    private object? _lastLyrics;
+    private LyricRow[] _rows = [];
     private int _lastActiveLyricIdx = -2;
     private byte[]? _lastCoverBytes;
     private DispatcherTimer? _progressTimer;
@@ -106,7 +125,7 @@ public sealed partial class MusicPage : Page
                     var artist = !string.IsNullOrWhiteSpace(tag?.Artist) ? tag.Artist : (guessedParts.Length == 2 ? guessedParts[0] : "未知歌手");
                     var album = !string.IsNullOrWhiteSpace(tag?.Album) ? tag.Album : (OpenListPath.Parent(f.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "默认专辑");
                     var folder = OpenListPath.Parent(f.Path);
-                    return new MusicSongRowVm(f, title, artist, album, folder);
+                    return new MusicSongRowVm(f, title, artist, album, folder, tag?.TrackNum);
                 }).ToList();
                 return (scList, list);
             });
@@ -193,7 +212,12 @@ public sealed partial class MusicPage : Page
         }
         else if (_activeTab == "albums")
         {
-            MusicGroupsGrid.ItemsSource = filtered.GroupBy(s => s.Album).Select(g => new MusicGroupVm(g.Key, "album", g.ToList())).OrderByDescending(g => g.Songs.Count).ToList();
+            MusicGroupsGrid.ItemsSource = filtered
+                .GroupBy(s => (s.Album, s.FolderName))
+                .Select(g => new MusicGroupVm(g.Key.Album, "album",
+                    g.OrderBy(song => song.TrackNumber ?? int.MaxValue)
+                     .ThenBy(song => song.File.Name, MetadataDatabase.LibraryOrder).ToList()))
+                .OrderBy(g => g.Name, MetadataDatabase.LibraryOrder).ToList();
         }
         else if (_activeTab == "artists")
         {
@@ -262,70 +286,33 @@ public sealed partial class MusicPage : Page
 
         var lyrics = _audio.Lyrics;
         var activeIdx = _audio.ActiveLyricIndex;
-        if (lyrics.Count != _lastRenderedLyricCount || activeIdx != _lastActiveLyricIdx)
+        if (!ReferenceEquals(lyrics, _lastLyrics))
         {
-            _lastRenderedLyricCount = lyrics.Count;
-            _lastActiveLyricIdx = activeIdx;
-            ImmersiveLyricsPanel.Children.Clear();
-            if (lyrics.Count == 0)
-            {
-                ImmersiveLyricsPanel.Children.Add(new TextBlock
-                {
-                    Text = "正在匹配同步歌词（本地 .lrc / LRCLIB）…",
-                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(140, 255, 255, 255)),
-                    FontSize = 18
-                });
-            }
-            else
-            {
-                Button? activeBtn = null;
-                for (int i = 0; i < lyrics.Count; i++)
-                {
-                    var line = lyrics[i];
-                    bool active = i == activeIdx;
-                    var stack = new StackPanel { Spacing = 3 };
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = line.Text,
-                        TextWrapping = TextWrapping.Wrap,
-                        FontSize = active ? 28 : 19,
-                        FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold,
-                        Foreground = new SolidColorBrush(active ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(118, 255, 255, 255))
-                    });
-                    if (!string.IsNullOrWhiteSpace(line.Translation))
-                    {
-                        stack.Children.Add(new TextBlock
-                        {
-                            Text = line.Translation,
-                            TextWrapping = TextWrapping.Wrap,
-                            FontSize = active ? 17 : 13,
-                            Foreground = new SolidColorBrush(active ? Windows.UI.Color.FromArgb(215, 210, 232, 255) : Windows.UI.Color.FromArgb(85, 255, 255, 255))
-                        });
-                    }
-                    var btn = new Button
-                    {
-                        Content = stack,
-                        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                        BorderThickness = new Thickness(0),
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        HorizontalContentAlignment = HorizontalAlignment.Left,
-                        Padding = new Thickness(6, 4, 6, 4),
-                        Tag = line.TimeMs
-                    };
-                    btn.Click += (s, _) => { if ((s as Button)?.Tag is long ms) _audio.Seek(TimeSpan.FromMilliseconds(ms)); };
-                    ImmersiveLyricsPanel.Children.Add(btn);
-                    if (active) activeBtn = btn;
-                }
-                if (activeBtn is not null)
-                {
-                    try
-                    {
-                        activeBtn.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.42 });
-                    }
-                    catch { }
-                }
-            }
+            _lastLyrics = lyrics;
+            _rows = lyrics.Select(l => new LyricRow(l.Text, l.Translation, l.TimeMs)).ToArray();
+            LyricsList.ItemsSource = _rows;
+            LyricsEmpty.Visibility = _rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            _lastActiveLyricIdx = -2;
         }
+        if (activeIdx == _lastActiveLyricIdx) return;
+        if (_lastActiveLyricIdx >= 0 && _lastActiveLyricIdx < _rows.Length)
+            _rows[_lastActiveLyricIdx].Activate(false);
+        _lastActiveLyricIdx = activeIdx;
+        if (activeIdx < 0 || activeIdx >= _rows.Length) return;
+        var current = _rows[activeIdx];
+        current.Activate(true);
+        if (LyricsList.ContainerFromItem(current) is null) LyricsList.ScrollIntoView(current);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (activeIdx == _lastActiveLyricIdx && ReferenceEquals(lyrics, _lastLyrics)
+                && LyricsList.ContainerFromItem(current) is FrameworkElement row)
+                row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.42 });
+        });
+    }
+
+    private void Lyric_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is LyricRow row) _audio.Seek(TimeSpan.FromMilliseconds(row.TimeMs));
     }
 
     private void TrackProgressSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)

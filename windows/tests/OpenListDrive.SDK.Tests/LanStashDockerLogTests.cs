@@ -40,4 +40,17 @@ public sealed class LanStashDockerLogTests
         Assert.Equal("openlist", stdout[0].Container);
         Assert.Equal("Server listening on :5244", stdout[0].Message);
     }
+
+    [Fact]
+    public void PreservesConsoleAndMapsLanStashActivityAliases()
+    {
+        var json = JsonNode.Parse("""
+            {"logs":[{"event":{}},{"event":"","message":"backup", "priority":2, "user_name":"alex", "time":1710000000},
+            {"text":"ready","stream":"stdout"}]}
+            """)!.AsObject();
+        var rows = LanStashDsmClient.ParseDockerLogs(json, "db");
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(new DsmDockerLogEntry("1710000000", "ERROR", "alex", "backup"), rows[0]);
+        Assert.Equal(new DsmDockerLogEntry("", "stdout", "db", "ready"), rows[1]);
+    }
 }

@@ -172,7 +172,9 @@ public sealed class LocalMediaStreamProxy : IDisposable
         {
             using var handler = new HttpClientHandler
             {
-                AllowAutoRedirect = true,
+                // Never forward a DSM session cookie or token to a Location supplied by the upstream.
+                AllowAutoRedirect = false,
+                UseCookies = false,
                 ServerCertificateCustomValidationCallback = spec.AllowInsecureTls
                     ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
                     : null
@@ -188,6 +190,11 @@ public sealed class LocalMediaStreamProxy : IDisposable
                 req.Headers.TryAddWithoutValidation("Range", rangeHeader);
 
             using var upstream = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)upstream.StatusCode is >= 300 and < 400)
+            {
+                ctx.Response.StatusCode = 502;
+                return;
+            }
             ctx.Response.StatusCode = (int)upstream.StatusCode;
             var upstreamCt = upstream.Content.Headers.ContentType?.MediaType;
             ctx.Response.ContentType = !string.IsNullOrWhiteSpace(upstreamCt) &&

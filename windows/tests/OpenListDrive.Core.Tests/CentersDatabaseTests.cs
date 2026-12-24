@@ -170,4 +170,17 @@ public sealed class CentersDatabaseTests : IDisposable
         Assert.Null(info.GpsLatitude);
         Assert.Null(PhotoExifReader.ParseFromHeaderBytes(data.AsSpan(0, 6)).TakenAt);
     }
+
+    [Fact]
+    public void AutomaticMatchUsesAliasesYearAndConfidence()
+    {
+        var hits = System.Text.Json.Nodes.JsonNode.Parse("""
+            [{"title":"Solaris","release_date":"2002-11-27"},
+             {"title":"Солярис","original_title":"Solaris","release_date":"1972-01-01"},
+             {"name_cn":"星际穿越","name":"Interstellar"}]
+            """)!.AsArray();
+        Assert.Same(hits[1], MediaCandidateSelector.Best(hits, "SOLARIS", 1972));
+        Assert.Same(hits[2], MediaCandidateSelector.Best(hits, "星际穿越", null));
+        Assert.Null(MediaCandidateSelector.Best(hits, "Family trip", null));
+    }
 }

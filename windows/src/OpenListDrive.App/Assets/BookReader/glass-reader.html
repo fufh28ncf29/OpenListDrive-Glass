@@ -150,6 +150,7 @@
 
 <script type="module">
 import './view.js';
+import { Overlayer } from './overlayer.js';
 
 const qs = new URLSearchParams(location.search);
 const bookUrl = qs.get('url') || '';
@@ -190,6 +191,8 @@ function savePrefs() { localStorage.setItem(prefsKey, JSON.stringify(prefs)); ap
 function saveNotes() { localStorage.setItem(notesKey, JSON.stringify(notes)); }
 
 function emitHostMessage(payload) {
+  // All three host bridges currently store progress; annotation messages used to reset it.
+  if (payload.type !== 'progress') return;
   const json = JSON.stringify(payload);
   try { window.chrome?.webview?.postMessage(json); } catch {}
   try { window.AndroidBookBridge?.onProgress?.(payload.cfi || '', payload.fraction || 0, payload.label || ''); } catch {}
@@ -252,6 +255,44 @@ function flattenToc(items, depth = 0, out = []) {
   return out;
 }
 
+// foliate-js owns the range CFI and overlay lifecycle, including reflow and section changes.
+const ink = {yellow:'#f5c542', green:'#4ade80', blue:'#60a5fa', pink:'#f472b6'};
+let selection = null;
+function captureSelection(doc, index) {
+  const selected = doc.getSelection();
+  if (!selected?.rangeCount || selected.isCollapsed) return null;
+  const range = selected.getRangeAt(0);
+  const quote = range.toString().trim();
+  if (!quote) return null;
+  return { quote, cfi: foliateView.getCFI(index, range) };
+}
+function paintNote(n) {
+  if (n.range && n.cfi) foliateView.addAnnotation({value:n.cfi, color:n.color}).catch(() => {});
+}
+function bindAnnotations(view) {
+  view.addEventListener('draw-annotation', ({detail: {draw, annotation}}) =>
+    draw(Overlayer.highlight, {color:ink[annotation.color] ?? ink.yellow}));
+  view.addEventListener('create-overlay', ({detail: {index}}) => queueMicrotask(async () => {
+    for (const note of notes) {
+      if (!note.range) continue;
+      try {
+        if ((await view.resolveCFI(note.cfi)).index === index) paintNote(note);
+      } catch {} // An older edition can contain a stale CFI.
+    }
+  }));
+  view.addEventListener('load', ({detail: {doc, index}}) => {
+    doc.addEventListener('selectionchange', () => {
+      const range = captureSelection(doc, index);
+      if (range) selection = range;
+      else if (doc.hasFocus() && !drawerEl.classList.contains('open')) selection = null;
+    });
+  });
+  view.addEventListener('show-annotation', ({detail: {value}}) => {
+    selection = null;
+    openDrawer('notes');
+    Array.from(drawerBody.querySelectorAll('.note-card')).find(el => el.dataset.cfi === value)?.scrollIntoView({block:'center'});
+  });
+}
 function openDrawer(tab) {
   currentTab = tab;
   drawerEl.classList.add('open');
@@ -333,23 +374,31 @@ function renderDrawer() {
     const actions = document.createElement('div');
     actions.style.display = 'flex'; actions.style.gap = '6px';
     const addBtn = document.createElement('button');
-    addBtn.className = 'pill-btn active'; addBtn.textContent = '+ 收藏当前页/摘录';
+    const selected = selection;
+    const color = document.createElement('select');
+    color.setAttribute('aria-label','划线颜色');
+    for (const [key, name] of Object.entries({yellow:'黄色',green:'绿色',blue:'蓝色',pink:'粉色'}))
+      color.add(new Option(name, key));
+    if (selected) actions.appendChild(color);
+    addBtn.className = 'pill-btn active'; addBtn.textContent = selected ? '划线并摘录' : '+ 收藏当前页';
     addBtn.onclick = () => {
-      const noteText = prompt('输入笔记或批注（可留空仅存书签）：', '') ?? '';
-      notes.unshift({
-        id: String(Date.now()), cfi: lastCfi, color: 'yellow',
-        chapter: lastChapterLabel || `进度 ${Math.round(lastFraction * 100)}%`,
-        quote: noteText || `书签 · ${Math.round(lastFraction * 100)}%`,
+      const note = {
+        id: String(Date.now()), cfi: selected?.cfi || lastCfi, color: color.value, range: !!selected,
+        fraction: lastFraction, chapter: lastChapterLabel || '进度 ' + Math.round(lastFraction * 100) + '%',
+        quote: selected?.quote || '书签 · ' + Math.round(lastFraction * 100) + '%',
         createdAt: new Date().toLocaleString()
-      });
+      };
+      if (selected) notes = notes.filter(n => !(n.range && n.cfi === note.cfi));
+      notes.unshift(note);
       saveNotes();
-      emitHostMessage({ type: 'highlight', note: notes[0] });
+      paintNote(note);
+      selection = null;
       renderDrawer();
     };
     const exportBtn = document.createElement('button');
     exportBtn.className = 'pill-btn'; exportBtn.textContent = '导出 Markdown';
     exportBtn.onclick = () => {
-      const md = `# ${bookName} 读书笔记\n\n` + notes.map(n => `- **${n.chapter}**：${n.quote} (${n.createdAt})`).join('\n');
+      const md = `# ${bookName} 读书笔记\n\n` + notes.map(n => `- **${n.chapter}**：${n.quote}${n.comment ? ' — ' + n.comment : ''} (${n.createdAt})`).join('\n');
       navigator.clipboard?.writeText(md).catch(() => {});
       alert('已复制 Markdown 笔记到剪贴板！');
     };
@@ -361,8 +410,32 @@ function renderDrawer() {
     for (const n of notes) {
       const card = document.createElement('div');
       card.className = 'note-card ' + (n.color || 'yellow');
-      card.innerHTML = `<div>${n.quote}</div><div class="note-meta"><span>${n.chapter}</span><span>${n.createdAt}</span></div>`;
-      card.onclick = () => { if (n.cfi && foliateView) foliateView.goTo(n.cfi); drawerEl.classList.remove('open'); };
+      card.dataset.cfi = n.cfi || '';
+      const quote = document.createElement('div');
+      quote.textContent = n.quote;
+      const meta = document.createElement('div');
+      meta.className = 'note-meta';
+      meta.textContent = [n.chapter, n.createdAt].join(' · ');
+      const edit = document.createElement('textarea');
+      edit.value = n.comment || '';
+      edit.placeholder = '添加批注';
+      edit.style.cssText = 'width:100%;box-sizing:border-box;color:inherit;background:transparent;border:0';
+      edit.onclick = e => e.stopPropagation();
+      edit.oninput = () => { n.comment = edit.value; saveNotes(); };
+      const del = document.createElement('button');
+      del.className = 'pill-btn'; del.textContent = '删除';
+      del.onclick = e => {
+        e.stopPropagation();
+        if (n.range && foliateView) foliateView.deleteAnnotation({value:n.cfi}).catch(() => {});
+        notes = notes.filter(x => x !== n); saveNotes(); renderDrawer();
+      };
+      meta.appendChild(del);
+      card.append(quote, edit, meta);
+      card.onclick = () => {
+        if (n.cfi && foliateView) foliateView.goTo(n.cfi);
+        else if (Number.isFinite(n.fraction)) txtEl.scrollTop = n.fraction * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
+        drawerEl.classList.remove('open');
+      };
       drawerBody.appendChild(card);
     }
   } else if (currentTab === 'style') {
@@ -513,10 +586,12 @@ async function start() {
       }
       flushText();
       txtEl.appendChild(frag);
+      const resume = initialCfi.startsWith('txt:') ? Number(initialCfi.slice(4)) : 0;
+      if (resume > 0 && resume <= 1) txtEl.scrollTop = resume * Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
       toastEl.style.display = 'none';
       txtEl.addEventListener('scroll', () => {
         const frac = txtEl.scrollTop / Math.max(1, txtEl.scrollHeight - txtEl.clientHeight);
-        reportProgress('', frac, '');
+        reportProgress('txt:' + frac, frac, '');
       }, { passive: true });
       return;
     }
@@ -525,12 +600,14 @@ async function start() {
     const file = new File([blob], bookName, { type: blob.type || 'application/octet-stream' });
     foliateView = document.createElement('foliate-view');
     document.getElementById('viewport').prepend(foliateView);
+    bindAnnotations(foliateView);
     await foliateView.open(file);
 
     tocEntries = flattenToc(foliateView.book?.toc || []);
     if (foliateView.book?.metadata?.title) titleEl.textContent = foliateView.book.metadata.title;
 
     foliateView.addEventListener('relocate', e => {
+      selection = null;
       const d = e.detail || {};
       reportProgress(d.cfi || '', d.fraction ?? 0, d.tocItem?.label || '');
     });

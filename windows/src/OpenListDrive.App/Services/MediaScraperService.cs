@@ -317,7 +317,7 @@ public sealed class MediaScraperService
                 using var resp = await _http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) return null;
                 var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject;
-                subject = (root?["data"] as JsonArray)?.FirstOrDefault() as JsonObject;
+                subject = OpenListDrive.Core.Media.MediaCandidateSelector.Best(root?["data"] as JsonArray, parsed.CleanTitle, parsed.Year);
             }
             if (subject is null) return null;
 
@@ -361,7 +361,7 @@ public sealed class MediaScraperService
                 var yrParam = parsed.Year.HasValue ? (mediaType == "tv" ? $"&first_air_date_year={parsed.Year}" : $"&year={parsed.Year}") : "";
                 var raw = await _http.GetStringAsync($"{apiBase}/search/{mediaType}?api_key={key}&language=zh-CN&query={q}{yrParam}", ct);
                 var root = JsonNode.Parse(raw) as JsonObject;
-                item = (root?["results"] as JsonArray)?.FirstOrDefault() as JsonObject;
+                item = OpenListDrive.Core.Media.MediaCandidateSelector.Best(root?["results"] as JsonArray, parsed.CleanTitle, parsed.Year);
             }
             if (item is null) return null;
 

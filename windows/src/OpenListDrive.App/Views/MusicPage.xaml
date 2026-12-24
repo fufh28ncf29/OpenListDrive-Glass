@@ -111,9 +111,20 @@
                         </StackPanel>
 
                         <!-- Right: BetterLyrics Style Large Smooth Synced Lyrics -->
-                        <ScrollViewer x:Name="ImmersiveLyricsScroller" Grid.Column="1" VerticalScrollBarVisibility="Hidden">
-                            <StackPanel x:Name="ImmersiveLyricsPanel" Spacing="18" Padding="12,48,12,120" />
-                        </ScrollViewer>
+                        <Grid Grid.Column="1">
+                            <TextBlock x:Name="LyricsEmpty" Text="暂无同步歌词" Foreground="#A0FFFFFF" FontSize="18" Margin="18,48" />
+                            <ListView x:Name="LyricsList" IsItemClickEnabled="True" ItemClick="Lyric_Click"
+                                      SelectionMode="None" Padding="12,48,12,120" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,9" Spacing="3" Opacity="{Binding Opacity}">
+                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="{Binding Size}" FontWeight="SemiBold" Foreground="White" />
+                                            <TextBlock Text="{Binding Translation}" TextWrapping="Wrap" FontSize="16" Foreground="#D8FFFFFF" Visibility="{Binding TranslationVisibility}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
                     </Grid>
                 </Grid>
             </Border>

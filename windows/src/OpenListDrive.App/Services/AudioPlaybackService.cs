@@ -338,14 +338,18 @@ public sealed class AudioPlaybackService : IDisposable
         CurrentEmbeddedCoverBytes = null;
         try
         {
+            var siteId = App.Coordinator.SelectedSite?.Id;
             // Bounded read (first 1.5 MB) for ATL.NET ID3/FLAC/M4A tag & embedded artwork extraction — never downloads whole lossless song!
             using var req = new HttpRequestMessage(HttpMethod.Get, streamUri);
             req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1536 * 1024 - 1);
             using var resp = await _lrcHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             if (!resp.IsSuccessStatusCode) return;
-            var chunk = await resp.Content.ReadAsByteArrayAsync();
-            if (chunk.Length < 128) return;
-            using var ms = new MemoryStream(chunk, writable: false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            await using var input = await resp.Content.ReadAsStreamAsync(timeout.Token);
+            var buffer = new byte[1536 * 1024];
+            var read = await input.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken: timeout.Token);
+            if (read < 128) return;
+            using var ms = new MemoryStream(buffer, 0, read, writable: false);
             var ext = Path.GetExtension(entry.File.Name).TrimStart('.').ToLowerInvariant();
             var mime = ext switch
             {
@@ -356,14 +360,13 @@ public sealed class AudioPlaybackService : IDisposable
                 "wma" => "audio/x-ms-wma",
                 _ => "audio/mpeg"
             };
-            var track = new ATL.Track(ms, mime);
+            var track = await Task.Run(() => new ATL.Track(ms, mime));
             lock (_gate) { if (expectedGen != _generation) return; }
             if (!string.IsNullOrWhiteSpace(track.Artist)) CurrentArtist = track.Artist.Trim();
             if (!string.IsNullOrWhiteSpace(track.Album)) CurrentAlbum = track.Album.Trim();
             if (track.EmbeddedPictures is { Count: > 0 })
                 CurrentEmbeddedCoverBytes = track.EmbeddedPictures[0].PictureData;
 
-            var siteId = App.Coordinator.SelectedSite?.Id;
             if (siteId.HasValue)
             {
                 App.Coordinator.Database.UpsertAssetTag(new OpenListDrive.Core.Storage.MetadataDatabase.AssetTagRow(

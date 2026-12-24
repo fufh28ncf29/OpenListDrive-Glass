@@ -65,6 +65,16 @@ public sealed class CinemaTileVm : INotifyPropertyChanged
     }
 }
 
+/// <summary>
+/// Concrete non-generic VM for sibling episode selection (avoids WinUI 3 CsWinRT KeyValuePair projection crash).
+/// </summary>
+public sealed class CinemaEpisodeOptionVm(string label, CinemaTileVm tile)
+{
+    public string Label { get; } = label;
+    public CinemaTileVm Tile { get; } = tile;
+    public override string ToString() => Label;
+}
+
 public sealed partial class CinemaPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
@@ -73,12 +83,33 @@ public sealed partial class CinemaPage : Page
     private CinemaTileVm? _heroTile;
     private string _filter = "all";
     private CancellationTokenSource? _thumbCts;
+    private readonly SemaphoreSlim _posterSlots = new(4, 4);
+    private readonly Dictionary<DependencyObject, CancellationTokenSource> _realizedPosterTiles = new();
 
     public CinemaPage()
     {
         InitializeComponent();
         Loaded += (_, _) => _ = LoadCinemaAsync();
-        Unloaded += (_, _) => _thumbCts?.Cancel();
+        Unloaded += (_, _) =>
+        {
+            _thumbCts?.Cancel();
+            ClearRealizedPosters();
+        };
+    }
+
+    private void ClearRealizedPosters()
+    {
+        foreach (var cts in _realizedPosterTiles.Values)
+            try { cts.Cancel(); cts.Dispose(); } catch { }
+        _realizedPosterTiles.Clear();
+    }
+
+    private void ShowAllToggle_Click(object sender, RoutedEventArgs e) => _ = LoadCinemaAsync();
+
+    private void EnableShowAll_Click(object sender, RoutedEventArgs e)
+    {
+        CinemaShowAllToggle.IsChecked = true;
+        _ = LoadCinemaAsync();
     }
 
     private async Task LoadCinemaAsync()
@@ -87,40 +118,63 @@ public sealed partial class CinemaPage : Page
         if (site is null) return;
         _thumbCts?.Cancel();
         _thumbCts = new CancellationTokenSource();
+        ClearRealizedPosters();
         var ct = _thumbCts.Token;
+        bool includeAllIndexed = CinemaShowAllToggle.IsChecked == true;
 
         try
         {
-            var db = _coordinator.Database;
-            var scopes = db.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
-            var enrichments = db.ReadMediaEnrichments(site.Id);
-            var recents = db.ListRecentProgress(site.Id, "video", 20).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
-            var videoExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv" };
-
-            // Zero duplicate DB: query existing global `dir_index_entries` (merge explicitly added scopes + root index)!
-            var fileList = new List<RemoteFileItem>();
-            foreach (var sc in scopes)
-                fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, videoExts, limit: 3000));
-            fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", videoExts, limit: 3000));
-            var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
-
-            var tiles = new List<CinemaTileVm>();
-            foreach (var file in files)
+            // Move ALL SQLite queries off the UI thread so opening CinemaPage NEVER blocks UI!
+            var (scopes, tiles) = await Task.Run(() =>
             {
-                enrichments.TryGetValue(file.Path, out var enr);
-                recents.TryGetValue(file.Path, out var prog);
-                var matchedScope = scopes.FirstOrDefault(s => file.Path.StartsWith(s.RootPath, StringComparison.OrdinalIgnoreCase));
-                var kind = enr?.Kind ?? matchedScope?.Kind ?? "video_personal";
-                tiles.Add(new CinemaTileVm(file, enr, prog, kind));
-            }
+                var db = _coordinator.Database;
+                var scList = db.ListLibraryScopes().Where(s => s.SiteId == site.Id && s.Kind is "movie" or "tv" or "anime" or "video_personal").ToList();
+                if (scList.Count == 0 && !includeAllIndexed)
+                    return (scList, new List<CinemaTileVm>());
 
+                var enrichments = db.ReadMediaEnrichments(site.Id);
+                var recents = db.ListRecentProgress(site.Id, "video", 40).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
+                var videoExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv" };
+
+                var fileList = new List<RemoteFileItem>();
+                foreach (var sc in scList)
+                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, videoExts, limit: 3000));
+                if (includeAllIndexed)
+                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", videoExts, limit: 3000));
+
+                var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
+                var result = new List<CinemaTileVm>(files.Count);
+                foreach (var file in files)
+                {
+                    enrichments.TryGetValue(file.Path, out var enr);
+                    recents.TryGetValue(file.Path, out var prog);
+                    var matchedScope = scList.FirstOrDefault(s => file.Path.StartsWith(s.RootPath, StringComparison.OrdinalIgnoreCase));
+                    var kind = enr?.Kind ?? matchedScope?.Kind ?? "video_personal";
+                    result.Add(new CinemaTileVm(file, enr, prog, kind));
+                }
+                return (scList, result);
+            }, ct);
+
+            if (ct.IsCancellationRequested) return;
             _allTiles = tiles;
             CinemaCountBadge.Text = $"{tiles.Count} 部影片";
+
+            bool showEmpty = scopes.Count == 0 && !includeAllIndexed;
+            CinemaEmptyPanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+            CinemaGrid.Visibility = showEmpty ? Visibility.Collapsed : Visibility.Visible;
+            if (showEmpty)
+            {
+                HeroBanner.Visibility = Visibility.Collapsed;
+                ContinueSection.Visibility = Visibility.Collapsed;
+                CinemaGrid.ItemsSource = null;
+                return;
+            }
 
             // Continue watching strip
             var watching = tiles.Where(t => t.Progress is { PositionSec: > 10 }).OrderByDescending(t => t.Progress!.UpdatedAt).Take(12).ToList();
             ContinueSection.Visibility = watching.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             ContinueList.ItemsSource = watching;
+            foreach (var w in watching) _ = LoadSinglePosterAsync(w, ct);
 
             // Hero Spotlight (prefer enriched movie/anime with poster/backdrop)
             _heroTile = tiles.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Enrichment?.BackdropUrl) || !string.IsNullOrWhiteSpace(t.Enrichment?.PosterUrl))
@@ -132,7 +186,7 @@ public sealed partial class CinemaPage : Page
                 HeroBadgeText.Text = _heroTile.TopBadge;
                 HeroMetaText.Text = _heroTile.Subtitle;
                 HeroOverviewText.Text = string.IsNullOrWhiteSpace(_heroTile.Enrichment?.Overview)
-                    ? $"路径：{_heroTile.File.Path}（如需自动刮削简介与海报，请点击「+ 添加媒体目录」选中影视文件夹）"
+                    ? $"路径：{_heroTile.File.Path}（自摄视频直接复用本地 NFO/海报；影视目录可点「扫描与刮削」）"
                     : _heroTile.Enrichment.Overview;
                 _ = LoadHeroBackdropAsync(_heroTile, ct);
             }
@@ -142,12 +196,51 @@ public sealed partial class CinemaPage : Page
             }
 
             ApplyFilter();
-            await LoadPostersAsync(tiles, ct);
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _coordinator.PostError($"加载媒体中心失败：{ex.Message}");
         }
+    }
+
+    private void CinemaGrid_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (_realizedPosterTiles.Remove(args.ItemContainer, out var oldCts))
+            try { oldCts.Cancel(); oldCts.Dispose(); } catch { }
+        if (args.InRecycleQueue || args.Item is not CinemaTileVm tile || tile.PosterImage is not null) return;
+        var tileCts = CancellationTokenSource.CreateLinkedTokenSource(_thumbCts?.Token ?? CancellationToken.None);
+        _realizedPosterTiles[args.ItemContainer] = tileCts;
+        _ = LoadSinglePosterAsync(tile, tileCts.Token);
+    }
+
+    private async Task LoadSinglePosterAsync(CinemaTileVm tile, CancellationToken ct)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null || tile.PosterImage is not null) return;
+        try
+        {
+            await _posterSlots.WaitAsync(ct);
+            try
+            {
+                byte[]? bytes = null;
+                if (!string.IsNullOrWhiteSpace(tile.Enrichment?.PosterUrl))
+                    bytes = await PosterHttp.GetByteArrayAsync(tile.Enrichment.PosterUrl, ct);
+                else
+                    bytes = (await ThumbnailLoaderService.Shared.LoadVideoSnapshotAsync(site.Id, client, tile.File, ct))?.ImageBytes;
+                if (bytes is null || ct.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try { tile.PosterImage = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 320, ct: ct); }
+                    catch { }
+                });
+            }
+            finally { _posterSlots.Release(); }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
     private void ApplyFilter()
@@ -179,42 +272,6 @@ public sealed partial class CinemaPage : Page
             HeroBackdropImage.Source = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 1200, ct: ct);
         }
         catch { }
-    }
-
-    private async Task LoadPostersAsync(List<CinemaTileVm> tiles, CancellationToken ct)
-    {
-        var site = _coordinator.SelectedSite;
-        var client = site is null ? null : _coordinator.GetClient(site.Id);
-        if (site is null || client is null) return;
-
-        using var sem = new SemaphoreSlim(5, 5);
-        var tasks = tiles.Take(100).Select(async tile =>
-        {
-            await sem.WaitAsync(ct);
-            try
-            {
-                byte[]? bytes = null;
-                if (!string.IsNullOrWhiteSpace(tile.Enrichment?.PosterUrl))
-                {
-                    bytes = await PosterHttp.GetByteArrayAsync(tile.Enrichment.PosterUrl, ct);
-                }
-                else
-                {
-                    // Non-movie/TV or already-paired local media: reuse existing ThumbnailLoaderService / FFmpeg snapshot!
-                    bytes = (await ThumbnailLoaderService.Shared.LoadVideoSnapshotAsync(site.Id, client, tile.File, ct))?.ImageBytes;
-                }
-                if (bytes is null || ct.IsCancellationRequested) return;
-                DispatcherQueue.TryEnqueue(async () =>
-                {
-                    if (ct.IsCancellationRequested) return;
-                    try { tile.PosterImage = await UiHelpers.CreateBitmapFromBytesAsync(bytes, decodePixelWidth: 320, ct: ct); }
-                    catch { }
-                });
-            }
-            catch { }
-            finally { sem.Release(); }
-        });
-        try { await Task.WhenAll(tasks); } catch { }
     }
 
     private void HeroPlay_Click(object sender, RoutedEventArgs e)
@@ -264,25 +321,26 @@ public sealed partial class CinemaPage : Page
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Margin = new Thickness(0, 6, 0, 0)
             });
+            var epOptions = siblingEpisodes.Select(ep =>
+            {
+                var mark = ep.File.Path == tile.File.Path ? "▶ " : "";
+                var epLabel = ep.Enrichment?.EpisodeNum is > 0 ? $"E{ep.Enrichment.EpisodeNum:00} · " : "";
+                var prog = ep.Progress is { PositionSec: > 10 } ? $" [{ep.ProgressLabel}]" : "";
+                return new CinemaEpisodeOptionVm($"{mark}{epLabel}{ep.File.Name}{prog}", ep);
+            }).ToList();
             var epList = new ListView
             {
                 MaxHeight = 210,
                 SelectionMode = ListViewSelectionMode.None,
                 IsItemClickEnabled = true,
-                ItemsSource = siblingEpisodes.Select(ep =>
-                {
-                    var mark = ep.File.Path == tile.File.Path ? "▶ " : "";
-                    var epLabel = ep.Enrichment?.EpisodeNum is > 0 ? $"E{ep.Enrichment.EpisodeNum:00} · " : "";
-                    var prog = ep.Progress is { PositionSec: > 10 } ? $" [{ep.ProgressLabel}]" : "";
-                    return new KeyValuePair<string, CinemaTileVm>($"{mark}{epLabel}{ep.File.Name}{prog}", ep);
-                }).ToList(),
-                DisplayMemberPath = "Key"
+                ItemsSource = epOptions,
+                DisplayMemberPath = nameof(CinemaEpisodeOptionVm.Label)
             };
             epList.ItemClick += (_, args) =>
             {
-                if (args.ClickedItem is KeyValuePair<string, CinemaTileVm> kv)
+                if (args.ClickedItem is CinemaEpisodeOptionVm opt)
                 {
-                    pickedEpisode = kv.Value;
+                    pickedEpisode = opt.Tile;
                     dlg?.Hide();
                 }
             };

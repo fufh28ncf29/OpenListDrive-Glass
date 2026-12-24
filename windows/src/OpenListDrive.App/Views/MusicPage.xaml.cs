@@ -42,7 +42,7 @@ public sealed partial class MusicPage : Page
             _progressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             _progressTimer.Tick += (_, _) => SyncTimelineClock();
             _progressTimer.Start();
-            LoadMusicIndex();
+            _ = LoadMusicIndexAsync();
             SyncNowPlayingUi();
         };
         Unloaded += (_, _) =>
@@ -71,44 +71,99 @@ public sealed partial class MusicPage : Page
             SyncNowPlayingUi();
     }
 
-    private void LoadMusicIndex()
+    private void ShowAllMusicToggle_Click(object sender, RoutedEventArgs e) => _ = LoadMusicIndexAsync();
+
+    private void EnableShowAllMusic_Click(object sender, RoutedEventArgs e)
+    {
+        MusicShowAllToggle.IsChecked = true;
+        _ = LoadMusicIndexAsync();
+    }
+
+    private async Task LoadMusicIndexAsync()
     {
         var site = _coordinator.SelectedSite;
         if (site is null) return;
+        bool includeAllIndexed = MusicShowAllToggle.IsChecked == true;
 
         try
         {
-            var db = _coordinator.Database;
-            var audioExts = new[] { "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac" };
-            var scopes = db.ListLibraryScopes("music").Where(s => s.SiteId == site.Id).ToList();
-            var tags = db.ReadAssetTags(site.Id, "music");
-
-            var files = scopes.Count > 0
-                ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, audioExts, 5000)).DistinctBy(f => f.Path).ToList()
-                : db.QueryIndexedFilesByExtensions(site.Id, "/", audioExts, 5000);
-
-            _allSongs = files.Select(f =>
+            var (scopes, songs) = await Task.Run(() =>
             {
-                tags.TryGetValue(f.Path, out var tag);
-                var stem = Path.GetFileNameWithoutExtension(f.Name);
-                var guessedParts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
-                var title = !string.IsNullOrWhiteSpace(tag?.Title) ? tag.Title : (guessedParts.Length == 2 ? guessedParts[1] : stem);
-                var artist = !string.IsNullOrWhiteSpace(tag?.Artist) ? tag.Artist : (guessedParts.Length == 2 ? guessedParts[0] : "未知歌手");
-                var album = !string.IsNullOrWhiteSpace(tag?.Album) ? tag.Album : (OpenListPath.Parent(f.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "默认专辑");
-                var folder = OpenListPath.Parent(f.Path);
-                return new MusicSongRowVm(f, title, artist, album, folder);
-            }).ToList();
+                var db = _coordinator.Database;
+                var audioExts = new[] { "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac" };
+                var scList = db.ListLibraryScopes("music").Where(s => s.SiteId == site.Id).ToList();
+                if (scList.Count == 0 && !includeAllIndexed)
+                    return (scList, new List<MusicSongRowVm>());
 
+                var tags = db.ReadAssetTags(site.Id, "music");
+                var fileList = new List<RemoteFileItem>();
+                foreach (var sc in scList)
+                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, audioExts, 5000));
+                if (includeAllIndexed)
+                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", audioExts, 5000));
+
+                var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
+                var list = files.Select(f =>
+                {
+                    tags.TryGetValue(f.Path, out var tag);
+                    var stem = Path.GetFileNameWithoutExtension(f.Name);
+                    var guessedParts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
+                    var title = !string.IsNullOrWhiteSpace(tag?.Title) ? tag.Title : (guessedParts.Length == 2 ? guessedParts[1] : stem);
+                    var artist = !string.IsNullOrWhiteSpace(tag?.Artist) ? tag.Artist : (guessedParts.Length == 2 ? guessedParts[0] : "未知歌手");
+                    var album = !string.IsNullOrWhiteSpace(tag?.Album) ? tag.Album : (OpenListPath.Parent(f.Path).TrimEnd('/').Split('/').LastOrDefault() ?? "默认专辑");
+                    var folder = OpenListPath.Parent(f.Path);
+                    return new MusicSongRowVm(f, title, artist, album, folder);
+                }).ToList();
+                return (scList, list);
+            });
+
+            _allSongs = songs;
             MusicCountBadge.Text = $"{_allSongs.Count} 首歌曲";
+
+            bool showEmpty = scopes.Count == 0 && !includeAllIndexed && !_audio.HasActiveTrack;
+            MusicEmptyPanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+            if (showEmpty)
+            {
+                ImmersiveStage.Visibility = Visibility.Collapsed;
+                SongsPanel.Visibility = Visibility.Collapsed;
+                GroupsPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
             if (!_audio.HasActiveTrack && _allSongs.Count > 0 && _activeTab == "immersive")
                 SwitchTab("songs");
             else
-                RefreshCurrentView();
+                SwitchTab(_activeTab);
         }
         catch (Exception ex)
         {
             _coordinator.PostError($"加载音乐中心失败：{ex.Message}");
         }
+    }
+
+    private async void ManageMusicScopes_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        if (site is null) return;
+        var scopes = _coordinator.Database.ListLibraryScopes("music").Where(s => s.SiteId == site.Id).ToList();
+        var p = new StackPanel { Spacing = 8, MinWidth = 420 };
+        if (scopes.Count == 0) p.Children.Add(new TextBlock { Text = "尚未添加任何音乐目录。", Opacity = 0.72 });
+        foreach (var sc in scopes)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new TextBlock { Text = $"{sc.Title}（{sc.RootPath}）", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            var rm = new Button { Content = "移除" };
+            Grid.SetColumn(rm, 1);
+            var id = sc.Id;
+            rm.Click += (_, _) => { _coordinator.Database.DeleteLibraryScope(id); rm.IsEnabled = false; rm.Content = "已移除"; };
+            row.Children.Add(rm);
+            p.Children.Add(row);
+        }
+        var dlg = new ContentDialog { Title = "管理音乐中心目录", Content = p, CloseButtonText = "完成", XamlRoot = XamlRoot };
+        await dlg.ShowAsync();
+        await LoadMusicIndexAsync();
     }
 
     private void MusicTab_Click(object sender, RoutedEventArgs e)
@@ -117,6 +172,9 @@ public sealed partial class MusicPage : Page
     private void SwitchTab(string tab)
     {
         _activeTab = tab;
+        if (MusicEmptyPanel.Visibility == Visibility.Visible && !_audio.HasActiveTrack && _allSongs.Count == 0)
+            return;
+        MusicEmptyPanel.Visibility = Visibility.Collapsed;
         ImmersiveStage.Visibility = tab == "immersive" ? Visibility.Visible : Visibility.Collapsed;
         SongsPanel.Visibility = tab == "songs" ? Visibility.Visible : Visibility.Collapsed;
         GroupsPanel.Visibility = tab is "albums" or "artists" or "folders" ? Visibility.Visible : Visibility.Collapsed;
@@ -319,6 +377,6 @@ public sealed partial class MusicPage : Page
         _coordinator.PostInfo($"正在索引「{picker.SelectedPath}」到共享目录库…");
         await MediaScraperService.EnsureScopeIndexedAsync(_coordinator.Database, site.Id, client, picker.SelectedPath);
         _coordinator.PostInfo($"已将「{picker.SelectedPath}」添加到音乐中心");
-        LoadMusicIndex();
+        await LoadMusicIndexAsync();
     }
 }

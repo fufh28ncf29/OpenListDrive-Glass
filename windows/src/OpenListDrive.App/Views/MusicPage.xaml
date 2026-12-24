@@ -28,7 +28,9 @@
                            Opacity="0.72" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <ToggleButton x:Name="MusicShowAllToggle" Content="显示全盘索引" IsChecked="False" Height="40" CornerRadius="20" Click="ShowAllMusicToggle_Click" />
                 <ToggleButton x:Name="LrclibToggle" Content="LRCLIB 自动歌词" IsChecked="True" Height="40" CornerRadius="20" Click="LrclibToggle_Click" />
+                <Button Content="管理目录" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ManageMusicScopes_Click" />
                 <Button Content="+ 添加音乐目录" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="AddMusicScope_Click" />
             </StackPanel>
         </Grid>
@@ -51,6 +53,20 @@
 
         <!-- Content Area -->
         <Grid Grid.Row="2">
+            <!-- Instant 0ms Empty State when no music folder added yet -->
+            <Border x:Name="MusicEmptyPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Padding="32,28">
+                <StackPanel Spacing="14" HorizontalAlignment="Center">
+                    <FontIcon Glyph="&#xE8D6;" FontSize="46" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="请选择要加入音乐中心的曲库目录" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="为避免每次打开全盘扫描导致卡顿，音乐中心默认只展示你选定的音乐目录。支持无损 FLAC / MP3 / M4A 标签与双语同步歌词。"
+                               TextWrapping="Wrap" TextAlignment="Center" Opacity="0.74" />
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                        <Button Content="+ 添加第一个音乐目录" Height="42" Padding="20,0" CornerRadius="21" Style="{ThemeResource AccentButtonStyle}" Click="AddMusicScope_Click" />
+                        <Button Content="临时浏览全盘已索引音乐" Height="42" Padding="18,0" CornerRadius="21" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="EnableShowAllMusic_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- BetterLyrics / Apple Music Luminous Split Stage -->
             <Border x:Name="ImmersiveStage" CornerRadius="22" BorderBrush="#28FFFFFF" BorderThickness="1" Background="#141824">
                 <Grid>

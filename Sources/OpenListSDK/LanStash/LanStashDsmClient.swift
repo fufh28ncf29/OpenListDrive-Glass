@@ -418,6 +418,7 @@ public actor LanStashDsmClient {
             guard let u = URL(string: "\(sess.baseURL)\(path)?\(query)") else { throw URLError(.badURL) }
             req = URLRequest(url: u)
         }
+        req.setValue("id=\(sess.sid)", forHTTPHeaderField: "Cookie")
         if let tok = sess.synoToken, !tok.isEmpty { req.setValue(tok, forHTTPHeaderField: "X-SYNO-TOKEN") }
 
         let (data, _) = try await session.data(for: req)
@@ -526,6 +527,18 @@ public actor LanStashDsmClient {
     }
 
     public func fetchContainerLogs(limit: Int = 120, containerFilter: String = "") async throws -> [LanStashDockerLog] {
+        let trimmed = containerFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, capabilities["SYNO.Docker.Container.Log"] != nil {
+            if let d = try? await callApi("SYNO.Docker.Container.Log", method: "list", preferredVersion: 1, params: [
+                "name": encodeParam("SYNO.Docker.Container.Log", trimmed),
+                "offset": "0",
+                "limit": "\(min(max(limit, 50), 500))",
+                "sort_dir": encodeParam("SYNO.Docker.Container.Log", "DESC")
+            ]) {
+                let parsed = Self.parseDockerLogs(d, fallbackContainer: trimmed)
+                if !parsed.isEmpty { return parsed }
+            }
+        }
         let api = "SYNO.Docker.Log"
         let d = try await callApi(api, method: "list", preferredVersion: 1, params: [
             "action": encodeParam(api, "load"),
@@ -534,19 +547,38 @@ public actor LanStashDsmClient {
             "sort_by": encodeParam(api, "time"),
             "sort_dir": encodeParam(api, "DESC"),
             "loglevel": encodeParam(api, ""),
-            "filter_content": encodeParam(api, containerFilter),
+            "filter_content": encodeParam(api, trimmed),
             "datefrom": "0",
             "dateto": "0"
         ])
+        let parsed = Self.parseDockerLogs(d, fallbackContainer: trimmed.isEmpty ? "Docker" : trimmed)
+        if !parsed.isEmpty || trimmed.isEmpty { return parsed }
+        let allData = try await callApi(api, method: "list", preferredVersion: 1, params: [
+            "action": encodeParam(api, "load"),
+            "offset": "0",
+            "limit": "\(limit)",
+            "sort_by": encodeParam(api, "time"),
+            "sort_dir": encodeParam(api, "DESC"),
+            "loglevel": encodeParam(api, ""),
+            "filter_content": encodeParam(api, ""),
+            "datefrom": "0",
+            "dateto": "0"
+        ])
+        let all = Self.parseDockerLogs(allData, fallbackContainer: "Docker")
+        let filtered = all.filter { $0.container.localizedCaseInsensitiveContains(trimmed) || $0.message.localizedCaseInsensitiveContains(trimmed) }
+        return filtered.isEmpty ? Array(all.prefix(50)) : filtered
+    }
+
+    private static func parseDockerLogs(_ d: [String: Any], fallbackContainer: String) -> [LanStashDockerLog] {
         let arr = (d["logs"] ?? d["events"] ?? d["data"] ?? d["list"]) as? [[String: Any]] ?? []
-        return arr.enumerated().map { idx, o in
-            LanStashDockerLog(
-                id: "\(idx)",
-                time: (o["time"] as? String) ?? "",
-                level: (o["level"] as? String) ?? "INFO",
-                container: (o["container"] as? String) ?? (o["name"] as? String) ?? "",
-                message: (o["msg"] as? String) ?? (o["message"] as? String) ?? ""
-            )
+        return arr.enumerated().compactMap { idx, o in
+            let msg = (o["event"] as? String) ?? (o["text"] as? String) ?? (o["log"] as? String)
+                ?? (o["message"] as? String) ?? (o["description"] as? String) ?? (o["msg"] as? String) ?? (o["content"] as? String) ?? ""
+            guard !msg.isEmpty else { return nil }
+            let time = (o["time"] as? String) ?? (o["created"] as? String) ?? (o["date"] as? String) ?? (o["timestamp"] as? String) ?? ""
+            let level = (o["level"] as? String) ?? (o["loglevel"] as? String) ?? (o["stream"] as? String) ?? "INFO"
+            let container = (o["container"] as? String) ?? (o["name"] as? String) ?? (o["user"] as? String) ?? fallbackContainer
+            return LanStashDockerLog(id: "\(idx)", time: time, level: level, container: container, message: msg)
         }
     }
 

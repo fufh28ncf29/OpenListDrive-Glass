@@ -5,6 +5,56 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     KeyDown="Page_KeyDown">
 
+    <Page.Resources>
+        <DataTemplate x:Key="PhotoSectionHeaderTemplate">
+            <Grid Padding="2,14,12,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding CountText}" FontSize="12" Opacity="0.62" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="PhotoRowTemplate">
+            <ItemsControl ItemsSource="{Binding Tiles}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Width="{Binding TileWidth}" Height="{Binding TileHeight}" Click="PhotosGridView_ItemClick"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                MinWidth="0" MinHeight="0" CornerRadius="3" Padding="0" BorderThickness="0" Background="#1A888888">
+                            <Grid>
+                                <FontIcon Glyph="{Binding PlaceholderGlyph}" FontSize="28" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Image Source="{Binding ThumbnailSource}" Stretch="UniformToFill" />
+
+                                <!-- Top-right Favorite Badge -->
+                                <Border Visibility="{Binding FavoriteVisibility}" Background="#99000000" CornerRadius="12" Padding="5" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6">
+                                    <FontIcon Glyph="&#xEB52;" FontSize="11" Foreground="#FFFF4B6E" />
+                                </Border>
+
+                                <!-- Bottom-right Video / Live Badge -->
+                                <Border Visibility="{Binding VideoBadgeVisibility}" Background="#B8000000" CornerRadius="10" Padding="7,2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE768;" FontSize="10" Foreground="White" />
+                                        <TextBlock Text="{Binding MediaBadgeText}" Foreground="White" FontSize="10" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DataTemplate>
+
+        <views:TimelineItemTemplateSelector x:Key="PhotoTimelineSelector"
+                                            HeaderTemplate="{StaticResource PhotoSectionHeaderTemplate}"
+                                            RowTemplate="{StaticResource PhotoRowTemplate}" />
+    </Page.Resources>
+
     <Grid>
         <!-- Main Gallery Layout -->
         <Grid RowSpacing="12" Padding="20,16,20,14">
@@ -143,50 +193,50 @@
                         </GridView.ItemTemplate>
                     </GridView>
 
-                    <!-- Virtualize strips and preserve chronological order inside each strip. -->
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <!-- Immich Style "那年今日 / 精选回忆" Horizontal Memories Strip -->
-                        <StackPanel x:Name="MemoriesPanel" Visibility="Collapsed" Spacing="6" Margin="0,0,0,10">
-                            <TextBlock Text="✨ 那年今日与精选回忆" FontSize="13" FontWeight="SemiBold" Opacity="0.86" />
-                            <ListView x:Name="MemoriesList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="MemoryCard_Click"
-                                      ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
-                                      ScrollViewer.VerticalScrollMode="Disabled">
-                                <ListView.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <ItemsStackPanel Orientation="Horizontal" />
-                                    </ItemsPanelTemplate>
-                                </ListView.ItemsPanel>
-                                <ListView.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Width="188" Height="110" Margin="0,0,10,0" CornerRadius="14" Background="#24182230" BorderBrush="#2CFFFFFF" BorderThickness="1">
-                                            <Grid>
-                                                <Image Source="{Binding CoverSource}" Stretch="UniformToFill" />
-                                                <Border>
-                                                    <Border.Background>
-                                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                                            <GradientStop Color="#14000000" Offset="0" />
-                                                            <GradientStop Color="#C8080B12" Offset="1" />
-                                                        </LinearGradientBrush>
-                                                    </Border.Background>
-                                                </Border>
-                                                <StackPanel VerticalAlignment="Bottom" Padding="10,7" Spacing="1">
-                                                    <TextBlock Text="{Binding Title}" Foreground="White" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding Subtitle}" Foreground="#CCFFFFFF" FontSize="11" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                        </StackPanel>
-
-                        <ListView Grid.Row="1" x:Name="PhotosGridView" SelectionMode="None" SizeChanged="AlbumSizeChanged"
-                                  ContainerContentChanging="PhotosGridView_ContainerContentChanging">
+                    <!-- Single Virtualized Grouped Photo Stream (Day / Month / Year sections + single Apple Photos scrubber rail, zero double scrollbar!) -->
+                    <ListView x:Name="PhotosGridView"
+                              SelectionMode="None"
+                              Padding="0,0,46,24"
+                              ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                              ItemTemplateSelector="{StaticResource PhotoTimelineSelector}"
+                              SizeChanged="AlbumSizeChanged"
+                              ContainerContentChanging="PhotosGridView_ContainerContentChanging">
+                        <ListView.Header>
+                            <!-- Immich Style "那年今日 / 精选回忆" Horizontal Memories Strip -->
+                            <StackPanel x:Name="MemoriesPanel" Visibility="Collapsed" Spacing="6" Margin="0,0,0,8">
+                                <TextBlock Text="✨ 那年今日与精选回忆" FontSize="13" FontWeight="SemiBold" Opacity="0.86" />
+                                <ListView x:Name="MemoriesList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="MemoryCard_Click"
+                                          ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                                          ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                                    <ListView.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <ItemsStackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ListView.ItemsPanel>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Width="188" Height="110" Margin="0,0,10,0" CornerRadius="14" Background="#24182230" BorderBrush="#2CFFFFFF" BorderThickness="1">
+                                                <Grid>
+                                                    <Image Source="{Binding CoverSource}" Stretch="UniformToFill" />
+                                                    <Border>
+                                                        <Border.Background>
+                                                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                                                <GradientStop Color="#14000000" Offset="0" />
+                                                                <GradientStop Color="#C8080B12" Offset="1" />
+                                                            </LinearGradientBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <StackPanel VerticalAlignment="Bottom" Padding="10,7" Spacing="1">
+                                                        <TextBlock Text="{Binding Title}" Foreground="White" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Subtitle}" Foreground="#CCFFFFFF" FontSize="11" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </ListView.Header>
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="Margin" Value="0,0,0,3" />
@@ -195,57 +245,27 @@
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             </Style>
                         </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <ItemsControl ItemsSource="{Binding Tiles}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Button Width="{Binding TileWidth}" Height="{Binding TileHeight}" Click="PhotosGridView_ItemClick"
-                                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                                                    MinWidth="0" MinHeight="0" CornerRadius="2" Padding="0" BorderThickness="0" Background="#1A888888">
-                                                <Grid>
-                                                    <FontIcon Glyph="{Binding PlaceholderGlyph}" FontSize="28" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    <Image Source="{Binding ThumbnailSource}" Stretch="UniformToFill" />
-
-                                                    <!-- Top-left Date Group Tag -->
-                                                    <Border Visibility="{Binding DateVisibility}" Background="#99000000" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6">
-                                                        <TextBlock Text="{Binding DateTag}" Foreground="White" FontSize="10" FontWeight="SemiBold" />
-                                                    </Border>
-
-                                                    <!-- Top-right Favorite Badge -->
-                                                    <Border Visibility="{Binding FavoriteVisibility}" Background="#99000000" CornerRadius="12" Padding="5" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6">
-                                                        <FontIcon Glyph="&#xEB52;" FontSize="11" Foreground="#FFFF4B6E" />
-                                                    </Border>
-
-                                                    <!-- Bottom-right Video / Live Badge -->
-                                                    <Border Visibility="{Binding VideoBadgeVisibility}" Background="#B8000000" CornerRadius="10" Padding="7,2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6">
-                                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                                            <FontIcon Glyph="&#xE768;" FontSize="10" Foreground="White" />
-                                                            <TextBlock Text="{Binding MediaBadgeText}" Foreground="White" FontSize="10" FontWeight="SemiBold" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Grid>
-                                            </Button>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
                     </ListView>
-                    </Grid>
-                    <Grid x:Name="DateRail" Width="52" HorizontalAlignment="Right" Margin="0,12,8,12"
-                          Visibility="Collapsed" SizeChanged="DateRailResized">
+
+                    <!-- Single Sleek Right-Edge Apple Photos / Immich Timeline Scrubber (Mouse + Touch + Live Floating Date Pill) -->
+                    <Grid x:Name="DateRail" Width="44" HorizontalAlignment="Right" Margin="0,12,2,12"
+                          Background="Transparent"
+                          Visibility="Collapsed"
+                          SizeChanged="DateRailResized"
+                          PointerPressed="DateRail_PointerPressed"
+                          PointerMoved="DateRail_PointerMoved"
+                          PointerReleased="DateRail_PointerReleased"
+                          PointerCaptureLost="DateRail_PointerCaptureLost">
+                        <Border Width="3" CornerRadius="1.5" HorizontalAlignment="Center" Margin="0,14"
+                                Background="{ThemeResource SubtleFillColorTertiaryBrush}" IsHitTestVisible="False" />
                         <Border x:Name="DateHandle" Background="{ThemeResource LiquidGlassCapsuleBrush}"
                                 BorderBrush="{ThemeResource LiquidGlassSpecularBorderBrush}" BorderThickness="1"
-                                CornerRadius="22" Width="44" Height="52" VerticalAlignment="Top" ManipulationMode="TranslateY"
-                                ManipulationStarted="DateDragStart" ManipulationDelta="DateDrag" ManipulationCompleted="DateDragEnd"
-                                ToolTipService.ToolTip="上下拖动浏览时间轴">
-                            <StackPanel VerticalAlignment="Center" Spacing="4">
-                                <FontIcon Glyph="&#xE70E;" FontSize="13" />
-                                <FontIcon Glyph="&#xE70D;" FontSize="13" />
+                                CornerRadius="18" Width="36" Height="44" VerticalAlignment="Top"
+                                HorizontalAlignment="Center" IsHitTestVisible="False"
+                                ToolTipService.ToolTip="上下拖动或点击浏览时间轴">
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <FontIcon Glyph="&#xE70E;" FontSize="11" />
+                                <FontIcon Glyph="&#xE70D;" FontSize="11" />
                             </StackPanel>
                         </Border>
                     </Grid>

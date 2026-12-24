@@ -263,8 +263,13 @@ actor MobileLanStashDsmClient {
             "datefrom": "0", "dateto": "0"
         ])
         let arr = (d["logs"] ?? d["events"] ?? d["data"] ?? d["list"]) as? [[String: Any]] ?? []
-        return arr.enumerated().map { i, o in
-            MobileLanStashDockerLog(id: "\(i)", line: "[\((o["time"] as? String) ?? "")] \((o["container"] as? String) ?? ""): \((o["msg"] as? String) ?? (o["message"] as? String) ?? "")")
+        return arr.enumerated().compactMap { i, o in
+            let time = (o["time"] as? String) ?? (o["date"] as? String) ?? (o["timestamp"] as? String) ?? ""
+            let lvl = (o["level"] as? String) ?? (o["loglevel"] as? String) ?? "INFO"
+            let who = (o["container"] as? String) ?? (o["user"] as? String) ?? (o["name"] as? String) ?? "Docker"
+            let msg = (o["event"] as? String) ?? (o["message"] as? String) ?? (o["description"] as? String) ?? (o["msg"] as? String) ?? (o["content"] as? String) ?? ""
+            guard !msg.isEmpty else { return nil }
+            return MobileLanStashDockerLog(id: "\(i)", line: "[\(time)] [\(lvl)] \(who): \(msg)")
         }
     }
 

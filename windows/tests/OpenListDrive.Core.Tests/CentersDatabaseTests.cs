@@ -1,4 +1,5 @@
-﻿using OpenListDrive.Core.Models;
+﻿using OpenListDrive.Core.Media;
+using OpenListDrive.Core.Models;
 using OpenListDrive.Core.Storage;
 using Xunit;
 
@@ -110,5 +111,31 @@ public sealed class CentersDatabaseTests : IDisposable
 
         db.DeleteLibraryScope("sc1");
         Assert.Empty(db.ListLibraryScopes("anime"));
+    }
+
+    [Fact]
+    public void TimelineSectionBuilder_NeverMixesDifferentDaysOrMonthsInSameRow()
+    {
+        var day1 = new DateTimeOffset(2026, 12, 20, 15, 0, 0, TimeSpan.FromHours(8));
+        var day2 = new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.FromHours(8));
+        var prevMonth = new DateTimeOffset(2026, 11, 5, 9, 0, 0, TimeSpan.FromHours(8));
+
+        var dates = new DateTimeOffset?[] { day1, day1, day2, prevMonth };
+        var aspects = new[] { 1.5, 0.75, 1.33, 1.0 };
+
+        var byDay = TimelineSectionBuilder.BuildGroupedRows(dates, aspects, TimelineGranularity.Day, 1000, 180);
+        Assert.Equal(3, byDay.Count);
+        Assert.Equal(2, byDay[0].Count);
+        Assert.Equal(0, byDay[0].StartIndex);
+        Assert.Equal(1, byDay[1].Count);
+        Assert.Equal(2, byDay[1].StartIndex);
+        Assert.Equal(1, byDay[2].Count);
+        Assert.Equal(3, byDay[2].StartIndex);
+        Assert.All(byDay, g => Assert.Equal(g.Count, g.Rows.Sum(r => r.Widths.Length)));
+
+        var byMonth = TimelineSectionBuilder.BuildGroupedRows(dates, aspects, TimelineGranularity.Month, 1000, 180);
+        Assert.Equal(2, byMonth.Count);
+        Assert.Equal(3, byMonth[0].Count);
+        Assert.Equal(1, byMonth[1].Count);
     }
 }

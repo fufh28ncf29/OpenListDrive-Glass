@@ -74,10 +74,16 @@ public sealed class FsTileVm : INotifyPropertyChanged
             _thumbnail = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FallbackIconVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FolderPlaceholderVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilePlaceholderVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ThumbnailVisibility)));
         }
     }
 
     public Visibility FallbackIconVisibility => _thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FolderPlaceholderVisibility => (_thumbnail is null && Raw.IsDir) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FilePlaceholderVisibility => (_thumbnail is null && !Raw.IsDir) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ThumbnailVisibility => _thumbnail is not null ? Visibility.Visible : Visibility.Collapsed;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public FsTileVm(DsmFileItem raw, string? displayTitle = null, string? matchedPosterPath = null, IReadOnlyList<string>? siblingSubs = null)
@@ -174,10 +180,12 @@ public sealed class SynoPhotoTileVm : INotifyPropertyChanged
     public SynoPhotoTileVm(DsmPhotoItem raw, string dateTag = "") { Raw = raw; DateTag = dateTag; }
 }
 
-public sealed class SynoPhotoRow(SynoPhotoTileVm[] tiles, int rowIndex)
+public sealed class SynoPhotoRow(SynoPhotoTileVm[] tiles, int rowIndex, int startItemIndex, string groupKey)
 {
     public SynoPhotoTileVm[] Tiles { get; } = tiles;
-    public int RowIndex { get; } = rowIndex;
+    public int RowIndex { get; set; } = rowIndex;
+    public int StartItemIndex { get; } = startItemIndex;
+    public string GroupKey { get; } = groupKey;
 
     public void ApplyJustifiedSizes(double height, double[] widths)
     {
@@ -218,15 +226,18 @@ public sealed partial class DevicesPage : Page
     private List<FsTileVm> _fsVisibleTiles = new();
     private CancellationTokenSource? _fsThumbCts;
 
-    // Synology Photos state (Unified 时光相册 Justified Timeline + Virtualized Lazy Thumbnails + AI people/places/concepts/albums)
+    // Synology Photos state (Unified 时光相册 Grouped Timeline + True Incremental Infinite Scroll + AI people/places/concepts/albums)
     private string _photoMode = "timeline"; // timeline | people | places | concepts | albums
     private int? _photoFilterAlbumId;
     private int? _photoFilterPersonId;
     private int? _photoFilterPlaceId;
     private int? _photoFilterConceptId;
     private string _photoFilterLabel = "";
+    private TimelineGranularity _synoGranularity = TimelineGranularity.Day;
     private readonly List<SynoPhotoTileVm> _photoTiles = new();
-    private SynoPhotoRow[] _photoRows = Array.Empty<SynoPhotoRow>();
+    private readonly ObservableCollection<object> _synoTimelineItems = new();
+    private readonly List<int> _synoItemToTimelineIndex = new();
+    private int _synoTotalRowCount;
     private double _photoAlbumWidth = 960;
     private int _photoDensity = 5;
     private int _photoNextOffset;
@@ -236,13 +247,26 @@ public sealed partial class DevicesPage : Page
     private readonly Dictionary<DependencyObject, CancellationTokenSource> _realizedPhotoRows = new();
     private readonly SemaphoreSlim _photoThumbSlots = new(4, 4);
     private bool _isGalleryDialogOpen;
+    private double _synoDateRatio;
+    private bool _synoDraggingDate;
+    private ScrollViewer? _synoDateScroll;
+    private DispatcherTimer? _synoDatePillHideTimer;
 
     public DevicesPage()
     {
         InitializeComponent();
+        SynoPhotosList.ItemsSource = _synoTimelineItems;
+        _synoDatePillHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+        _synoDatePillHideTimer.Tick += (_, _) =>
+        {
+            _synoDatePillHideTimer?.Stop();
+            if (!_synoDraggingDate && SynoDatePill is not null) SynoDatePill.Visibility = Visibility.Collapsed;
+        };
         Loaded += (_, _) => ReloadDevicesAndAutoConnect();
         Unloaded += (_, _) =>
         {
+            _synoDatePillHideTimer?.Stop();
+            if (_synoDateScroll is not null) _synoDateScroll.ViewChanged -= SynoDateScrolled;
             _fsThumbCts?.Cancel();
             _photoThumbCts?.Cancel();
             ClearRealizedPhotoRows();
@@ -314,6 +338,8 @@ public sealed partial class DevicesPage : Page
     {
         var tag = (sender as FrameworkElement)?.Tag as string ?? "aria2";
         _activeSection = tag;
+        bool isFullHeightPanel = tag is "filestation" or "synophotos";
+        StandardModulesScroller.Visibility = isFullHeightPanel ? Visibility.Collapsed : Visibility.Visible;
         Aria2Panel.Visibility = tag == "aria2" ? Visibility.Visible : Visibility.Collapsed;
         QbPanel.Visibility = tag == "qb" ? Visibility.Visible : Visibility.Collapsed;
         DsmPanel.Visibility = tag == "dsm" ? Visibility.Visible : Visibility.Collapsed;
@@ -696,14 +722,32 @@ public sealed partial class DevicesPage : Page
         if (!await EnsureDsmAsync()) return;
         try
         {
-            var logs = await DsmClient.FetchContainerLogsAsync(150, containerFilter);
+            var logs = await DsmClient.FetchContainerLogsAsync(200, containerFilter);
             var text = logs.Count > 0
-                ? string.Join("\n", logs.Select(l => $"[{l.Time}] [{l.Level}] {l.Container}: {l.Message}"))
-                : "暂无匹配的容器日志记录";
+                ? string.Join("\n", logs.Select(l =>
+                {
+                    var ts = string.IsNullOrWhiteSpace(l.Time) ? "" : $"[{l.Time}] ";
+                    var lvl = string.IsNullOrWhiteSpace(l.Level) ? "" : $"[{l.Level}] ";
+                    var who = string.IsNullOrWhiteSpace(l.Container) ? "" : $"{l.Container}: ";
+                    return $"{ts}{lvl}{who}{l.Message}";
+                }))
+                : "暂无匹配的容器日志记录（已查询 SYNO.Docker.Container.Log 与 SYNO.Docker.Log）";
             var dlg = new ContentDialog
             {
                 Title = string.IsNullOrWhiteSpace(containerFilter) ? "Container Manager 活动日志" : $"容器日志 — {containerFilter}",
-                Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 480 },
+                Content = new ScrollViewer
+                {
+                    Content = new TextBlock
+                    {
+                        Text = text,
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                        FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+                        FontSize = 12
+                    },
+                    MaxHeight = 520,
+                    MinWidth = 540
+                },
                 CloseButtonText = "关闭",
                 XamlRoot = XamlRoot
             };
@@ -1030,11 +1074,20 @@ public sealed partial class DevicesPage : Page
         }
         if (tile.IsVideo)
         {
-            var streamUrl = DsmClient.BuildFileStationDownloadUrl(tile.Raw.Path, inlineOpen: true);
-            var subUris = tile.SiblingSubtitlePaths.Select(p => new Uri(DsmClient.BuildFileStationDownloadUrl(p, inlineOpen: true))).ToList();
-            if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(new Uri(streamUrl), tile.DisplayName, subUris))
+            // Route through our loopback LocalMediaStreamProxy with Cookie: id=<sid> + X-SYNO-TOKEN + LAN self-signed TLS support!
+            // Passing raw https://...:5001 DSM URL directly to mpv fails auth/TLS and leaves mpv blank ("Drop files or URLs").
+            var rawStreamUrl = DsmClient.BuildFileStationDownloadUrl(tile.Raw.Path, inlineOpen: true);
+            var dsmHeaders = DsmClient.GetDsmAuthHeaders();
+            var localStreamUri = _coordinator.MediaStreamProxy.RegisterExternalStreamUri(
+                new Uri(rawStreamUrl), dsmHeaders, tile.DisplayName, allowInsecureTls: true);
+            var subUris = tile.SiblingSubtitlePaths
+                .Select(p => _coordinator.MediaStreamProxy.RegisterExternalStreamUri(
+                    new Uri(DsmClient.BuildFileStationDownloadUrl(p, inlineOpen: true)),
+                    dsmHeaders, Path.GetFileName(p), allowInsecureTls: true))
+                .ToList();
+            if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(localStreamUri, tile.DisplayName, subUris))
                 return;
-            Process.Start(new ProcessStartInfo(streamUrl) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(localStreamUri.ToString()) { UseShellExecute = true });
             return;
         }
         // Other files: direct download/open
@@ -1209,18 +1262,21 @@ public sealed partial class DevicesPage : Page
                 return;
             }
 
-            // Unified 时光相册 Virtualized Justified Timeline (with Infinite Pagination!)
+            // Unified 时光相册 Virtualized Grouped Timeline (True Incremental Infinite Scroll, Zero Jump-to-Top!)
             SynoPeopleGrid.Visibility = Visibility.Collapsed;
             SynoCategoryGrid.Visibility = Visibility.Collapsed;
             SynoPhotosList.Visibility = Visibility.Visible;
             SynoPhotoClearFilterBtn.Visibility = hasActiveFilter ? Visibility.Visible : Visibility.Collapsed;
 
             _photoTiles.Clear();
-            _photoRows = Array.Empty<SynoPhotoRow>();
-            SynoPhotosList.ItemsSource = _photoRows;
+            _synoTimelineItems.Clear();
+            _synoItemToTimelineIndex.Clear();
+            _synoTotalRowCount = 0;
             _photoNextOffset = 0;
             _photoHasMore = true;
+            SynoDateRail.Visibility = Visibility.Collapsed;
             await AppendNextPhotoPageAsync(ct);
+            DispatcherQueue.TryEnqueue(BindSynoDateScroll);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -1249,23 +1305,20 @@ public sealed partial class DevicesPage : Page
                 keyword: string.IsNullOrWhiteSpace(kw) ? null : kw,
                 ct: ct);
 
-            string? prevDate = _photoTiles.Count > 0 ? _photoTiles[^1].DateCaption : null;
+            int startIdx = _photoTiles.Count;
             foreach (var p in batch)
-            {
-                var date = p.TimeUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(p.TimeUnix).ToLocalTime().ToString("yyyy-MM-dd") : "";
-                var tag = (!string.IsNullOrEmpty(date) && date != prevDate) ? date : "";
-                if (!string.IsNullOrEmpty(date)) prevDate = date;
-                _photoTiles.Add(new SynoPhotoTileVm(p, tag));
-            }
+                _photoTiles.Add(new SynoPhotoTileVm(p));
 
             _photoNextOffset += batch.Count;
             _photoHasMore = batch.Count >= pageSize;
             SynoPhotoLoadMoreBar.Visibility = _photoHasMore ? Visibility.Visible : Visibility.Collapsed;
 
             var prefix = string.IsNullOrWhiteSpace(_photoFilterLabel) ? (IsSharedPhotoSpace ? "共享空间" : "个人空间") : _photoFilterLabel;
-            SynoPhotosStatusText.Text = $"{prefix} · 已加载 {_photoTiles.Count} 项（与时光相册一致的等高时间轴排版{(_photoHasMore ? "，向下滚动自动加载更多" : "，已加载全部")}）";
+            SynoPhotosStatusText.Text = $"{prefix} · 已加载 {_photoTiles.Count} 项（按日期分组 · {(_photoHasMore ? "向下滚动自动无缝加载" : "已加载全部")}）";
 
-            LayoutSynoPhotos();
+            if (batch.Count > 0)
+                AppendSynoPhotoBatchIncrementally(startIdx);
+            SynoDateRail.Visibility = _photoTiles.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -1278,50 +1331,263 @@ public sealed partial class DevicesPage : Page
         }
     }
 
+    private void SynoGranularity_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || SynoGranularityCombo is null) return;
+        _synoGranularity = (TimelineGranularity)Math.Clamp(SynoGranularityCombo.SelectedIndex, 0, 2);
+        RebuildFullSynoTimeline();
+    }
+
     private void SynoPhotoSizeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-        => LayoutSynoPhotos();
+    {
+        if (IsLoaded && _photoTiles.Count > 0) RebuildFullSynoTimeline();
+    }
 
     private void SynoPhotosList_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 2) LayoutSynoPhotos();
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 4 && _photoTiles.Count > 0)
+            RebuildFullSynoTimeline();
     }
 
-    private void LayoutSynoPhotos()
+    private double ResolveSynoAlbumWidth()
     {
-        if (SynoPhotosList is null || SynoPhotoSizeSlider is null) return;
-        if (_photoTiles.Count == 0)
-        {
-            _photoRows = Array.Empty<SynoPhotoRow>();
-            SynoPhotosList.ItemsSource = _photoRows;
-            return;
-        }
-
-        double width = SynoPhotosList.ActualWidth > 100 ? Math.Floor(SynoPhotosList.ActualWidth) - 18 : _photoAlbumWidth;
+        double width = SynoPhotosList.ActualWidth > 100 ? Math.Floor(SynoPhotosList.ActualWidth) - 54 : _photoAlbumWidth;
         _photoAlbumWidth = Math.Max(260, width);
-        double targetHeight = Math.Clamp(SynoPhotoSizeSlider.Value, 110, 320);
+        double targetHeight = Math.Clamp(SynoPhotoSizeSlider?.Value ?? 176, 110, 320);
         _photoDensity = Math.Max(1, (int)Math.Round(_photoAlbumWidth / targetHeight));
+        return targetHeight;
+    }
 
-        var aspects = new double[_photoTiles.Count];
-        for (int i = 0; i < _photoTiles.Count; i++) aspects[i] = _photoTiles[i].Aspect;
+    private static DateTimeOffset? PhotoTimeOf(SynoPhotoTileVm tile)
+        => tile.Raw.TimeUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(tile.Raw.TimeUnix) : null;
 
-        // Reuse the EXACT same Flickr justified-layout engine as 时光相册 (PhotosPage)!
-        var specs = SharedCoreNativeBridge.ComputeJustifiedRows(aspects, _photoAlbumWidth, targetHeight, spacing: 3.0);
-        var rows = new SynoPhotoRow[specs.Count];
-        int cursor = 0;
-        for (int r = 0; r < specs.Count; r++)
+    /// <summary>
+    /// True incremental append for infinite scroll: NEVER reassigns ListView.ItemsSource!
+    /// Only updates the tail date group in-place and appends new headers &amp; justified rows to the ObservableCollection,
+    /// keeping the user's scroll position 100% locked without jumping back to the top.
+    /// </summary>
+    private void AppendSynoPhotoBatchIncrementally(int batchStartIndex)
+    {
+        if (SynoPhotosList is null || batchStartIndex >= _photoTiles.Count) return;
+        double targetHeight = ResolveSynoAlbumWidth();
+
+        // Check if the first photo of the new page continues the last date group already in _synoTimelineItems
+        int layoutStartIndex = batchStartIndex;
+        TimelineSectionHeaderItem? tailHeader = null;
+        if (_synoTimelineItems.Count > 0 && batchStartIndex > 0)
         {
-            int count = Math.Min(specs[r].Widths.Length, _photoTiles.Count - cursor);
-            var slice = new SynoPhotoTileVm[count];
-            for (int k = 0; k < count; k++) slice[k] = _photoTiles[cursor + k];
-            var row = new SynoPhotoRow(slice, r);
-            row.ApplyJustifiedSizes(specs[r].Height, specs[r].Widths);
-            rows[r] = row;
-            cursor += count;
+            var newFirstKey = TimelineSectionBuilder.FormatGroupKey(PhotoTimeOf(_photoTiles[batchStartIndex]), _synoGranularity);
+            // Find the last header in _synoTimelineItems
+            int lastHeaderIdx = -1;
+            for (int i = _synoTimelineItems.Count - 1; i >= 0; i--)
+            {
+                if (_synoTimelineItems[i] is TimelineSectionHeaderItem hdr)
+                {
+                    lastHeaderIdx = i;
+                    tailHeader = hdr;
+                    break;
+                }
+            }
+            if (tailHeader is not null && tailHeader.GroupKey == newFirstKey && lastHeaderIdx >= 0)
+            {
+                // Re-layout only this last date group cleanly in-place without touching any earlier rows!
+                layoutStartIndex = tailHeader.FirstItemIndex;
+                while (_synoTimelineItems.Count > lastHeaderIdx + 1)
+                {
+                    if (_synoTimelineItems[^1] is SynoPhotoRow) _synoTotalRowCount = Math.Max(0, _synoTotalRowCount - 1);
+                    _synoTimelineItems.RemoveAt(_synoTimelineItems.Count - 1);
+                }
+                while (_synoItemToTimelineIndex.Count > layoutStartIndex)
+                    _synoItemToTimelineIndex.RemoveAt(_synoItemToTimelineIndex.Count - 1);
+            }
+            else
+            {
+                tailHeader = null;
+            }
         }
 
-        _photoRows = rows;
+        int sliceCount = _photoTiles.Count - layoutStartIndex;
+        var dates = new DateTimeOffset?[sliceCount];
+        var aspects = new double[sliceCount];
+        for (int i = 0; i < sliceCount; i++)
+        {
+            var t = _photoTiles[layoutStartIndex + i];
+            dates[i] = PhotoTimeOf(t);
+            aspects[i] = t.Aspect;
+        }
+
+        var groups = TimelineSectionBuilder.BuildGroupedRows(dates, aspects, _synoGranularity, _photoAlbumWidth, targetHeight, spacing: 3.0);
+        for (int gIdx = 0; gIdx < groups.Count; gIdx++)
+        {
+            var grp = groups[gIdx];
+            int absStart = layoutStartIndex + grp.StartIndex;
+            if (gIdx == 0 && tailHeader is not null)
+            {
+                tailHeader.ItemCount = grp.Count;
+            }
+            else
+            {
+                _synoTimelineItems.Add(new TimelineSectionHeaderItem(grp.GroupKey, grp.Title, absStart, grp.Count));
+            }
+
+            int cursor = absStart;
+            foreach (var spec in grp.Rows)
+            {
+                int count = Math.Min(spec.Widths.Length, absStart + grp.Count - cursor);
+                if (count <= 0) break;
+                var slice = new SynoPhotoTileVm[count];
+                int timelinePos = _synoTimelineItems.Count;
+                for (int k = 0; k < count; k++)
+                {
+                    slice[k] = _photoTiles[cursor + k];
+                    _synoItemToTimelineIndex.Add(timelinePos);
+                }
+                var row = new SynoPhotoRow(slice, _synoTotalRowCount++, cursor, grp.GroupKey);
+                row.ApplyJustifiedSizes(spec.Height, spec.Widths);
+                _synoTimelineItems.Add(row);
+                cursor += count;
+            }
+        }
+    }
+
+    private void RebuildFullSynoTimeline()
+    {
+        if (SynoPhotosList is null) return;
+        int firstVisibleIdx = Math.Max(0, (SynoPhotosList.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? 0);
+        int anchorItem = 0;
+        if (firstVisibleIdx < _synoTimelineItems.Count)
+        {
+            anchorItem = _synoTimelineItems[firstVisibleIdx] switch
+            {
+                TimelineSectionHeaderItem hdr => hdr.FirstItemIndex,
+                SynoPhotoRow r => r.StartItemIndex,
+                _ => 0
+            };
+        }
+
         ClearRealizedPhotoRows();
-        SynoPhotosList.ItemsSource = _photoRows;
+        _synoTimelineItems.Clear();
+        _synoItemToTimelineIndex.Clear();
+        _synoTotalRowCount = 0;
+        if (_photoTiles.Count > 0)
+        {
+            AppendSynoPhotoBatchIncrementally(0);
+            if (anchorItem > 0 && anchorItem < _synoItemToTimelineIndex.Count)
+            {
+                var target = _synoItemToTimelineIndex[anchorItem];
+                if (target >= 0 && target < _synoTimelineItems.Count)
+                    SynoPhotosList.ScrollIntoView(_synoTimelineItems[target], ScrollIntoViewAlignment.Leading);
+            }
+        }
+    }
+
+    private static ScrollViewer? FindChildScrollViewer(DependencyObject root)
+    {
+        if (root is ScrollViewer sv) return sv;
+        for (int i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+            if (FindChildScrollViewer(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i)) is { } found) return found;
+        return null;
+    }
+
+    private void BindSynoDateScroll()
+    {
+        if (_synoDateScroll is not null) _synoDateScroll.ViewChanged -= SynoDateScrolled;
+        _synoDateScroll = FindChildScrollViewer(SynoPhotosList);
+        if (_synoDateScroll is not null) _synoDateScroll.ViewChanged += SynoDateScrolled;
+        UpdateSynoDate(0, showPill: false);
+    }
+
+    private void SynoDateScrolled(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_synoDateScroll is not { ScrollableHeight: > 0 } sv) return;
+        if (!_synoDraggingDate)
+            UpdateSynoDate(sv.VerticalOffset / sv.ScrollableHeight, showPill: true);
+        if (_photoHasMore && !_photoIsLoadingMore && sv.VerticalOffset >= sv.ScrollableHeight - 480)
+            _ = AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
+    }
+
+    private void SynoDateRail_Resized(object sender, SizeChangedEventArgs e) => UpdateSynoDate(_synoDateRatio, showPill: false);
+
+    private void UpdateSynoDate(double ratio, bool showPill)
+    {
+        if (_photoTiles.Count == 0 || SynoDatePill is null || SynoDateHandle is null) return;
+        _synoDateRatio = Math.Clamp(ratio, 0, 1);
+        double trackHeight = Math.Max(1, SynoDateRail.ActualHeight - 44);
+        double top = _synoDateRatio * trackHeight;
+        SynoDateHandle.Margin = new Thickness(0, top, 0, 0);
+        SynoDatePill.Margin = new Thickness(0, top + 12, 54, 0);
+
+        int idx;
+        if (!_synoDraggingDate && SynoPhotosList.ItemsPanelRoot is ItemsStackPanel isp && isp.FirstVisibleIndex >= 0 && isp.FirstVisibleIndex < _synoTimelineItems.Count)
+        {
+            idx = _synoTimelineItems[isp.FirstVisibleIndex] switch
+            {
+                TimelineSectionHeaderItem hdr => hdr.FirstItemIndex,
+                SynoPhotoRow r => r.StartItemIndex,
+                _ => (int)Math.Round(_synoDateRatio * (_photoTiles.Count - 1))
+            };
+        }
+        else
+        {
+            idx = (int)Math.Round(_synoDateRatio * (_photoTiles.Count - 1));
+        }
+        idx = Math.Clamp(idx, 0, _photoTiles.Count - 1);
+        SynoDateLabel.Text = TimelineSectionBuilder.FormatScrubberLabel(PhotoTimeOf(_photoTiles[idx]), _synoGranularity);
+
+        if (showPill)
+        {
+            SynoDatePill.Visibility = Visibility.Visible;
+            if (!_synoDraggingDate)
+            {
+                _synoDatePillHideTimer?.Stop();
+                _synoDatePillHideTimer?.Start();
+            }
+        }
+        if (_synoDraggingDate && idx < _synoItemToTimelineIndex.Count)
+        {
+            var targetIdx = _synoItemToTimelineIndex[idx];
+            if (targetIdx >= 0 && targetIdx < _synoTimelineItems.Count)
+                SynoPhotosList.ScrollIntoView(_synoTimelineItems[targetIdx], ScrollIntoViewAlignment.Leading);
+        }
+    }
+
+    private void ScrubSynoToY(double y)
+    {
+        double trackHeight = Math.Max(1, SynoDateRail.ActualHeight - 44);
+        UpdateSynoDate(Math.Clamp((y - 22) / trackHeight, 0, 1), showPill: true);
+    }
+
+    private void SynoDateRail_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _synoDraggingDate = true;
+        _synoDatePillHideTimer?.Stop();
+        SynoDateRail.CapturePointer(e.Pointer);
+        ScrubSynoToY(e.GetCurrentPoint(SynoDateRail).Position.Y);
+        e.Handled = true;
+    }
+
+    private void SynoDateRail_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_synoDraggingDate) return;
+        ScrubSynoToY(e.GetCurrentPoint(SynoDateRail).Position.Y);
+        e.Handled = true;
+    }
+
+    private void SynoDateRail_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_synoDraggingDate) return;
+        _synoDraggingDate = false;
+        SynoDateRail.ReleasePointerCapture(e.Pointer);
+        _synoDatePillHideTimer?.Stop();
+        _synoDatePillHideTimer?.Start();
+        e.Handled = true;
+    }
+
+    private void SynoDateRail_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _synoDraggingDate = false;
+        _synoDatePillHideTimer?.Stop();
+        _synoDatePillHideTimer?.Start();
     }
 
     private void SynoPhotosList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -1333,7 +1599,7 @@ public sealed partial class DevicesPage : Page
         if (args.InRecycleQueue || args.Item is not SynoPhotoRow row) return;
 
         // Auto-load next page smoothly when realizing rows near the bottom of the virtualized ListView!
-        if (_photoHasMore && !_photoIsLoadingMore && row.RowIndex >= _photoRows.Length - 3)
+        if (_photoHasMore && !_photoIsLoadingMore && row.RowIndex >= _synoTotalRowCount - 4)
         {
             _ = AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
         }
@@ -1379,16 +1645,6 @@ public sealed partial class DevicesPage : Page
         }
         catch (OperationCanceledException) { }
         catch { }
-    }
-
-    private void RootScroller_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
-    {
-        if (_activeSection != "synophotos" || SynoPhotosList.Visibility != Visibility.Visible) return;
-        if (!_photoHasMore || _photoIsLoadingMore) return;
-        if (RootScroller.ScrollableHeight > 0 && RootScroller.VerticalOffset >= RootScroller.ScrollableHeight - 400)
-        {
-            _ = AppendNextPhotoPageAsync(_photoThumbCts?.Token ?? CancellationToken.None);
-        }
     }
 
     private async void SynoPhotoLoadMore_Click(object sender, RoutedEventArgs e)
@@ -1465,10 +1721,13 @@ public sealed partial class DevicesPage : Page
         if ((sender as FrameworkElement)?.DataContext is not SynoPhotoTileVm clicked) return;
         if (clicked.IsVideo)
         {
-            var url = DsmClient.BuildPhotoDownloadUrl(clicked.Raw);
-            if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(new Uri(url), clicked.Raw.Filename))
+            // Route Synology Photos video through loopback LocalMediaStreamProxy (Cookie + X-SYNO-TOKEN + LAN self-signed TLS)!
+            var rawUrl = DsmClient.BuildPhotoDownloadUrl(clicked.Raw);
+            var localUri = _coordinator.MediaStreamProxy.RegisterExternalStreamUri(
+                new Uri(rawUrl), DsmClient.GetDsmAuthHeaders(), clicked.Raw.Filename, allowInsecureTls: true);
+            if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(localUri, clicked.Raw.Filename))
                 return;
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(localUri.ToString()) { UseShellExecute = true });
             return;
         }
         if (_isGalleryDialogOpen) return;

@@ -14,7 +14,10 @@ namespace OpenListDrive.Service;
 /// </summary>
 public sealed class LocalMediaStreamProxy : IDisposable
 {
+    private sealed record ExternalStreamSpec(Uri UpstreamUri, IReadOnlyDictionary<string, string> Headers, string FileName, bool AllowInsecureTls);
+
     private readonly ConcurrentDictionary<string, (OpenListClient Client, RemoteFileItem Item)> _entries = new();
+    private readonly ConcurrentDictionary<string, ExternalStreamSpec> _externalEntries = new();
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private int _port;
@@ -46,6 +49,32 @@ public sealed class LocalMediaStreamProxy : IDisposable
         return new Uri($"http://127.0.0.1:{_port}/stream/{id}/{safeFileName}");
     }
 
+    /// <summary>
+    /// Registers an authenticated external stream (e.g., Synology DSM File Station / Synology Photos video)
+    /// behind the local loopback HTTP Range proxy so mpv / MediaPlayerElement receive proper Cookie/X-SYNO-TOKEN
+    /// headers and self-signed LAN HTTPS works transparently without TLS/auth failures.
+    /// </summary>
+    public Uri RegisterExternalStreamUri(
+        Uri upstreamUri,
+        IReadOnlyDictionary<string, string>? headers,
+        string fileName,
+        bool allowInsecureTls = false)
+    {
+        EnsureStarted();
+        var id = "ext-" + Guid.NewGuid().ToString("N");
+        var copiedHeaders = headers is null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase);
+        _externalEntries[id] = new ExternalStreamSpec(upstreamUri, copiedHeaders, string.IsNullOrWhiteSpace(fileName) ? "media.bin" : fileName, allowInsecureTls);
+        if (_externalEntries.Count > 64)
+        {
+            foreach (var oldKey in _externalEntries.Keys.Take(_externalEntries.Count - 32))
+                _externalEntries.TryRemove(oldKey, out _);
+        }
+        var safeFileName = Uri.EscapeDataString(string.IsNullOrWhiteSpace(fileName) ? "media.bin" : fileName);
+        return new Uri($"http://127.0.0.1:{_port}/stream/{id}/{safeFileName}");
+    }
+
     private async Task AcceptLoopAsync(HttpListener listener, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && listener.IsListening)
@@ -62,7 +91,20 @@ public sealed class LocalMediaStreamProxy : IDisposable
         try
         {
             var segs = ctx.Request.Url?.AbsolutePath.Trim('/').Split('/') ?? [];
-            if (segs.Length < 2 || !_entries.TryGetValue(segs[1], out var entry))
+            if (segs.Length < 2)
+            {
+                ctx.Response.StatusCode = 404;
+                ctx.Response.Close();
+                return;
+            }
+
+            if (_externalEntries.TryGetValue(segs[1], out var extSpec))
+            {
+                await HandleExternalStreamAsync(ctx, extSpec, ct);
+                return;
+            }
+
+            if (!_entries.TryGetValue(segs[1], out var entry))
             {
                 ctx.Response.StatusCode = 404;
                 ctx.Response.Close();
@@ -117,6 +159,56 @@ public sealed class LocalMediaStreamProxy : IDisposable
                 }
                 ctx.Response.OutputStream.Close();
             }
+        }
+        catch
+        {
+            try { ctx.Response.Abort(); } catch { }
+        }
+    }
+
+    private async Task HandleExternalStreamAsync(HttpListenerContext ctx, ExternalStreamSpec spec, CancellationToken ct)
+    {
+        try
+        {
+            using var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = true,
+                ServerCertificateCustomValidationCallback = spec.AllowInsecureTls
+                    ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                    : null
+            };
+            using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            var method = ctx.Request.HttpMethod.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+                ? HttpMethod.Head : HttpMethod.Get;
+            using var req = new HttpRequestMessage(method, spec.UpstreamUri);
+            foreach (var kv in spec.Headers)
+                req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            var rangeHeader = ctx.Request.Headers["Range"];
+            if (!string.IsNullOrWhiteSpace(rangeHeader))
+                req.Headers.TryAddWithoutValidation("Range", rangeHeader);
+
+            using var upstream = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            ctx.Response.StatusCode = (int)upstream.StatusCode;
+            var upstreamCt = upstream.Content.Headers.ContentType?.MediaType;
+            ctx.Response.ContentType = !string.IsNullOrWhiteSpace(upstreamCt) &&
+                !upstreamCt.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
+                ? upstreamCt
+                : GuessMimeType(spec.FileName);
+            ctx.Response.AddHeader("Accept-Ranges", "bytes");
+            ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
+            ctx.Response.AddHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
+
+            if (upstream.Content.Headers.ContentRange is { } cr)
+                ctx.Response.AddHeader("Content-Range", cr.ToString());
+            if (upstream.Content.Headers.ContentLength is long cl)
+                ctx.Response.ContentLength64 = cl;
+
+            if (method == HttpMethod.Get)
+            {
+                await using var stream = await upstream.Content.ReadAsStreamAsync(ct);
+                await stream.CopyToAsync(ctx.Response.OutputStream, 128 * 1024, ct);
+            }
+            ctx.Response.OutputStream.Close();
         }
         catch
         {

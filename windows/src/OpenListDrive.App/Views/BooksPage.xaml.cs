@@ -39,48 +39,97 @@ public sealed partial class BooksPage : Page
     public BooksPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => LoadBookshelf();
+        Loaded += (_, _) => _ = LoadBookshelfAsync();
     }
 
-    private void LoadBookshelf()
+    private void ShowAllBooksToggle_Click(object sender, RoutedEventArgs e) => _ = LoadBookshelfAsync();
+
+    private void EnableShowAllBooks_Click(object sender, RoutedEventArgs e)
+    {
+        BooksShowAllToggle.IsChecked = true;
+        _ = LoadBookshelfAsync();
+    }
+
+    private async Task LoadBookshelfAsync()
     {
         var site = _coordinator.SelectedSite;
         if (site is null) return;
+        bool includeAllIndexed = BooksShowAllToggle.IsChecked == true;
 
         try
         {
-            var db = _coordinator.Database;
-            var bookExts = new[] { "epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr" };
-            var scopes = db.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
-            var progressMap = db.ListRecentProgress(site.Id, "book", 500).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
-
-            // Zero duplicate DB: directly query existing `dir_index_entries`!
-            var files = scopes.Count > 0
-                ? scopes.SelectMany(s => db.QueryIndexedFilesByExtensions(site.Id, s.RootPath, bookExts, 5000)).DistinctBy(f => f.Path).ToList()
-                : db.QueryIndexedFilesByExtensions(site.Id, "/", bookExts, 5000);
-
-            _allBooks = files.Select(f =>
+            var (scopes, rawRows) = await Task.Run(() =>
             {
-                var ext = Path.GetExtension(f.Name).TrimStart('.').ToLowerInvariant();
-                var kind = ext switch
+                var db = _coordinator.Database;
+                var bookExts = new[] { "epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr" };
+                var scList = db.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
+                if (scList.Count == 0 && !includeAllIndexed)
+                    return (scList, new List<(RemoteFileItem File, string Kind, string Badge, double Progress, string Cfi, int PaletteIdx)>());
+
+                var progressMap = db.ListRecentProgress(site.Id, "book", 500).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
+                var fileList = new List<RemoteFileItem>();
+                foreach (var sc in scList)
+                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, bookExts, 5000));
+                if (includeAllIndexed)
+                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", bookExts, 5000));
+
+                var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
+                var rows = files.Select(f =>
                 {
-                    "pdf" => "pdf",
-                    "cbz" or "cbr" => "comic",
-                    "txt" or "md" or "markdown" => "text",
-                    _ => "ebook"
-                };
-                progressMap.TryGetValue(f.Path, out var prog);
-                var color = SpinePalette[Math.Abs(f.Name.GetHashCode()) % SpinePalette.Length];
-                return new BookTileVm(f, kind, ext.ToUpperInvariant(), (prog?.PositionSec ?? 0) * 100.0, prog?.CfiOrPage ?? "", new SolidColorBrush(color));
-            }).OrderByDescending(b => b.ProgressPercent > 0).ThenBy(b => b.DisplayTitle).ToList();
+                    var ext = Path.GetExtension(f.Name).TrimStart('.').ToLowerInvariant();
+                    var kind = ext switch
+                    {
+                        "pdf" => "pdf",
+                        "cbz" or "cbr" => "comic",
+                        "txt" or "md" or "markdown" => "text",
+                        _ => "ebook"
+                    };
+                    progressMap.TryGetValue(f.Path, out var prog);
+                    return (f, kind, ext.ToUpperInvariant(), (prog?.PositionSec ?? 0) * 100.0, prog?.CfiOrPage ?? "", Math.Abs(f.Name.GetHashCode()) % SpinePalette.Length);
+                }).OrderByDescending(b => b.Item4 > 0).ThenBy(b => Path.GetFileNameWithoutExtension(b.f.Name)).ToList();
+                return (scList, rows);
+            });
+
+            // Reuse 6 cached SolidColorBrushes instead of allocating thousands on UI thread!
+            var cachedBrushes = SpinePalette.Select(c => new SolidColorBrush(c)).ToArray();
+            _allBooks = rawRows.Select(r => new BookTileVm(r.File, r.Kind, r.Badge, r.Progress, r.Cfi, cachedBrushes[r.PaletteIdx])).ToList();
 
             BooksCountBadge.Text = $"{_allBooks.Count} 本图书";
-            ApplyFilter();
+            bool showEmpty = scopes.Count == 0 && !includeAllIndexed;
+            BooksEmptyPanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+            BooksGrid.Visibility = showEmpty ? Visibility.Collapsed : Visibility.Visible;
+            if (!showEmpty) ApplyFilter();
+            else BooksGrid.ItemsSource = null;
         }
         catch (Exception ex)
         {
             _coordinator.PostError($"加载图书中心失败：{ex.Message}");
         }
+    }
+
+    private async void ManageBookScopes_Click(object sender, RoutedEventArgs e)
+    {
+        var site = _coordinator.SelectedSite;
+        if (site is null) return;
+        var scopes = _coordinator.Database.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
+        var p = new StackPanel { Spacing = 8, MinWidth = 420 };
+        if (scopes.Count == 0) p.Children.Add(new TextBlock { Text = "尚未添加任何书库目录。", Opacity = 0.72 });
+        foreach (var sc in scopes)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new TextBlock { Text = $"{sc.Title}（{sc.RootPath}）", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            var rm = new Button { Content = "移除" };
+            Grid.SetColumn(rm, 1);
+            var id = sc.Id;
+            rm.Click += (_, _) => { _coordinator.Database.DeleteLibraryScope(id); rm.IsEnabled = false; rm.Content = "已移除"; };
+            row.Children.Add(rm);
+            p.Children.Add(row);
+        }
+        var dlg = new ContentDialog { Title = "管理图书中心目录", Content = p, CloseButtonText = "完成", XamlRoot = XamlRoot };
+        await dlg.ShowAsync();
+        await LoadBookshelfAsync();
     }
 
     private void ApplyFilter()
@@ -99,7 +148,7 @@ public sealed partial class BooksPage : Page
     }
 
     private void BookSearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
-    private void RefreshBooks_Click(object sender, RoutedEventArgs e) => LoadBookshelf();
+    private void RefreshBooks_Click(object sender, RoutedEventArgs e) => _ = LoadBookshelfAsync();
 
     private async void AddBookScope_Click(object sender, RoutedEventArgs e)
     {
@@ -115,7 +164,7 @@ public sealed partial class BooksPage : Page
         _coordinator.PostInfo($"正在索引「{picker.SelectedPath}」到共享目录库…");
         await OpenListDrive.App.Services.MediaScraperService.EnsureScopeIndexedAsync(_coordinator.Database, site.Id, client, picker.SelectedPath);
         _coordinator.PostInfo($"已将「{picker.SelectedPath}」添加到图书中心");
-        LoadBookshelf();
+        await LoadBookshelfAsync();
     }
 
     private async void BookTile_Click(object sender, ItemClickEventArgs e)
@@ -188,6 +237,6 @@ public sealed partial class BooksPage : Page
         ReaderOverlay.Visibility = Visibility.Collapsed;
         try { ReaderWebView.Source = new Uri("about:blank"); } catch { }
         _activeBook = null;
-        LoadBookshelf();
+        _ = LoadBookshelfAsync();
     }
 }

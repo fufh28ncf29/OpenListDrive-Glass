@@ -247,6 +247,7 @@ public sealed class LanStashDsmClient : IDisposable
             var qs = string.Join("&", allParams.Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
             req = new HttpRequestMessage(HttpMethod.Get, $"{sess.BaseUrl}{path}?{qs}");
         }
+        req.Headers.TryAddWithoutValidation("Cookie", $"id={sess.Sid}");
         if (!string.IsNullOrWhiteSpace(sess.SynoToken))
             req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", sess.SynoToken);
 
@@ -445,11 +446,29 @@ public sealed class LanStashDsmClient : IDisposable
         await CallApiAsync(api, action, preferredVersion: 1, p, usePost: true, ct: ct).ConfigureAwait(false);
     }
 
+    public IReadOnlyDictionary<string, string> GetDsmAuthHeaders()
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Session is null) return headers;
+        if (!string.IsNullOrWhiteSpace(Session.Sid))
+            headers["Cookie"] = $"id={Session.Sid}";
+        if (!string.IsNullOrWhiteSpace(Session.SynoToken))
+            headers["X-SYNO-TOKEN"] = Session.SynoToken;
+        return headers;
+    }
+
     public async Task<IReadOnlyList<DsmDockerLogEntry>> FetchContainerLogsAsync(int limit = 150, string? containerFilter = null, CancellationToken ct = default)
     {
+        // 1. When a specific container is requested, first try SYNO.Docker.Container.Log (real container stdout/stderr!)
+        if (!string.IsNullOrWhiteSpace(containerFilter))
+        {
+            var containerLogs = await TryFetchContainerStdoutLogsAsync(containerFilter.Trim(), limit, ct).ConfigureAwait(false);
+            if (containerLogs.Count > 0) return containerLogs;
+        }
+
+        // 2. Exact LanStash DsmRepository.ContainerManager.Private.cs + ContainerRepository.kt contract:
+        // offset/limit/datefrom/dateto stay raw numbers; string fields are JSON-encoded when requestFormat=="JSON".
         const string api = "SYNO.Docker.Log";
-        // Exact LanStash DsmRepository.ContainerManager.Private.cs:233 contract:
-        // offset/limit/datefrom/dateto stay raw numbers; string fields are JSON-encoded when requestFormat=="JSON"!
         var data = await CallApiAsync(api, "list", preferredVersion: 1,
             new Dictionary<string, string>
             {
@@ -463,16 +482,144 @@ public sealed class LanStashDsmClient : IDisposable
                 ["datefrom"] = "0",
                 ["dateto"] = "0"
             }, ct: ct).ConfigureAwait(false);
-        var arr = (data["logs"] ?? data["events"] ?? data["data"] ?? data["list"]) as JsonArray;
-        var list = new List<DsmDockerLogEntry>();
-        if (arr is null) return list;
-        foreach (var obj in arr.OfType<JsonObject>())
+        var entries = ParseDockerLogs(data, containerFilter);
+        if (entries.Count == 0 && !string.IsNullOrWhiteSpace(containerFilter))
         {
-            list.Add(new DsmDockerLogEntry(
-                Time: FirstNonEmpty(ReadStr(obj, "time"), ReadStr(obj, "timestamp"), ""),
-                Level: FirstNonEmpty(ReadStr(obj, "level"), ReadStr(obj, "loglevel"), "INFO"),
-                Container: FirstNonEmpty(ReadStr(obj, "container"), ReadStr(obj, "name"), ""),
-                Message: FirstNonEmpty(ReadStr(obj, "msg"), ReadStr(obj, "message"), ReadStr(obj, "content"), "")));
+            // Fallback: fetch unfiltered activity logs and filter locally (some DSM builds reject filter_content)
+            var allData = await CallApiAsync(api, "list", preferredVersion: 1,
+                new Dictionary<string, string>
+                {
+                    ["action"] = EncodeParam(api, "load"),
+                    ["offset"] = "0",
+                    ["limit"] = limit.ToString(CultureInfo.InvariantCulture),
+                    ["sort_by"] = EncodeParam(api, "time"),
+                    ["sort_dir"] = EncodeParam(api, "DESC"),
+                    ["loglevel"] = EncodeParam(api, ""),
+                    ["filter_content"] = EncodeParam(api, ""),
+                    ["datefrom"] = "0",
+                    ["dateto"] = "0"
+                }, ct: ct).ConfigureAwait(false);
+            var all = ParseDockerLogs(allData, null);
+            var matched = all.Where(e =>
+                e.Container.Contains(containerFilter, StringComparison.OrdinalIgnoreCase) ||
+                e.Message.Contains(containerFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+            return matched.Count > 0 ? matched : all.Take(50).ToList();
+        }
+        return entries;
+    }
+
+    private async Task<IReadOnlyList<DsmDockerLogEntry>> TryFetchContainerStdoutLogsAsync(string containerName, int limit, CancellationToken ct)
+    {
+        const string api = "SYNO.Docker.Container.Log";
+        if (!_capabilities.ContainsKey(api)) return Array.Empty<DsmDockerLogEntry>();
+
+        // Try DSM Container Manager's container stdout log list/get methods gracefully
+        try
+        {
+            var data = await CallApiAsync(api, "list", preferredVersion: 1,
+                new Dictionary<string, string>
+                {
+                    ["name"] = EncodeParam(api, containerName),
+                    ["offset"] = "0",
+                    ["limit"] = Math.Clamp(limit, 50, 500).ToString(CultureInfo.InvariantCulture),
+                    ["sort_dir"] = EncodeParam(api, "DESC")
+                }, ct: ct).ConfigureAwait(false);
+            var parsed = ParseDockerLogs(data, containerName);
+            if (parsed.Count > 0) return parsed;
+        }
+        catch { }
+
+        try
+        {
+            // Some DSM 7.2 builds require date_list -> get(name, date)
+            var dateList = await CallApiAsync(api, "get_date_list", preferredVersion: 1,
+                new Dictionary<string, string> { ["name"] = EncodeParam(api, containerName) }, ct: ct).ConfigureAwait(false);
+            string? latestDate = null;
+            if ((dateList["date"] ?? dateList["dates"] ?? dateList["list"]) is JsonArray dArr && dArr.Count > 0)
+            {
+                latestDate = dArr.Select(x => x?.ToString()?.Trim('"')).Where(s => !string.IsNullOrWhiteSpace(s)).OrderDescending().FirstOrDefault();
+            }
+            if (!string.IsNullOrWhiteSpace(latestDate))
+            {
+                var data = await CallApiAsync(api, "get", preferredVersion: 1,
+                    new Dictionary<string, string>
+                    {
+                        ["name"] = EncodeParam(api, containerName),
+                        ["date"] = EncodeParam(api, latestDate),
+                        ["offset"] = "0",
+                        ["limit"] = Math.Clamp(limit, 50, 500).ToString(CultureInfo.InvariantCulture)
+                    }, ct: ct).ConfigureAwait(false);
+                var parsed = ParseDockerLogs(data, containerName);
+                if (parsed.Count > 0) return parsed;
+            }
+        }
+        catch { }
+
+        return Array.Empty<DsmDockerLogEntry>();
+    }
+
+    /// <summary>
+    /// Parses both SYNO.Docker.Log (where DSM puts text in "event"!) and SYNO.Docker.Container.Log
+    /// (where DSM puts console lines in "text"/"log"/"msg"/"created"), matching upstream LanStash
+    /// DsmRepository.ContainerManager.Private.cs &amp; ContainerRepository.kt.
+    /// </summary>
+    public static IReadOnlyList<DsmDockerLogEntry> ParseDockerLogs(JsonObject data, string? fallbackContainer = null)
+    {
+        var arr = (data["logs"] ?? data["events"] ?? data["data"] ?? data["list"] ?? data["items"]) as JsonArray;
+        var list = new List<DsmDockerLogEntry>();
+        if (arr is null)
+        {
+            // Handle single string log blob if returned
+            var rawBlob = FirstNonEmpty(ReadStr(data, "logs"), ReadStr(data, "log"), ReadStr(data, "content"));
+            if (!string.IsNullOrWhiteSpace(rawBlob))
+            {
+                foreach (var line in rawBlob.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                    list.Add(new DsmDockerLogEntry("", "INFO", fallbackContainer ?? "container", line.TrimEnd('\r')));
+            }
+            return list;
+        }
+        foreach (var node in arr)
+        {
+            if (node is JsonValue val)
+            {
+                var line = val.ToString().Trim('"');
+                if (!string.IsNullOrWhiteSpace(line))
+                    list.Add(new DsmDockerLogEntry("", "INFO", fallbackContainer ?? "container", line));
+                continue;
+            }
+            if (node is not JsonObject obj) continue;
+            var time = FirstNonEmpty(
+                ReadStr(obj, "time"),
+                ReadStr(obj, "created"),
+                ReadStr(obj, "timestamp"),
+                ReadStr(obj, "date"),
+                ReadStr(obj, "event_time"),
+                ReadStr(obj, "create_time"),
+                ReadStr(obj, "created_at"));
+            var level = FirstNonEmpty(
+                ReadStr(obj, "level"),
+                ReadStr(obj, "loglevel"),
+                ReadStr(obj, "severity"),
+                ReadStr(obj, "stream"),
+                ReadStr(obj, "type"),
+                "INFO");
+            var container = FirstNonEmpty(
+                ReadStr(obj, "container"),
+                ReadStr(obj, "name"),
+                ReadStr(obj, "user"),
+                ReadStr(obj, "username"),
+                fallbackContainer ?? "Docker");
+            var msg = FirstNonEmpty(
+                ReadStr(obj, "event"),
+                ReadStr(obj, "text"),
+                ReadStr(obj, "log"),
+                ReadStr(obj, "message"),
+                ReadStr(obj, "description"),
+                ReadStr(obj, "msg"),
+                ReadStr(obj, "content"),
+                ReadStr(obj, "detail"));
+            if (string.IsNullOrWhiteSpace(msg)) continue;
+            list.Add(new DsmDockerLogEntry(time, level, container, msg));
         }
         return list;
     }
@@ -715,7 +862,8 @@ public sealed class LanStashDsmClient : IDisposable
         var sess = Session ?? throw new InvalidOperationException("尚未登录 DSM");
         var p = Uri.EscapeDataString($"[\"{remotePath.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"]");
         var mode = inlineOpen ? "open" : "download";
-        return $"{sess.BaseUrl}/webapi/entry.cgi?api=SYNO.FileStation.Download&version=2&method=download&path={p}&mode={mode}&_sid={Uri.EscapeDataString(sess.Sid)}";
+        var tokenQ = !string.IsNullOrWhiteSpace(sess.SynoToken) ? $"&SynoToken={Uri.EscapeDataString(sess.SynoToken)}" : "";
+        return $"{sess.BaseUrl}/webapi/entry.cgi?api=SYNO.FileStation.Download&version=2&method=download&path={p}&mode={mode}&_sid={Uri.EscapeDataString(sess.Sid)}{tokenQ}";
     }
 
     public async Task<byte[]?> LoadFileStationBytesAsync(string remotePath, int maxBytes = 25 * 1024 * 1024, CancellationToken ct = default)
@@ -723,6 +871,7 @@ public sealed class LanStashDsmClient : IDisposable
         if (Session is null) return null;
         var url = BuildFileStationDownloadUrl(remotePath, inlineOpen: true);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.TryAddWithoutValidation("Cookie", $"id={Session.Sid}");
         if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
         using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) return null;
@@ -954,6 +1103,7 @@ public sealed class LanStashDsmClient : IDisposable
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Cookie", $"id={Session.Sid}");
                 if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
                 using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode && resp.Content.Headers.ContentType?.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
@@ -969,7 +1119,8 @@ public sealed class LanStashDsmClient : IDisposable
         var sess = Session ?? throw new InvalidOperationException("尚未登录 DSM");
         var api = item.IsSharedSpace ? "SYNO.FotoTeam.Download" : "SYNO.Foto.Download";
         var idParam = item.ThumbnailUnitId is > 0 ? $"unit_id=[{item.ThumbnailUnitId.Value}]" : $"item_id=[{item.Id}]";
-        return $"{sess.BaseUrl}/webapi/entry.cgi?api={api}&version=2&method=download&{idParam}&_sid={Uri.EscapeDataString(sess.Sid)}";
+        var tokenQ = !string.IsNullOrWhiteSpace(sess.SynoToken) ? $"&SynoToken={Uri.EscapeDataString(sess.SynoToken)}" : "";
+        return $"{sess.BaseUrl}/webapi/entry.cgi?api={api}&version=2&method=download&{idParam}&_sid={Uri.EscapeDataString(sess.Sid)}{tokenQ}";
     }
 
     public async Task<byte[]?> FetchPhotoOriginalOrXlAsync(DsmPhotoItem item, CancellationToken ct = default)
@@ -981,6 +1132,7 @@ public sealed class LanStashDsmClient : IDisposable
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, BuildPhotoDownloadUrl(item));
+            req.Headers.TryAddWithoutValidation("Cookie", $"id={Session.Sid}");
             if (!string.IsNullOrWhiteSpace(Session.SynoToken)) req.Headers.TryAddWithoutValidation("X-SYNO-TOKEN", Session.SynoToken);
             using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode) return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);

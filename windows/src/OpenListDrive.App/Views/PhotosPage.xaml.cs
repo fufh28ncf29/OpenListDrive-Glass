@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using OpenListDrive.App.State;
 using OpenListDrive.App.Views.Dialogs;
 using OpenListDrive.Core.Interop;
+using OpenListDrive.Core.Media;
 using OpenListDrive.Core.Paths;
 using Windows.System;
 
@@ -140,11 +141,13 @@ public sealed partial class PhotosPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
     private List<PhotoTileViewModel> _tiles = [];
+    private List<object> _timelineItems = [];
     private AlbumRow[] _rows = [];
-    private int[] _itemToRow = [];
+    private int[] _itemToTimelineIndex = [];
     private int _density = 1;
     private double _targetRowHeight = 180;
     private double _albumWidth;
+    private TimelineGranularity _activeGranularity = TimelineGranularity.Day;
     private List<PhotoAssetItem> _lightboxItems = [];
     private int _lightboxIndex = -1;
     private string? _selectedFolder;
@@ -152,11 +155,18 @@ public sealed partial class PhotosPage : Page
     private readonly SemaphoreSlim _thumbnailSlots = new(4);
     private int _searchRevision;
     private CancellationTokenSource? _lightboxCts;
+    private DispatcherTimer? _datePillHideTimer;
 
     public PhotosPage()
     {
         InitializeComponent();
         FoldersGridView.ContainerContentChanging += PhotosGridView_ContainerContentChanging;
+        _datePillHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+        _datePillHideTimer.Tick += (_, _) =>
+        {
+            _datePillHideTimer?.Stop();
+            if (!_draggingDate && DatePill is not null) DatePill.Visibility = Visibility.Collapsed;
+        };
         Loaded += (_, _) =>
         {
             _coordinator.PhotoLibrary.Changed += OnLibraryChanged;
@@ -164,6 +174,7 @@ public sealed partial class PhotosPage : Page
         };
         Unloaded += (_, _) =>
         {
+            _datePillHideTimer?.Stop();
             if (_dateScroll != null) _dateScroll.ViewChanged -= DateScrolled;
             _coordinator.PhotoLibrary.Changed -= OnLibraryChanged;
             ++_searchRevision;
@@ -181,7 +192,7 @@ public sealed partial class PhotosPage : Page
         RescanBtnText.Text = "停止扫描";
     });
 
-    private double _dateRatio, _dragOrigin;
+    private double _dateRatio;
     private bool _draggingDate;
     private ScrollViewer? _dateScroll;
 
@@ -198,53 +209,99 @@ public sealed partial class PhotosPage : Page
         if (_dateScroll != null) _dateScroll.ViewChanged -= DateScrolled;
         _dateScroll = FindScroll(PhotosGridView);
         if (_dateScroll != null) _dateScroll.ViewChanged += DateScrolled;
-        UpdateDate(0);
+        UpdateDate(0, showPill: false);
     }
 
     private void DateScrolled(object? sender, ScrollViewerViewChangedEventArgs args)
     {
         if (!_draggingDate && _dateScroll is { ScrollableHeight: > 0 } sv)
-            UpdateDate(sv.VerticalOffset / sv.ScrollableHeight);
+            UpdateDate(sv.VerticalOffset / sv.ScrollableHeight, showPill: true);
     }
 
-    private void DateRailResized(object sender, SizeChangedEventArgs args) => UpdateDate(_dateRatio);
+    private void DateRailResized(object sender, SizeChangedEventArgs args) => UpdateDate(_dateRatio, showPill: false);
 
-    private void UpdateDate(double ratio)
+    private void UpdateDate(double ratio, bool showPill)
     {
-        if (_tiles.Count == 0 || DatePill is null) return;
+        if (_tiles.Count == 0 || DatePill is null || DateHandle is null) return;
         _dateRatio = Math.Clamp(ratio, 0, 1);
-        var top = _dateRatio * Math.Max(0, DateRail.ActualHeight - 44);
+        double trackHeight = Math.Max(1, DateRail.ActualHeight - 44);
+        var top = _dateRatio * trackHeight;
         DateHandle.Margin = new Thickness(0, top, 0, 0);
-        DatePill.Margin = new Thickness(0, top + 16, 62, 0);
-        var index = (int)Math.Round(_dateRatio * (_tiles.Count - 1));
-        DateLabel.Text = _tiles[index].Asset.TakenAt.ToLocalTime().ToString("yyyy年M月");
-        if (_draggingDate && index < _itemToRow.Length)
+        DatePill.Margin = new Thickness(0, top + 12, 54, 0);
+
+        int index;
+        if (!_draggingDate && PhotosGridView.ItemsPanelRoot is ItemsStackPanel isp && isp.FirstVisibleIndex >= 0 && isp.FirstVisibleIndex < _timelineItems.Count)
         {
-            var rowIdx = _itemToRow[index];
-            if (rowIdx >= 0 && rowIdx < _rows.Length)
-                PhotosGridView.ScrollIntoView(_rows[rowIdx], ScrollIntoViewAlignment.Leading);
+            index = _timelineItems[isp.FirstVisibleIndex] switch
+            {
+                TimelineSectionHeaderItem hdr => hdr.FirstItemIndex,
+                AlbumRow row => row.StartIndex,
+                _ => (int)Math.Round(_dateRatio * (_tiles.Count - 1))
+            };
+        }
+        else
+        {
+            index = (int)Math.Round(_dateRatio * (_tiles.Count - 1));
+        }
+        index = Math.Clamp(index, 0, _tiles.Count - 1);
+        DateLabel.Text = TimelineSectionBuilder.FormatScrubberLabel(_tiles[index].Asset.TakenAt, _activeGranularity);
+
+        if (showPill)
+        {
+            DatePill.Visibility = Visibility.Visible;
+            if (!_draggingDate)
+            {
+                _datePillHideTimer?.Stop();
+                _datePillHideTimer?.Start();
+            }
+        }
+
+        if (_draggingDate && index < _itemToTimelineIndex.Length)
+        {
+            var targetIdx = _itemToTimelineIndex[index];
+            if (targetIdx >= 0 && targetIdx < _timelineItems.Count)
+                PhotosGridView.ScrollIntoView(_timelineItems[targetIdx], ScrollIntoViewAlignment.Leading);
         }
     }
 
-    private void DateDragStart(object sender, ManipulationStartedRoutedEventArgs e)
+    private void ScrubToPointerY(double y)
     {
-        _dragOrigin = _dateRatio;
+        double trackHeight = Math.Max(1, DateRail.ActualHeight - 44);
+        double ratio = Math.Clamp((y - 22) / trackHeight, 0, 1);
+        UpdateDate(ratio, showPill: true);
+    }
+
+    private void DateRail_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
         _draggingDate = true;
-        DatePill.Visibility = Visibility.Visible;
+        _datePillHideTimer?.Stop();
+        DateRail.CapturePointer(e.Pointer);
+        ScrubToPointerY(e.GetCurrentPoint(DateRail).Position.Y);
         e.Handled = true;
     }
 
-    private void DateDrag(object sender, ManipulationDeltaRoutedEventArgs e)
+    private void DateRail_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        UpdateDate(_dragOrigin + e.Cumulative.Translation.Y / Math.Max(1, DateRail.ActualHeight - 44));
+        if (!_draggingDate) return;
+        ScrubToPointerY(e.GetCurrentPoint(DateRail).Position.Y);
         e.Handled = true;
     }
 
-    private void DateDragEnd(object sender, ManipulationCompletedRoutedEventArgs e)
+    private void DateRail_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_draggingDate) return;
+        _draggingDate = false;
+        DateRail.ReleasePointerCapture(e.Pointer);
+        _datePillHideTimer?.Stop();
+        _datePillHideTimer?.Start();
+        e.Handled = true;
+    }
+
+    private void DateRail_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
         _draggingDate = false;
-        DatePill.Visibility = Visibility.Collapsed;
-        e.Handled = true;
+        _datePillHideTimer?.Stop();
+        _datePillHideTimer?.Start();
     }
 
     private void FitPhoto(object sender, SizeChangedEventArgs e)
@@ -283,7 +340,8 @@ public sealed partial class PhotosPage : Page
         EmptyStatePanel.Visibility = Visibility.Collapsed;
 
         var mode = BrowseModeCombo.SelectedIndex; // 0=timeline, 1=folders
-        var granularity = GranularityCombo.SelectedIndex; // 0=day, 1=month, 2=year
+        var granularity = (TimelineGranularity)Math.Clamp(GranularityCombo.SelectedIndex, 0, 2);
+        _activeGranularity = granularity;
         var kind = FilterKindCombo.SelectedIndex; // 0=all, 1=photo, 2=video, 3=fav
         var q = SearchBox.Text?.Trim() ?? "";
 
@@ -333,19 +391,8 @@ public sealed partial class PhotosPage : Page
         FoldersGridView.Visibility = Visibility.Collapsed;
         PhotosGridView.Visibility = Visibility.Visible;
 
-        string? previousTag = null;
         _tiles = filtered.OrderByDescending(a => a.TakenAt).Select((a, index) =>
-        {
-            string tag = granularity switch
-            {
-                1 => a.TakenAt.ToLocalTime().ToString("yyyy-MM"),
-                2 => a.TakenAt.ToLocalTime().ToString("yyyy"),
-                _ => a.TakenAt.ToLocalTime().ToString("yyyy-MM-dd")
-            };
-            var vm = new PhotoTileViewModel(a, previousTag == tag ? "" : tag) { Position = index };
-            previousTag = tag;
-            return vm;
-        }).ToList();
+            new PhotoTileViewModel(a, "") { Position = index }).ToList();
 
         LayoutAlbum(true);
         BuildImmichMemories(mode == 0 && kind == 0 && string.IsNullOrEmpty(q) ? filtered : null);
@@ -512,58 +559,84 @@ public sealed partial class PhotosPage : Page
     private void LayoutAlbum(bool reset)
     {
         if (PhotosGridView == null || TileSizeSlider == null) return;
-        _albumWidth = Math.Max(1, Math.Floor(PhotosGridView.ActualWidth) - 16);
+        _albumWidth = Math.Max(220, Math.Floor(PhotosGridView.ActualWidth) - 54);
         double targetHeight = Math.Clamp(TileSizeSlider.Value, 96, 360);
         int density = Math.Max(1, (int)Math.Round(_albumWidth / targetHeight));
 
-        int firstVisibleRow = Math.Max(0, (PhotosGridView.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? 0);
-        int anchorItem = (!reset && firstVisibleRow < _rows.Length) ? _rows[firstVisibleRow].StartIndex : 0;
+        int firstVisibleIdx = Math.Max(0, (PhotosGridView.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? 0);
+        int anchorItem = 0;
+        if (!reset && firstVisibleIdx < _timelineItems.Count)
+        {
+            anchorItem = _timelineItems[firstVisibleIdx] switch
+            {
+                TimelineSectionHeaderItem hdr => hdr.FirstItemIndex,
+                AlbumRow r => r.StartIndex,
+                _ => 0
+            };
+        }
 
-        bool regroup = reset || Math.Abs(targetHeight - _targetRowHeight) > 0.5 || _rows.Length == 0 || density != _density;
+        bool regroup = reset || Math.Abs(targetHeight - _targetRowHeight) > 0.5 || _timelineItems.Count == 0 || density != _density;
         _density = density;
         _targetRowHeight = targetHeight;
 
         if (_tiles.Count == 0)
         {
             _rows = [];
-            _itemToRow = [];
-            PhotosGridView.ItemsSource = _rows;
+            _timelineItems = [];
+            _itemToTimelineIndex = [];
+            PhotosGridView.ItemsSource = _timelineItems;
             return;
         }
 
         if (regroup)
         {
-            // Flickr justified-layout algorithm (via shared KMP/parity bridge):
-            // Variable tiles per row so mixed portrait & landscape photos render cleanly without distortion.
+            // Shared Apple Photos / Immich grouped timeline engine:
+            // Groups by Day / Month / Year FIRST, then computes Flickr justified rows per date group.
+            var dates = new DateTimeOffset?[_tiles.Count];
             var aspects = new double[_tiles.Count];
-            for (int i = 0; i < _tiles.Count; i++) aspects[i] = _tiles[i].Aspect;
-
-            var specs = SharedCoreNativeBridge.ComputeJustifiedRows(aspects, _albumWidth, targetHeight, spacing: 3.0);
-            var rows = new AlbumRow[specs.Count];
-            var map = new int[_tiles.Count];
-            int cursor = 0;
-            for (int r = 0; r < specs.Count; r++)
+            for (int i = 0; i < _tiles.Count; i++)
             {
-                int count = Math.Min(specs[r].Widths.Length, _tiles.Count - cursor);
-                var slice = new PhotoTileViewModel[count];
-                for (int k = 0; k < count; k++)
-                {
-                    slice[k] = _tiles[cursor + k];
-                    map[cursor + k] = r;
-                }
-                var row = new AlbumRow(slice, startIndex: cursor);
-                row.ApplyJustifiedSizes(specs[r].Height, specs[r].Widths);
-                rows[r] = row;
-                cursor += count;
+                dates[i] = _tiles[i].Asset.TakenAt;
+                aspects[i] = _tiles[i].Aspect;
             }
-            _rows = rows;
-            _itemToRow = map;
-            PhotosGridView.ItemsSource = _rows;
-            if (!reset && anchorItem > 0 && anchorItem < _itemToRow.Length)
+
+            var groups = TimelineSectionBuilder.BuildGroupedRows(dates, aspects, _activeGranularity, _albumWidth, targetHeight, spacing: 3.0);
+            var items = new List<object>(groups.Count * 2);
+            var allRows = new List<AlbumRow>();
+            var map = new int[_tiles.Count];
+
+            foreach (var grp in groups)
             {
-                var targetRow = _itemToRow[anchorItem];
-                if (targetRow >= 0 && targetRow < _rows.Length)
-                    PhotosGridView.ScrollIntoView(_rows[targetRow], ScrollIntoViewAlignment.Leading);
+                items.Add(new TimelineSectionHeaderItem(grp.GroupKey, grp.Title, grp.StartIndex, grp.Count));
+                int cursor = grp.StartIndex;
+                foreach (var spec in grp.Rows)
+                {
+                    int count = Math.Min(spec.Widths.Length, grp.StartIndex + grp.Count - cursor);
+                    if (count <= 0) break;
+                    var slice = new PhotoTileViewModel[count];
+                    int timelinePos = items.Count;
+                    for (int k = 0; k < count; k++)
+                    {
+                        slice[k] = _tiles[cursor + k];
+                        map[cursor + k] = timelinePos;
+                    }
+                    var row = new AlbumRow(slice, startIndex: cursor);
+                    row.ApplyJustifiedSizes(spec.Height, spec.Widths);
+                    allRows.Add(row);
+                    items.Add(row);
+                    cursor += count;
+                }
+            }
+
+            _rows = allRows.ToArray();
+            _timelineItems = items;
+            _itemToTimelineIndex = map;
+            PhotosGridView.ItemsSource = _timelineItems;
+            if (!reset && anchorItem > 0 && anchorItem < _itemToTimelineIndex.Length)
+            {
+                var targetIdx = _itemToTimelineIndex[anchorItem];
+                if (targetIdx >= 0 && targetIdx < _timelineItems.Count)
+                    PhotosGridView.ScrollIntoView(_timelineItems[targetIdx], ScrollIntoViewAlignment.Leading);
             }
         }
         else

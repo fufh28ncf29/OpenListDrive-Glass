@@ -1,7 +1,9 @@
-//go:build !ios
+//go:build !openlist_embedded
 
 package db
 
 import _ "modernc.org/sqlite"
 
-const sqliteDriverName = "sqlite"
+func resolveSQLiteDriver() string {
+	return "sqlite"
+}

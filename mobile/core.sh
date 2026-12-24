@@ -32,7 +32,7 @@ mkdir -p ../public/dist
 tar xzf "$RUNNER_TEMP/dist.tar.gz" -C ../public/dist
 test -f ../public/dist/index.html
 echo "$OPENLIST_VERSION $OPENLIST_GIT_COMMIT $url $digest" > "$root/core/versions.txt"
-export GOFLAGS=-mod=mod
+export GOFLAGS="-mod=mod -tags=openlist_embedded"
 mobile=v0.0.0-20261210021432-8278c22f72ca
 go install golang.org/x/mobile/cmd/gomobile@$mobile
 go install golang.org/x/mobile/cmd/gobind@$mobile
@@ -49,7 +49,7 @@ if [[ $1 == ios ]]; then
   GOOS=ios GOARCH=arm64 go list -m -json all > /dev/null
   # The default portable SQLite driver fails during initialization in some
   # guest environments. Use the upstream CGO compatibility driver with Apple SQLite.
-  ios_tags=ios,mobile,sqlite_cgo_compat,libsqlite3,sqlite_omit_load_extension
+  ios_tags=ios,mobile,openlist_embedded,sqlite_cgo_compat,libsqlite3,sqlite_omit_load_extension
   GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -tags="$ios_tags" -f '{{.GoFiles}}' ./internal/bootstrap | grep -F sqlite_driver_gorm.go
   python3 "$root/mobile/ios/Core/instrument.py"
   gomobile bind -target=ios/arm64 -iosversion=17.0 -tags="$ios_tags" -ldflags="-s -w -X github.com/OpenListTeam/OpenList/v4/internal/conf.Version=$OPENLIST_VERSION -X github.com/OpenListTeam/OpenList/v4/internal/conf.WebVersion=$OPENLIST_WEB_VERSION" ./openlistlib

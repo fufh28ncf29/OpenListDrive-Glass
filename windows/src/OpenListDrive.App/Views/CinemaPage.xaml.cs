@@ -332,7 +332,7 @@ public sealed partial class CinemaPage : Page
         var candidates = new List<MediaScraperService.MediaMatchCandidate>();
         var candidateList = new ListView { MaxHeight = 200, SelectionMode = ListViewSelectionMode.Single };
         var statusTxt = new TextBlock { Text = $"目标单文件：{tile.File.Path}（绝不影响同目录其他文件）", FontSize = 11, Opacity = 0.72, TextWrapping = TextWrapping.Wrap };
-        var searchBtn = new Button { Content = "🔍 搜索候选结果", Style = (Style)Application.Current.Resources["AccentButtonStyle"], CornerRadius = 18 };
+        var searchBtn = new Button { Content = "🔍 搜索候选结果", Style = (Style)Application.Current.Resources["AccentButtonStyle"], CornerRadius = new CornerRadius(18) };
         searchBtn.Click += async (_, _) =>
         {
             var kind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "movie";

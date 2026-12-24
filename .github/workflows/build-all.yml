@@ -163,7 +163,7 @@ jobs:
       - name: Exercise iOS LiveContainer bootstrap guard tests
         if: steps.lib.outputs.cache-hit != 'true'
         working-directory: bindings/openlist-lib
-        run: go test -mod=mod -tags=sqlite_cgo_compat,libsqlite3,sqlite_omit_load_extension -count=1 -run '^TestDrive(Guard|Move|Bootstrap)$' ./openlistlib
+        run: go test -mod=mod -tags=openlist_embedded,sqlite_cgo_compat,libsqlite3,sqlite_omit_load_extension -count=1 -run '^TestDrive(Guard|Move|Bootstrap)$' ./openlistlib
       - uses: actions/cache@v4
         id: vlc
         with:

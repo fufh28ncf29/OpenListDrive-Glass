@@ -431,35 +431,97 @@ public sealed class AudioPlaybackService : IDisposable
             catch { }
         }
 
-        // 2. Auto-fetch free LRCLIB synced lyrics when enabled (default ON, toggleable)
+        // 2. Auto-fetch multi-source synced lyrics when enabled (default ON, toggleable):
+        //    Priority: Unified Go Engine (LRCLIB + NetEase + QQ) -> Direct LRCLIB -> Direct NetEase Cloud Music (bilingual!)
         if (!LrclibAutoFetchEnabled) return;
+        var cleanStem = System.Text.RegularExpressions.Regex.Replace(stem, @"^\s*\d{1,3}[\s._-]+", "").Trim();
+        var query = !string.IsNullOrWhiteSpace(CurrentArtist) ? $"{CurrentArtist} {cleanStem}" : cleanStem;
+        if (string.IsNullOrWhiteSpace(query)) return;
+
+        // 2a. Prefer unified Go engine (`engine-go`) when running
         try
         {
-            var cleanStem = System.Text.RegularExpressions.Regex.Replace(stem, @"^\s*\d{1,3}[\s._-]+", "").Trim();
-            var query = !string.IsNullOrWhiteSpace(CurrentArtist) ? $"{CurrentArtist} {cleanStem}" : cleanStem;
-            if (string.IsNullOrWhiteSpace(query)) return;
+            var eng = await App.Coordinator.GlassEngine.FetchOnlineLyricsAsync(CurrentArtist, cleanStem, entry.File.Name, true, cts.Token);
+            if (eng is { Lines.Count: > 0 })
+            {
+                lock (_gate) { if (expectedGen != _generation) return; }
+                Lyrics = eng.Lines.Select(l => new SharedCoreNativeBridge.LrcLineVm(l.TimeMs, l.Text, l.Translation)).ToList();
+                LyricSourceLabel = eng.Source switch
+                {
+                    "netease" => "网易云双语歌词",
+                    "qqmusic" => "QQ 音乐双语歌词",
+                    _ => "LRCLIB 同步歌词"
+                };
+                StateChanged?.Invoke();
+                return;
+            }
+        }
+        catch { }
+
+        // 2b. Direct LRCLIB fallback
+        try
+        {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://lrclib.net/api/search?q={Uri.EscapeDataString(query)}");
             req.Headers.TryAddWithoutValidation("User-Agent", "OpenListDrive-Glass/1.0");
             using var resp = await _lrcHttp.SendAsync(req, cts.Token);
-            if (!resp.IsSuccessStatusCode) return;
-            var json = await resp.Content.ReadAsStringAsync(cts.Token);
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return;
-            foreach (var el in doc.RootElement.EnumerateArray())
+            if (resp.IsSuccessStatusCode)
             {
-                if (el.TryGetProperty("syncedLyrics", out var sl) && sl.GetString() is { Length: > 0 } synced)
+                var json = await resp.Content.ReadAsStringAsync(cts.Token);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
                 {
-                    var parsed = SharedCoreNativeBridge.ParseLrc(synced);
-                    if (parsed.Count > 0)
+                    foreach (var el in doc.RootElement.EnumerateArray())
                     {
-                        lock (_gate) { if (expectedGen != _generation) return; }
-                        Lyrics = parsed;
-                        LyricSourceLabel = "LRCLIB 同步歌词";
-                        StateChanged?.Invoke();
-                        return;
+                        if (el.TryGetProperty("syncedLyrics", out var sl) && sl.GetString() is { Length: > 0 } synced)
+                        {
+                            var parsed = SharedCoreNativeBridge.ParseLrc(synced);
+                            if (parsed.Count > 0)
+                            {
+                                lock (_gate) { if (expectedGen != _generation) return; }
+                                Lyrics = parsed;
+                                LyricSourceLabel = "LRCLIB 同步歌词";
+                                StateChanged?.Invoke();
+                                return;
+                            }
+                        }
                     }
                 }
             }
+        }
+        catch { }
+
+        // 2c. Direct NetEase Cloud Music fallback with bilingual translation (inspired by BetterLyrics & SPlayer!)
+        try
+        {
+            using var sreq = new HttpRequestMessage(HttpMethod.Get, $"https://music.163.com/api/search/get?type=1&limit=3&s={Uri.EscapeDataString(query)}");
+            sreq.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+            sreq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+            using var sresp = await _lrcHttp.SendAsync(sreq, cts.Token);
+            if (!sresp.IsSuccessStatusCode) return;
+            using var sdoc = System.Text.Json.JsonDocument.Parse(await sresp.Content.ReadAsStringAsync(cts.Token));
+            if (!sdoc.RootElement.TryGetProperty("result", out var rObj) || !rObj.TryGetProperty("songs", out var songsArr) || songsArr.GetArrayLength() == 0) return;
+            var songId = songsArr[0].GetProperty("id").GetInt64();
+
+            using var lreq = new HttpRequestMessage(HttpMethod.Get, $"https://music.163.com/api/song/lyric?id={songId}&lv=1&tv=1");
+            lreq.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+            lreq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+            using var lresp = await _lrcHttp.SendAsync(lreq, cts.Token);
+            if (!lresp.IsSuccessStatusCode) return;
+            using var ldoc = System.Text.Json.JsonDocument.Parse(await lresp.Content.ReadAsStringAsync(cts.Token));
+            var mainLrc = ldoc.RootElement.TryGetProperty("lrc", out var lObj) && lObj.TryGetProperty("lyric", out var lt) ? lt.GetString() ?? "" : "";
+            var transLrc = ldoc.RootElement.TryGetProperty("tlyric", out var tObj) && tObj.TryGetProperty("lyric", out var tt) ? tt.GetString() ?? "" : "";
+            var parsedMain = SharedCoreNativeBridge.ParseLrc(mainLrc);
+            if (parsedMain.Count == 0) return;
+
+            var transMap = SharedCoreNativeBridge.ParseLrc(transLrc).GroupBy(x => x.TimeMs).ToDictionary(g => g.Key, g => g.First().Text);
+            var merged = parsedMain.Select(l => transMap.TryGetValue(l.TimeMs, out var tr) && !string.Equals(tr, l.Text, StringComparison.Ordinal)
+                ? l with { Translation = tr }
+                : l).ToList();
+
+            lock (_gate) { if (expectedGen != _generation) return; }
+            Lyrics = merged;
+            LyricSourceLabel = transMap.Count > 0 ? "网易云双语歌词" : "网易云同步歌词";
+            StateChanged?.Invoke();
         }
         catch { }
     }

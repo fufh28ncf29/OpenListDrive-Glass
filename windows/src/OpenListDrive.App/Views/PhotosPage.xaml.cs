@@ -113,6 +113,29 @@ public sealed class PhotoFolderViewModel : INotifyPropertyChanged
     }
 }
 
+public sealed class PhotoMemoryCardVm : INotifyPropertyChanged
+{
+    public string Title { get; }
+    public string Subtitle { get; }
+    public List<PhotoAssetItem> Assets { get; }
+    public PhotoAssetItem CoverAsset => Assets[0];
+
+    private BitmapImage? _coverSource;
+    public BitmapImage? CoverSource
+    {
+        get => _coverSource;
+        set { _coverSource = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CoverSource))); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public PhotoMemoryCardVm(string title, List<PhotoAssetItem> assets)
+    {
+        Title = title;
+        Assets = assets;
+        Subtitle = $"{assets.Count} 张回忆";
+    }
+}
+
 public sealed partial class PhotosPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
@@ -273,6 +296,8 @@ public sealed partial class PhotosPage : Page
             if (kind == 1 && a.IsVideo) return false;
             if (kind == 2 && !a.IsVideo) return false;
             if (kind == 3 && !a.IsFavorite) return false;
+            if (kind == 4 && !a.IsLivePhoto) return false;
+            if (kind == 5 && (!a.GpsLatitude.HasValue || !a.GpsLongitude.HasValue)) return false;
             if (!string.IsNullOrEmpty(q))
             {
                 bool hit = a.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -323,8 +348,72 @@ public sealed partial class PhotosPage : Page
         }).ToList();
 
         LayoutAlbum(true);
+        BuildImmichMemories(mode == 0 && kind == 0 && string.IsNullOrEmpty(q) ? filtered : null);
         DateRail.Visibility = mode == 0 && _tiles.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         DispatcherQueue.TryEnqueue(BindDateScroll);
+    }
+
+    private void BuildImmichMemories(List<PhotoAssetItem>? source)
+    {
+        if (MemoriesPanel is null || MemoriesList is null) return;
+        if (source is null || source.Count < 4)
+        {
+            MemoriesPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var now = DateTimeOffset.Now;
+        var cards = new List<PhotoMemoryCardVm>();
+
+        // 1. Immich "On This Day" memories across prior years
+        var onThisDay = source
+            .Where(a => a.TakenAt.ToLocalTime().Month == now.Month && a.TakenAt.ToLocalTime().Day == now.Day && a.TakenAt.ToLocalTime().Year < now.Year)
+            .GroupBy(a => a.TakenAt.ToLocalTime().Year)
+            .OrderByDescending(g => g.Key);
+        foreach (var g in onThisDay.Take(6))
+            cards.Add(new PhotoMemoryCardVm($"{g.Key} 年今日", g.ToList()));
+
+        // 2. Fallback: Same-month memories or top recent highlights by month
+        if (cards.Count < 3)
+        {
+            var monthly = source
+                .GroupBy(a => new { a.TakenAt.ToLocalTime().Year, a.TakenAt.ToLocalTime().Month })
+                .OrderByDescending(g => g.Key.Year).ThenByDescending(g => g.Key.Month)
+                .Take(6);
+            foreach (var g in monthly)
+            {
+                var title = $"{g.Key.Year}年{g.Key.Month}月精选";
+                if (cards.All(c => c.Title != title))
+                    cards.Add(new PhotoMemoryCardVm(title, g.Take(40).ToList()));
+            }
+        }
+
+        if (cards.Count == 0)
+        {
+            MemoriesPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        MemoriesPanel.Visibility = Visibility.Visible;
+        MemoriesList.ItemsSource = cards;
+        foreach (var card in cards)
+        {
+            var captured = card;
+            _ = LoadVisibleAsync(captured.CoverAsset, CancellationToken.None, img => captured.CoverSource = img);
+        }
+    }
+
+    private void MemoryCard_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not PhotoMemoryCardVm card || card.Assets.Count == 0) return;
+        _lightboxItems = card.Assets;
+        _lightboxIndex = 0;
+        LightboxOverlay.Visibility = Visibility.Visible;
+        _ = LoadLightboxCurrentAsync();
+    }
+
+    private void OpenSynoPhotos_Click(object sender, RoutedEventArgs e)
+    {
+        App.MainAppWindow?.NavigateToTag("devices");
+        _coordinator.PostInfo("已切换到「设备与 NAS」— 点击顶部「Synology Photos」查看同款等高时间轴与 AI 人物分类");
     }
 
     private void ReleaseContainer(DependencyObject container)
@@ -684,7 +773,17 @@ public sealed partial class PhotosPage : Page
         ExifGpsText.Text = (asset.GpsLatitude.HasValue && asset.GpsLongitude.HasValue)
             ? $"GPS：{asset.GpsLatitude:F5}, {asset.GpsLongitude:F5}"
             : "GPS：无位置信息";
+        ExifOpenMapBtn.Visibility = (asset.GpsLatitude.HasValue && asset.GpsLongitude.HasValue) ? Visibility.Visible : Visibility.Collapsed;
         ExifPathText.Text = $"云端路径：{asset.RemotePath}";
+    }
+
+    private void ExifOpenMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lightboxIndex < 0 || _lightboxIndex >= _lightboxItems.Count) return;
+        var a = _lightboxItems[_lightboxIndex];
+        if (!a.GpsLatitude.HasValue || !a.GpsLongitude.HasValue) return;
+        var url = $"https://www.openstreetmap.org/?mlat={a.GpsLatitude.Value:F6}&mlon={a.GpsLongitude.Value:F6}#map=15/{a.GpsLatitude.Value:F6}/{a.GpsLongitude.Value:F6}";
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
     private void ZoomLightboxAroundPoint(float nextZoom, double? anchorX = null, double? anchorY = null, bool disableAnimation = false)

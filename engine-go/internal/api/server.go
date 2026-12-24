@@ -89,6 +89,80 @@ func (s *Server) registerRoutes() {
 		})
 	})
 
+	s.mux.HandleFunc("/v1/index/upsert", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Files []db.IndexedFile `json:"files"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := s.Store.UpsertIndexedFiles(r.Context(), req.Files); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "upserted": len(req.Files)})
+	})
+
+	s.mux.HandleFunc("/v1/cinema/items", func(w http.ResponseWriter, r *http.Request) {
+		siteID := r.URL.Query().Get("site_id")
+		videoExts := []string{"mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv"}
+		files, err := s.Store.QueryIndexedByExtensions(r.Context(), siteID, "/", videoExts, 3000)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		enrichments, _ := s.Store.ListEnrichments(r.Context(), siteID)
+		progress, _ := s.Store.ListRecentProgress(r.Context(), siteID, "video", 200)
+		scopes, _ := s.Store.ListScopes(r.Context(), siteID, "")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"files":       files,
+			"enrichments": enrichments,
+			"progress":    progress,
+			"scopes":      scopes,
+		})
+	})
+
+	s.mux.HandleFunc("/v1/music/items", func(w http.ResponseWriter, r *http.Request) {
+		siteID := r.URL.Query().Get("site_id")
+		audioExts := []string{"mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac"}
+		files, err := s.Store.QueryIndexedByExtensions(r.Context(), siteID, "/", audioExts, 5000)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		tags, _ := s.Store.ListAssetTags(r.Context(), siteID, "music")
+		_ = json.NewEncoder(w).Encode(map[string]any{"files": files, "tags": tags})
+	})
+
+	s.mux.HandleFunc("/v1/music/tags", func(w http.ResponseWriter, r *http.Request) {
+		var tag db.AssetTag
+		if err := json.NewDecoder(r.Body).Decode(&tag); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if tag.Kind == "" {
+			tag.Kind = "music"
+		}
+		if err := s.Store.UpsertAssetTag(r.Context(), tag); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+
+	s.mux.HandleFunc("/v1/books/items", func(w http.ResponseWriter, r *http.Request) {
+		siteID := r.URL.Query().Get("site_id")
+		bookExts := []string{"epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr"}
+		files, err := s.Store.QueryIndexedByExtensions(r.Context(), siteID, "/", bookExts, 5000)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		progress, _ := s.Store.ListRecentProgress(r.Context(), siteID, "book", 500)
+		_ = json.NewEncoder(w).Encode(map[string]any{"files": files, "progress": progress})
+	})
+
 	s.mux.HandleFunc("/v1/index/query", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		siteID := q.Get("site_id")

@@ -111,7 +111,7 @@ func parseSingleLRC(raw string) []Line {
 	return out
 }
 
-func (a *Aggregator) FetchOnline(ctx context.Context, artist, title string, enableNetEase bool) Result {
+func (a *Aggregator) FetchOnline(ctx context.Context, artist, title string, enableChineseSources bool) Result {
 	q := strings.TrimSpace(artist + " " + title)
 	if q == "" {
 		return Result{Source: "none"}
@@ -119,9 +119,12 @@ func (a *Aggregator) FetchOnline(ctx context.Context, artist, title string, enab
 	if lines := a.fetchLRCLIB(ctx, q); len(lines) > 0 {
 		return Result{Source: "lrclib", Lines: lines}
 	}
-	if enableNetEase {
+	if enableChineseSources {
 		if lines := a.fetchNetEase(ctx, q); len(lines) > 0 {
 			return Result{Source: "netease", Lines: lines}
+		}
+		if lines := a.fetchQQMusic(ctx, q); len(lines) > 0 {
+			return Result{Source: "qqmusic", Lines: lines}
 		}
 	}
 	return Result{Source: "none"}
@@ -206,4 +209,57 @@ func (a *Aggregator) fetchNetEase(ctx context.Context, query string) []Line {
 		return nil
 	}
 	return ParseLRC(lr.Lrc.Lyric, lr.Tlyric.Lyric)
+}
+
+func (a *Aggregator) fetchQQMusic(ctx context.Context, query string) []Line {
+	searchURL := "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=" + url.QueryEscape(query) + "&p=1&n=3&format=json"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("Referer", "https://y.qq.com/")
+	resp, err := a.Client.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		return nil
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	var sr struct {
+		Data struct {
+			Song struct {
+				List []struct {
+					SongMid string `json:"songmid"`
+				} `json:"list"`
+			} `json:"song"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &sr); err != nil || len(sr.Data.Song.List) == 0 {
+		return nil
+	}
+	mid := sr.Data.Song.List[0].SongMid
+	if mid == "" {
+		return nil
+	}
+	lrcURL := "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" + url.QueryEscape(mid) + "&format=json&nobase64=1"
+	lreq, err := http.NewRequestWithContext(ctx, http.MethodGet, lrcURL, nil)
+	if err != nil {
+		return nil
+	}
+	lreq.Header.Set("User-Agent", "Mozilla/5.0")
+	lreq.Header.Set("Referer", "https://y.qq.com/")
+	lresp, err := a.Client.Do(lreq)
+	if err != nil || lresp.StatusCode != 200 {
+		return nil
+	}
+	defer lresp.Body.Close()
+	lbody, _ := io.ReadAll(io.LimitReader(lresp.Body, 512*1024))
+	var lr struct {
+		Lyric string `json:"lyric"`
+		Trans string `json:"trans"`
+	}
+	if err := json.Unmarshal(lbody, &lr); err != nil {
+		return nil
+	}
+	return ParseLRC(lr.Lyric, lr.Trans)
 }

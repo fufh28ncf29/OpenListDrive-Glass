@@ -94,6 +94,20 @@ type BookHighlight struct {
 	CreatedAt  float64 `json:"created_at"`
 }
 
+type AssetTag struct {
+	SiteID      string   `json:"site_id"`
+	RemotePath  string   `json:"remote_path"`
+	Kind        string   `json:"kind"`
+	Title       string   `json:"title"`
+	Artist      string   `json:"artist"`
+	Album       string   `json:"album"`
+	TrackNum    *int     `json:"track_num,omitempty"`
+	DurationSec *float64 `json:"duration_sec,omitempty"`
+	CoverRef    string   `json:"cover_ref"`
+	ExtraJSON   string   `json:"extra_json"`
+	UpdatedAt   float64  `json:"updated_at"`
+}
+
 const schemaSQL = `
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -488,4 +502,93 @@ func (s *Store) DeleteHighlight(ctx context.Context, id string) error {
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, "DELETE FROM book_highlights WHERE id = ?", id)
 	return err
+}
+
+func (s *Store) ListEnrichments(ctx context.Context, siteID string) (map[string]MediaEnrichment, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT site_id, remote_path, kind, title, original_title, year, overview, rating,
+		       tmdb_id, bangumi_id, season_num, episode_num, poster_url, backdrop_url, genres, cast_json, source, updated_at
+		FROM media_enrichment WHERE site_id = ?`, siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]MediaEnrichment{}
+	for rows.Next() {
+		var m MediaEnrichment
+		if err := rows.Scan(&m.SiteID, &m.RemotePath, &m.Kind, &m.Title, &m.OriginalTitle, &m.Year,
+			&m.Overview, &m.Rating, &m.TmdbID, &m.BangumiID, &m.SeasonNum, &m.EpisodeNum,
+			&m.PosterURL, &m.BackdropURL, &m.Genres, &m.CastJSON, &m.Source, &m.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out[m.RemotePath] = m
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertAssetTag(ctx context.Context, t AssetTag) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.UpdatedAt == 0 {
+		t.UpdatedAt = float64(time.Now().Unix())
+	}
+	if t.ExtraJSON == "" {
+		t.ExtraJSON = "{}"
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO asset_tags
+		(site_id, remote_path, kind, title, artist, album, track_num, duration_sec, cover_ref, extra_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.SiteID, NormalizePath(t.RemotePath), t.Kind, t.Title, t.Artist, t.Album,
+		t.TrackNum, t.DurationSec, t.CoverRef, t.ExtraJSON, t.UpdatedAt)
+	return err
+}
+
+func (s *Store) ListAssetTags(ctx context.Context, siteID, kind string) (map[string]AssetTag, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT site_id, remote_path, kind, title, artist, album, track_num, duration_sec, cover_ref, extra_json, updated_at
+		FROM asset_tags WHERE site_id = ? AND kind = ?`, siteID, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]AssetTag{}
+	for rows.Next() {
+		var t AssetTag
+		if err := rows.Scan(&t.SiteID, &t.RemotePath, &t.Kind, &t.Title, &t.Artist, &t.Album,
+			&t.TrackNum, &t.DurationSec, &t.CoverRef, &t.ExtraJSON, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out[t.RemotePath] = t
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListRecentProgress(ctx context.Context, siteID, kind string, limit int) ([]PlaybackProgress, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, updated_at
+		FROM playback_progress WHERE site_id = ? AND kind = ? ORDER BY updated_at DESC LIMIT ?`, siteID, kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PlaybackProgress
+	for rows.Next() {
+		var p PlaybackProgress
+		if err := rows.Scan(&p.SiteID, &p.RemotePath, &p.Kind, &p.PositionSec, &p.DurationSec,
+			&p.CfiOrPage, &p.BookmarksJSON, &p.SubtitlePref, &p.AudioPref, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }

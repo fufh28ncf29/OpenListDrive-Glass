@@ -236,7 +236,7 @@ public sealed partial class CinemaPage : Page
     private async Task ShowDetailDialogAsync(CinemaTileVm tile)
     {
         var enr = tile.Enrichment;
-        var panel = new StackPanel { Spacing = 10, MinWidth = 440 };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 480 };
         panel.Children.Add(new TextBlock { Text = tile.Subtitle + (string.IsNullOrWhiteSpace(enr?.Genres) ? "" : $" · {enr.Genres}"), Opacity = 0.78 });
         if (!string.IsNullOrWhiteSpace(enr?.Overview))
             panel.Children.Add(new TextBlock { Text = enr.Overview, TextWrapping = TextWrapping.Wrap });
@@ -244,16 +244,108 @@ public sealed partial class CinemaPage : Page
         if (enr?.TmdbId is > 0 || enr?.BangumiId is > 0)
             panel.Children.Add(new TextBlock { Text = $"数据源：{enr.Source}  TMDB={enr.TmdbId?.ToString() ?? "—"}  Bangumi={enr.BangumiId?.ToString() ?? "—"}", FontSize = 11, Opacity = 0.65 });
 
-        var dlg = new ContentDialog
+        // Swiftfin / NipaPlay Style Sibling Season & Episode Selector
+        var parentDir = OpenListPath.Parent(tile.File.Path);
+        var siblingEpisodes = _allTiles
+            .Where(t => OpenListPath.Parent(t.File.Path).Equals(parentDir, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(t => t.Enrichment?.SeasonNum ?? 0)
+            .ThenBy(t => t.Enrichment?.EpisodeNum ?? 0)
+            .ThenBy(t => t.File.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        CinemaTileVm? pickedEpisode = null;
+        ContentDialog? dlg = null;
+
+        if (siblingEpisodes.Count > 1)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"同剧集 / 同目录选集（共 {siblingEpisodes.Count} 集，点击立即播放）",
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Margin = new Thickness(0, 6, 0, 0)
+            });
+            var epList = new ListView
+            {
+                MaxHeight = 210,
+                SelectionMode = ListViewSelectionMode.None,
+                IsItemClickEnabled = true,
+                ItemsSource = siblingEpisodes.Select(ep =>
+                {
+                    var mark = ep.File.Path == tile.File.Path ? "▶ " : "";
+                    var epLabel = ep.Enrichment?.EpisodeNum is > 0 ? $"E{ep.Enrichment.EpisodeNum:00} · " : "";
+                    var prog = ep.Progress is { PositionSec: > 10 } ? $" [{ep.ProgressLabel}]" : "";
+                    return new KeyValuePair<string, CinemaTileVm>($"{mark}{epLabel}{ep.File.Name}{prog}", ep);
+                }).ToList(),
+                DisplayMemberPath = "Key"
+            };
+            epList.ItemClick += (_, args) =>
+            {
+                if (args.ClickedItem is KeyValuePair<string, CinemaTileVm> kv)
+                {
+                    pickedEpisode = kv.Value;
+                    dlg?.Hide();
+                }
+            };
+            panel.Children.Add(epList);
+        }
+
+        dlg = new ContentDialog
         {
             Title = tile.DisplayTitle,
-            Content = new ScrollViewer { Content = panel, MaxHeight = 420 },
+            Content = new ScrollViewer { Content = panel, MaxHeight = 480 },
             PrimaryButtonText = "▶ 立即播放 (mpv / 内置影院)",
+            SecondaryButtonText = "🔧 手动修正匹配并写回 NFO",
             CloseButtonText = "关闭",
             XamlRoot = XamlRoot
         };
-        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        var res = await dlg.ShowAsync();
+        if (pickedEpisode is not null)
+        {
+            LaunchPlayback(pickedEpisode);
+            return;
+        }
+        if (res == ContentDialogResult.Primary)
+        {
             LaunchPlayback(tile);
+        }
+        else if (res == ContentDialogResult.Secondary)
+        {
+            await ShowManualFixMatchDialogAsync(tile);
+        }
+    }
+
+    private async Task ShowManualFixMatchDialogAsync(CinemaTileVm tile)
+    {
+        var site = _coordinator.SelectedSite;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null) return;
+
+        var titleBox = new TextBox { Header = "手动指定精准片名（用于重新刮削 TMDB / Bangumi）", Text = tile.DisplayTitle };
+        var kindCombo = new ComboBox { Header = "媒体分类", HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = tile.Kind == "anime" ? 2 : tile.Kind == "tv" ? 1 : 0 };
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🎬 电影 (TMDB)", Tag = "movie" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "📺 电视剧 (TMDB)", Tag = "tv" });
+        kindCombo.Items.Add(new ComboBoxItem { Content = "🌸 番剧动漫 (Bangumi + TMDB)", Tag = "anime" });
+        var wbCheck = new CheckBox { Content = "刮削成功后自动写回 .nfo 与海报到云端同目录", IsChecked = true };
+        var p = new StackPanel { Spacing = 10 };
+        p.Children.Add(titleBox);
+        p.Children.Add(kindCombo);
+        p.Children.Add(wbCheck);
+
+        var dlg = new ContentDialog { Title = "手动修正影片匹配", Content = p, PrimaryButtonText = "立即重刮削", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(titleBox.Text)) return;
+
+        var newKind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "movie";
+        var fakeFile = tile.File with { Name = titleBox.Text.Trim() + Path.GetExtension(tile.File.Name) };
+        var scope = new MetadataDatabase.LibraryScopeRow(
+            Guid.NewGuid().ToString("N"), site.Id, OpenListPath.Parent(tile.File.Path), newKind,
+            newKind == "anime" ? "bangumi" : "tmdb", wbCheck.IsChecked == true, "ManualFix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        // Clear existing enrichment so ScrapeScopeAsync re-fetches cleanly
+        _coordinator.Database.UpsertMediaEnrichment(new MetadataDatabase.MediaEnrichmentRow(
+            site.Id, tile.File.Path, newKind, titleBox.Text.Trim(), "", null, "", null, null, null,
+            null, null, "", "", "", "[]", "local", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        await MediaScraperService.Shared.ScrapeScopeAsync(_coordinator.Database, site.Id, client, scope);
+        _coordinator.PostInfo($"已重新匹配「{titleBox.Text.Trim()}」并更新媒体库");
+        await LoadCinemaAsync();
     }
 
     private void LaunchPlayback(CinemaTileVm tile)

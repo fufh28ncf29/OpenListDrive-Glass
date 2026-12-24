@@ -35,6 +35,7 @@ public sealed class AppCoordinator
     public VirtualDriveManager VirtualDriveManager { get; }
     public ShareService ShareService { get; }
     public LocalMediaStreamProxy MediaStreamProxy { get; }
+    public GlassEngineClient GlassEngine { get; }
     public ShellIpcBridge ShellIpcBridge { get; }
     public Views.PhotoLibraryService PhotoLibrary { get; }
 
@@ -126,6 +127,7 @@ public sealed class AppCoordinator
             id => CredentialVault.Load(id)?.Password);
         ShareService = new ShareService(Database, GetClient);
         MediaStreamProxy = new LocalMediaStreamProxy();
+        GlassEngine = new GlassEngineClient(Container);
         ShellIpcBridge = new ShellIpcBridge();
         PhotoLibrary = new Views.PhotoLibraryService(Container.RootDirectory, Database);
 

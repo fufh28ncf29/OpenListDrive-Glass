@@ -38,6 +38,12 @@
                             <TextBlock x:Name="RescanBtnText" Text="增量扫描" />
                         </StackPanel>
                     </Button>
+                    <Button Click="OpenSynoPhotos_Click" ToolTipService.ToolTip="打开群晖 Synology Photos（AI 人物 · 地点 · 同款时间轴）">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE977;" FontSize="14" />
+                            <TextBlock Text="群晖 Photos" />
+                        </StackPanel>
+                    </Button>
             </views:CommandWrapPanel>
 
             <!-- Filter, Mode, Search & Density Bar -->
@@ -52,11 +58,13 @@
                         <ComboBoxItem Content="按月" />
                         <ComboBoxItem Content="按年" />
                     </ComboBox>
-                    <ComboBox x:Name="FilterKindCombo" SelectedIndex="0" Width="92" SelectionChanged="Filter_Changed">
+                    <ComboBox x:Name="FilterKindCombo" SelectedIndex="0" Width="108" SelectionChanged="Filter_Changed">
                         <ComboBoxItem Content="全部" />
                         <ComboBoxItem Content="照片" />
                         <ComboBoxItem Content="视频" />
                         <ComboBoxItem Content="收藏" />
+                        <ComboBoxItem Content="实况照片" />
+                        <ComboBoxItem Content="有位置信息" />
                     </ComboBox>
 
                     <Button x:Name="BackFolderBtn" Visibility="Collapsed" Click="BackFolder_Click">
@@ -136,8 +144,49 @@
                     </GridView>
 
                     <!-- Virtualize strips and preserve chronological order inside each strip. -->
-                    <ListView x:Name="PhotosGridView" SelectionMode="None" SizeChanged="AlbumSizeChanged"
-                              ContainerContentChanging="PhotosGridView_ContainerContentChanging">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Immich Style "那年今日 / 精选回忆" Horizontal Memories Strip -->
+                        <StackPanel x:Name="MemoriesPanel" Visibility="Collapsed" Spacing="6" Margin="0,0,0,10">
+                            <TextBlock Text="✨ 那年今日与精选回忆" FontSize="13" FontWeight="SemiBold" Opacity="0.86" />
+                            <ListView x:Name="MemoriesList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="MemoryCard_Click"
+                                      ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                                      ScrollViewer.VerticalScrollMode="Disabled">
+                                <ListView.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <ItemsStackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ListView.ItemsPanel>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="188" Height="110" Margin="0,0,10,0" CornerRadius="14" Background="#24182230" BorderBrush="#2CFFFFFF" BorderThickness="1">
+                                            <Grid>
+                                                <Image Source="{Binding CoverSource}" Stretch="UniformToFill" />
+                                                <Border>
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                                            <GradientStop Color="#14000000" Offset="0" />
+                                                            <GradientStop Color="#C8080B12" Offset="1" />
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Bottom" Padding="10,7" Spacing="1">
+                                                    <TextBlock Text="{Binding Title}" Foreground="White" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Subtitle}" Foreground="#CCFFFFFF" FontSize="11" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
+
+                        <ListView Grid.Row="1" x:Name="PhotosGridView" SelectionMode="None" SizeChanged="AlbumSizeChanged"
+                                  ContainerContentChanging="PhotosGridView_ContainerContentChanging">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="Margin" Value="0,0,0,3" />
@@ -186,6 +235,7 @@
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
+                    </Grid>
                     <Grid x:Name="DateRail" Width="52" HorizontalAlignment="Right" Margin="0,12,8,12"
                           Visibility="Collapsed" SizeChanged="DateRailResized">
                         <Border x:Name="DateHandle" Background="{ThemeResource LiquidGlassCapsuleBrush}"
@@ -312,6 +362,7 @@
                         <TextBlock x:Name="ExifCameraText" TextWrapping="Wrap" Opacity="0.82" />
                         <TextBlock x:Name="ExifExposureText" TextWrapping="Wrap" Opacity="0.82" />
                         <TextBlock x:Name="ExifGpsText" TextWrapping="Wrap" Opacity="0.82" />
+                        <Button x:Name="ExifOpenMapBtn" Visibility="Collapsed" Content="📍 在地图中查看拍摄位置" CornerRadius="16" Click="ExifOpenMap_Click" />
                         <TextBlock x:Name="ExifPathText" TextWrapping="Wrap" FontSize="12" Opacity="0.65" IsTextSelectionEnabled="True" />
                     </StackPanel>
                 </ScrollViewer>

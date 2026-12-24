@@ -236,6 +236,17 @@ final class MobileAudioPlayerController: ObservableObject {
             }
             guard allowLrclib else { return }
             let cleaned = stem.replacingOccurrences(of: #"^\s*\d{1,3}[\s._-]+"#, with: "", options: .regularExpression)
+            if let eng = await MobileGlassEngineClient.shared.fetchOnlineLyrics(artist: "", title: cleaned, fileName: entry.item.name),
+               let lines = eng.lines, !lines.isEmpty,
+               !Task.isCancelled, expectedGeneration == self.generation {
+                let parsed = lines.enumerated().map { idx, l in
+                    SharedCoreBridge.LyricLine(id: idx, timeMs: l.time_ms, text: l.text, translation: l.translation)
+                }
+                self.lyrics = parsed
+                self.lyricSourceLabel = eng.source == "netease" ? "网易云双语歌词" : (eng.source == "qqmusic" ? "QQ 音乐双语歌词" : "LRCLIB 同步歌词")
+                self.activeLyricIndex = SharedCoreBridge.activeLyricIndex(lines: parsed, positionMs: Int64(self.currentTime * 1000))
+                return
+            }
             guard let q = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                   let url = URL(string: "https://lrclib.net/api/search?q=\(q)") else { return }
             var req = URLRequest(url: url)
@@ -252,6 +263,32 @@ final class MobileAudioPlayerController: ObservableObject {
                             self.lyricSourceLabel = "LRCLIB 同步歌词"
                             self.activeLyricIndex = SharedCoreBridge.activeLyricIndex(lines: parsed, positionMs: Int64(self.currentTime * 1000))
                             return
+                        }
+                    }
+                }
+            }
+            // NetEase Cloud Music fallback with bilingual translation (inspired by BetterLyrics / SPlayer)
+            if let surl = URL(string: "https://music.163.com/api/search/get?type=1&limit=3&s=\(q)") {
+                var sreq = URLRequest(url: surl)
+                sreq.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                sreq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+                if let (sd, _) = try? await URLSession.shared.data(for: sreq),
+                   let sroot = try? JSONSerialization.jsonObject(with: sd) as? [String: Any],
+                   let songs = (sroot["result"] as? [String: Any])?["songs"] as? [[String: Any]],
+                   let songId = songs.first?["id"] as? Int64,
+                   let lurl = URL(string: "https://music.163.com/api/song/lyric?id=\(songId)&lv=1&tv=1") {
+                    var lreq = URLRequest(url: lurl)
+                    lreq.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                    lreq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+                    if let (ld, _) = try? await URLSession.shared.data(for: lreq),
+                       let lroot = try? JSONSerialization.jsonObject(with: ld) as? [String: Any],
+                       let mainLrc = (lroot["lrc"] as? [String: Any])?["lyric"] as? String,
+                       !Task.isCancelled, expectedGeneration == self.generation {
+                        let parsed = SharedCoreBridge.parseLrc(mainLrc)
+                        if !parsed.isEmpty {
+                            self.lyrics = parsed
+                            self.lyricSourceLabel = "网易云同步歌词"
+                            self.activeLyricIndex = SharedCoreBridge.activeLyricIndex(lines: parsed, positionMs: Int64(self.currentTime * 1000))
                         }
                     }
                 }

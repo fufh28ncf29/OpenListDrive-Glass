@@ -29,6 +29,8 @@ public sealed partial class MusicPage : Page
     private int _lastRenderedLyricCount = -1;
     private int _lastActiveLyricIdx = -2;
     private byte[]? _lastCoverBytes;
+    private DispatcherTimer? _progressTimer;
+    private bool _updatingSlider;
 
     public MusicPage()
     {
@@ -37,10 +39,36 @@ public sealed partial class MusicPage : Page
         {
             LrclibToggle.IsChecked = _audio.LrclibAutoFetchEnabled;
             _audio.StateChanged += OnAudioStateChanged;
+            _progressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _progressTimer.Tick += (_, _) => SyncTimelineClock();
+            _progressTimer.Start();
             LoadMusicIndex();
             SyncNowPlayingUi();
         };
-        Unloaded += (_, _) => _audio.StateChanged -= OnAudioStateChanged;
+        Unloaded += (_, _) =>
+        {
+            _audio.StateChanged -= OnAudioStateChanged;
+            _progressTimer?.Stop();
+            _progressTimer = null;
+        };
+    }
+
+    private void SyncTimelineClock()
+    {
+        if (!_audio.HasActiveTrack) return;
+        var pos = _audio.Position;
+        var dur = _audio.Duration;
+        ElapsedTimeText.Text = $"{(int)pos.TotalMinutes:D2}:{pos.Seconds:D2}";
+        TotalTimeText.Text = $"{(int)dur.TotalMinutes:D2}:{dur.Seconds:D2}";
+        if (dur.TotalSeconds > 0.5)
+        {
+            _updatingSlider = true;
+            TrackProgressSlider.Maximum = dur.TotalSeconds;
+            TrackProgressSlider.Value = Math.Clamp(pos.TotalSeconds, 0, dur.TotalSeconds);
+            _updatingSlider = false;
+        }
+        if (_audio.ActiveLyricIndex != _lastActiveLyricIdx)
+            SyncNowPlayingUi();
     }
 
     private void LoadMusicIndex()
@@ -198,26 +226,73 @@ public sealed partial class MusicPage : Page
             }
             else
             {
+                Button? activeBtn = null;
                 for (int i = 0; i < lyrics.Count; i++)
                 {
                     var line = lyrics[i];
                     bool active = i == activeIdx;
+                    var stack = new StackPanel { Spacing = 3 };
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = line.Text,
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = active ? 28 : 19,
+                        FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(active ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(118, 255, 255, 255))
+                    });
+                    if (!string.IsNullOrWhiteSpace(line.Translation))
+                    {
+                        stack.Children.Add(new TextBlock
+                        {
+                            Text = line.Translation,
+                            TextWrapping = TextWrapping.Wrap,
+                            FontSize = active ? 17 : 13,
+                            Foreground = new SolidColorBrush(active ? Windows.UI.Color.FromArgb(215, 210, 232, 255) : Windows.UI.Color.FromArgb(85, 255, 255, 255))
+                        });
+                    }
                     var btn = new Button
                     {
-                        Content = string.IsNullOrWhiteSpace(line.Translation) ? line.Text : $"{line.Text}\n{line.Translation}",
+                        Content = stack,
                         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                         BorderThickness = new Thickness(0),
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        FontSize = active ? 26 : 18,
-                        FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
-                        Foreground = new SolidColorBrush(active ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(120, 255, 255, 255)),
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Left,
+                        Padding = new Thickness(6, 4, 6, 4),
                         Tag = line.TimeMs
                     };
                     btn.Click += (s, _) => { if ((s as Button)?.Tag is long ms) _audio.Seek(TimeSpan.FromMilliseconds(ms)); };
                     ImmersiveLyricsPanel.Children.Add(btn);
+                    if (active) activeBtn = btn;
+                }
+                if (activeBtn is not null)
+                {
+                    try
+                    {
+                        activeBtn.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.42 });
+                    }
+                    catch { }
                 }
             }
         }
+    }
+
+    private void TrackProgressSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (!_updatingSlider && _audio.HasActiveTrack)
+            _audio.Seek(TimeSpan.FromSeconds(e.NewValue));
+    }
+
+    private void Shuffle_Click(object sender, RoutedEventArgs e)
+    {
+        _audio.ToggleShuffle();
+        ShuffleBtn.Background = new SolidColorBrush(_audio.IsShuffle ? Windows.UI.Color.FromArgb(120, 76, 154, 255) : Windows.UI.Color.FromArgb(28, 255, 255, 255));
+    }
+
+    private void Repeat_Click(object sender, RoutedEventArgs e)
+    {
+        _audio.CycleRepeatMode();
+        RepeatIcon.Glyph = _audio.RepeatMode == AudioRepeatMode.One ? "\uE8ED" : "\uE8EE";
+        RepeatBtn.Background = new SolidColorBrush(_audio.RepeatMode != AudioRepeatMode.Off ? Windows.UI.Color.FromArgb(120, 76, 154, 255) : Windows.UI.Color.FromArgb(28, 255, 255, 255));
     }
 
     private void PrevTrack_Click(object sender, RoutedEventArgs e) => _audio.Previous();

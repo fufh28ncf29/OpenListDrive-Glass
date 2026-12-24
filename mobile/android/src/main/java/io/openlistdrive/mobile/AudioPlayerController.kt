@@ -270,12 +270,15 @@ internal class AndroidAudioController(private val appContext: Context) {
                     if (!sibling.isNullOrEmpty()) return@withContext sibling to "本地 .lrc"
                 }
 
-                // 2. Fallback: LRCLIB online synced lyrics (enabled by default, toggleable)
+                // 2. Fallback: Unified Go Engine -> LRCLIB -> NetEase Cloud Music bilingual lyrics (enabled by default, toggleable)
                 if (!lrclibEnabled) return@withContext null
                 val guess = LrclibProtocol.guessArtistAndTitle(entry.name)
                 if (guess.title.isBlank()) return@withContext null
-                runCatching {
-                    val q = URLEncoder.encode(if (guess.artist.isNotBlank()) "${guess.artist} ${guess.title}" else guess.title, "UTF-8")
+
+                AndroidGlassEngineClient.fetchOnlineLyrics(guess.artist, guess.title, entry.name)?.let { return@withContext it }
+
+                val q = URLEncoder.encode(if (guess.artist.isNotBlank()) "${guess.artist} ${guess.title}" else guess.title, "UTF-8")
+                val lrclibHit = runCatching {
                     val req = Request.Builder()
                         .url("${LrclibProtocol.BASE_URL}/api/search?q=$q")
                         .header("User-Agent", "OpenListDrive-Glass/1.0")
@@ -292,6 +295,41 @@ internal class AndroidAudioController(private val appContext: Context) {
                             }
                         }
                         null
+                    }
+                }.getOrNull()
+                if (lrclibHit != null) return@withContext lrclibHit
+
+                // 3. NetEase Cloud Music fallback with bilingual translation (inspired by BetterLyrics / SPlayer / OuterTune)
+                runCatching {
+                    val sreq = Request.Builder()
+                        .url("https://music.163.com/api/search/get?type=1&limit=3&s=$q")
+                        .header("User-Agent", "Mozilla/5.0")
+                        .header("Referer", "https://music.163.com/")
+                        .build()
+                    val songId = d.videoClient.newCall(sreq).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use 0L
+                        val root = JSONObject(resp.body?.string() ?: "{}")
+                        root.optJSONObject("result")?.optJSONArray("songs")?.optJSONObject(0)?.optLong("id", 0L) ?: 0L
+                    }
+                    if (songId <= 0L) return@runCatching null
+                    val lreq = Request.Builder()
+                        .url("https://music.163.com/api/song/lyric?id=$songId&lv=1&tv=1")
+                        .header("User-Agent", "Mozilla/5.0")
+                        .header("Referer", "https://music.163.com/")
+                        .build()
+                    d.videoClient.newCall(lreq).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val root = JSONObject(resp.body?.string() ?: "{}")
+                        val mainLrc = root.optJSONObject("lrc")?.optString("lyric").orEmpty()
+                        val transLrc = root.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+                        val mainLines = LrcParser.parse(mainLrc).lines
+                        if (mainLines.isEmpty()) return@use null
+                        val transMap = LrcParser.parse(transLrc).lines.associate { it.timeMs to it.text }
+                        val merged = mainLines.map { l ->
+                            val tr = transMap[l.timeMs]
+                            if (!tr.isNullOrBlank() && tr != l.text) LrcLine(l.timeMs, l.text, tr) else l
+                        }
+                        merged to (if (transMap.isNotEmpty()) "网易云双语歌词" else "网易云同步歌词")
                     }
                 }.getOrNull()
             }

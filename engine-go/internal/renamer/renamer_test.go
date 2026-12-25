@@ -41,6 +41,29 @@ func TestParseMediaItemAndStandardFormat(t *testing.T) {
 	if !p.Skip {
 		t.Fatalf("personal video must never be renamed: %+v", p)
 	}
+
+	// 5. Real Chinese CJK-glued filename without separator before S01E02!
+	cnGlued := ParseMediaItem("/夸克/来自：分享/[好想做一次][全1-4季][英语中字][1080P蓝光][47G]/好想做一次S01", "好想做一次S01E02.mp4", "tv")
+	if cnGlued.Skip || cnGlued.MediaType != "tv" || cnGlued.SeriesName != "好想做一次" || cnGlued.Season != 1 || cnGlued.Episode != 2 {
+		t.Fatalf("unexpected CJK-glued S01E02 parse: %+v", cnGlued)
+	}
+	if got := FormatStandardName(cnGlued, "", "", ".mp4", 10); got != "好想做一次 - S01E02.mp4" {
+		t.Fatalf("unexpected CJK-glued format: %s", got)
+	}
+
+	// 6. Chinese numeral season folder (第三季) + bare episode number
+	cnSeason := ParseMediaItem("/liantong/爱，死亡和机器人/第三季", "01.mkv", "tv")
+	if cnSeason.Skip || cnSeason.SeriesName != "爱，死亡和机器人" || cnSeason.Season != 3 || cnSeason.Episode != 1 {
+		t.Fatalf("unexpected Chinese numeral season parse: %+v", cnSeason)
+	}
+	if got := FormatStandardName(cnSeason, "", "", ".mkv", 9); got != "爱，死亡和机器人 - S03E01.mkv" {
+		t.Fatalf("unexpected Chinese numeral season format: %s", got)
+	}
+
+	// 7. Bracketed Chinese folder name fallback
+	if got := CleanTitleFragment("[好想做一次][全1-4季][英语中字][1080P蓝光][47G]"); got != "好想做一次" {
+		t.Fatalf("expected bracket fallback title '好想做一次', got %q", got)
+	}
 }
 
 func TestPlanAndApplyWithMockOpenList(t *testing.T) {

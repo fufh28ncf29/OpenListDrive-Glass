@@ -51,10 +51,15 @@ final class MobileCentersStore: ObservableObject {
     }
 
     func cleanTitle(_ name: String) -> String {
-        var s = (name as NSString).deletingPathExtension
-        s = s.replacingOccurrences(of: #"(?i)\bS\d{1,2}E\d{1,3}\b.*$"#, with: "", options: .regularExpression)
+        let stem = (name as NSString).deletingPathExtension
+        var s = stem
+        s = s.replacingOccurrences(of: #"(?i)(?<![A-Za-z0-9])S\d{1,2}[\s._-]*E\d{1,4}(?![A-Za-z0-9]).*$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"第\s*\d{1,4}\s*[集话話].*$"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\[[^\]]*\]|【[^】]*】|\([^\)]*\)"#, with: " ", options: .regularExpression)
-        return s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        s = s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -—·"))
+        return s.isEmpty ? stem : s
     }
 
     func extractMediaBadges(_ fileName: String) -> [String] {
@@ -94,6 +99,7 @@ final class MobileCentersStore: ObservableObject {
         if kind == "anime", let url = URL(string: "https://api.bgm.tv/v0/search/subjects?limit=1") {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
+            req.timeoutInterval = 180
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("OpenListDrive-Glass/1.0", forHTTPHeaderField: "User-Agent")
             req.httpBody = try? JSONSerialization.data(withJSONObject: ["keyword": title, "filter": ["type": [2]]])
@@ -107,15 +113,31 @@ final class MobileCentersStore: ObservableObject {
                 found = MobileEnrichedMedia(path: entry.id, kind: "anime", title: cn.isEmpty ? orig : cn, overview: first["summary"] as? String ?? "", rating: score, posterURL: poster, source: "bangumi")
             }
         }
-        if found == nil, !tmdbApiKey.isEmpty, let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let k = tmdbApiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let url = URL(string: "\(tmdbApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/search/\(kind == "movie" ? "movie" : "tv")?api_key=\(k)&language=zh-CN&query=\(q)"),
-           let (d, _) = try? await URLSession.shared.data(from: url),
-           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-           let first = (j["results"] as? [[String: Any]])?.first {
-            let t = (kind == "movie" ? first["title"] : first["name"]) as? String ?? title
-            let pp = first["poster_path"] as? String ?? ""
-            found = MobileEnrichedMedia(path: entry.id, kind: kind, title: t, overview: first["overview"] as? String ?? "", rating: first["vote_average"] as? Double, posterURL: pp.isEmpty ? "" : "https://image.tmdb.org/t/p/w500\(pp)", source: "tmdb")
+        if found == nil {
+            var rawKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawKey.lowercased().hasPrefix("bearer ") { rawKey = String(rawKey.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines) }
+            if !rawKey.isEmpty, let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                let isBearer = rawKey.count > 45 || rawKey.contains(".")
+                let media = kind == "movie" ? "movie" : "tv"
+                let base = tmdbApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let urlStr = isBearer
+                    ? "\(base)/search/\(media)?language=zh-CN&query=\(q)"
+                    : "\(base)/search/\(media)?api_key=\(rawKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? rawKey)&language=zh-CN&query=\(q)"
+                if let url = URL(string: urlStr) {
+                    var req = URLRequest(url: url)
+                    req.timeoutInterval = 15
+                    req.setValue("application/json", forHTTPHeaderField: "Accept")
+                    if isBearer { req.setValue("Bearer \(rawKey)", forHTTPHeaderField: "Authorization") }
+                    if let (d, resp) = try? await URLSession.shared.data(for: req),
+                       (resp as? HTTPURLResponse)?.statusCode == 200,
+                       let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                       let first = (j["results"] as? [[String: Any]])?.first {
+                        let t = (kind == "movie" ? first["title"] : first["name"]) as? String ?? title
+                        let pp = first["poster_path"] as? String ?? ""
+                        found = MobileEnrichedMedia(path: entry.id, kind: kind, title: t, overview: first["overview"] as? String ?? "", rating: first["vote_average"] as? Double, posterURL: pp.isEmpty ? "" : "https://image.tmdb.org/t/p/w500\(pp)", source: "tmdb")
+                    }
+                }
+            }
         }
         if let f = found {
             enrichments[entry.id] = f
@@ -533,6 +555,7 @@ struct MobileCinemaCenterView: View {
         for sc in targetScopes {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
+            req.timeoutInterval = 180
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
             req.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -564,6 +587,7 @@ struct MobileCinemaCenterView: View {
         guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/rename/apply") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 180
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try? JSONSerialization.data(withJSONObject: [

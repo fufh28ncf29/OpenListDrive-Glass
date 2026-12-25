@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 
 /// macOS client & watchdog supervisor for the unified local Go backend (`engine-go` / `glass-engine`).
@@ -38,6 +39,30 @@ public actor GlassEngineClient {
         let proc = Process()
         proc.executableURL = bin
         proc.arguments = ["--data", dataDirectory.path, "--port", "0", "--device", deviceID]
+        // Inherit macOS System Proxy settings (Clash/Surge/Shadowrocket) so engine-go can reach TMDB/Bangumi/LRCLIB!
+        if let proxyDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] {
+            var env = ProcessInfo.processInfo.environment
+            var proxyURL: String?
+            if (proxyDict["HTTPSEnable"] as? Int) == 1,
+               let host = proxyDict["HTTPSProxy"] as? String, !host.isEmpty,
+               let portNum = proxyDict["HTTPSPort"] as? Int, portNum > 0 {
+                proxyURL = "http://\(host):\(portNum)"
+            } else if (proxyDict["HTTPEnable"] as? Int) == 1,
+                      let host = proxyDict["HTTPProxy"] as? String, !host.isEmpty,
+                      let portNum = proxyDict["HTTPPort"] as? Int, portNum > 0 {
+                proxyURL = "http://\(host):\(portNum)"
+            } else if (proxyDict["SOCKSEnable"] as? Int) == 1,
+                      let host = proxyDict["SOCKSProxy"] as? String, !host.isEmpty,
+                      let portNum = proxyDict["SOCKSPort"] as? Int, portNum > 0 {
+                proxyURL = "socks5://\(host):\(portNum)"
+            }
+            if let p = proxyURL {
+                env["HTTPS_PROXY"] = p
+                env["HTTP_PROXY"] = p
+                env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+                proc.environment = env
+            }
+        }
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice

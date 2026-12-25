@@ -137,11 +137,32 @@ final class MacCentersStore {
     }
 
     func cleanTitle(_ fileName: String) -> String {
-        var s = (fileName as NSString).deletingPathExtension
-        s = s.replacingOccurrences(of: #"(?i)\bS\d{1,2}E\d{1,3}\b.*$"#, with: "", options: .regularExpression)
+        let stem = (fileName as NSString).deletingPathExtension
+        var s = stem
+        // Use ASCII boundary so CJK-glued titles like `好想做一次S01E02.mp4` strip S01E02 cleanly!
+        s = s.replacingOccurrences(of: #"(?i)(?<![A-Za-z0-9])S\d{1,2}[\s._-]*E\d{1,4}(?![A-Za-z0-9]).*$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"第\s*\d{1,4}\s*[集话話].*$"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\[[^\]]*\]|【[^】]*】|\([^\)]*\)"#, with: " ", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)\b(2160p|4k|1080p|720p|remux|bluray|web-dl|hevc|x265|x264|hdr10|10bit)\b"#, with: " ", options: .regularExpression)
-        return s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        s = s.replacingOccurrences(of: #"(?i)\b(2160p|4k|1080p|720p|remux|bluray|blu-ray|web-dl|hevc|x265|x264|hdr10\+?|10bit)\b"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -—·"))
+        if s.isEmpty {
+            if let rx = try? NSRegularExpression(pattern: #"\[([^\]]+)\]|【([^】]+)】"#) {
+                let ns = stem as NSString
+                for m in rx.matches(in: stem, range: NSRange(location: 0, length: ns.length)) {
+                    let r = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
+                    if r.location != NSNotFound {
+                        let cand = ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cand.isEmpty && cand.range(of: #"(?i)^(全\d|中字|中英|双语|英语|国语|蓝光|1080p|2160p|4k|\d+[gm]b?$)"#, options: .regularExpression) == nil {
+                            return cand
+                        }
+                    }
+                }
+            }
+            return stem
+        }
+        return s
     }
 
     func extractMediaBadges(_ fileName: String) -> [String] {
@@ -176,21 +197,39 @@ final class MacCentersStore {
     func scrapeScope(_ scope: MacLibraryScope, files: [RemoteFileItem], client: OpenListClient) async -> Int {
         let allowOnline = ["movie", "tv", "anime"].contains(scope.kind)
         var count = 0
+        var seriesCache: [String: MacMediaEnrichment?] = [:]
+        statusText = ""
         for file in files {
             let key = "\(scope.siteID)|\(file.path)"
-            if let existing = enrichments[key], existing.source != "local" { continue }
+            if let existing = enrichments[key] {
+                let matched = (existing.source == "tmdb" || existing.source == "bangumi" || existing.source == "cloud_nfo" || existing.source == "manual")
+                    && (!existing.posterURL.isEmpty || existing.tmdbId != nil || existing.bangumiId != nil || existing.source == "manual" || existing.source == "cloud_nfo")
+                if matched || (!allowOnline && existing.source == "local_index") { continue }
+            }
             let title = cleanTitle(file.name)
             if !allowOnline {
                 enrichments[key] = MacMediaEnrichment(remotePath: file.path, kind: "video_personal", title: title, originalTitle: "", year: nil, overview: "", rating: nil, tmdbId: nil, bangumiId: nil, posterURL: "", backdropURL: "", source: "local_index")
                 count += 1
                 continue
             }
+            let cacheKey = "\(scope.kind)|\(title.lowercased())"
             var result: MacMediaEnrichment?
-            if scope.kind == "anime" {
-                result = await fetchBangumi(remotePath: file.path, query: title)
-            }
-            if result == nil, !scraperConfig.tmdbApiKey.isEmpty {
-                result = await fetchTmdb(remotePath: file.path, kind: scope.kind, query: title)
+            if let cached = seriesCache[cacheKey] {
+                if var hit = cached {
+                    hit.remotePath = file.path
+                    result = hit
+                }
+            } else {
+                if scope.kind == "anime" {
+                    result = await fetchBangumi(remotePath: file.path, query: title)
+                }
+                if result == nil, !scraperConfig.tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    result = await fetchTmdb(remotePath: file.path, kind: scope.kind, query: title)
+                }
+                if result == nil && scope.kind == "tv" {
+                    result = await fetchBangumi(remotePath: file.path, query: title)
+                }
+                seriesCache[cacheKey] = result
             }
             if let r = result {
                 enrichments[key] = r
@@ -208,6 +247,7 @@ final class MacCentersStore {
         guard let url = URL(string: "\(scraperConfig.bangumiApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/v0/search/subjects?limit=2") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 180
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("OpenListDrive-Glass/1.0", forHTTPHeaderField: "User-Agent")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["keyword": query, "filter": ["type": [2]]])
@@ -225,11 +265,29 @@ final class MacCentersStore {
 
     private func fetchTmdb(remotePath: String, kind: String, query: String) async -> MacMediaEnrichment? {
         let media = kind == "movie" ? "movie" : "tv"
-        guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let k = scraperConfig.tmdbApiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "\(scraperConfig.tmdbApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/search/\(media)?api_key=\(k)&language=zh-CN&query=\(q)"),
-              let (data, resp) = try? await URLSession.shared.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        var rawKey = scraperConfig.tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawKey.lowercased().hasPrefix("bearer ") { rawKey = String(rawKey.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !rawKey.isEmpty, let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        let isBearer = rawKey.count > 45 || rawKey.contains(".")
+        let base = scraperConfig.tmdbApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let urlStr = isBearer
+            ? "\(base)/search/\(media)?language=zh-CN&query=\(q)"
+            : "\(base)/search/\(media)?api_key=\(rawKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? rawKey)&language=zh-CN&query=\(q)"
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if isBearer { req.setValue("Bearer \(rawKey)", forHTTPHeaderField: "Authorization") }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
+            statusText = "TMDB 连接失败或超时，请检查代理或 TMDB 反代地址"
+            return nil
+        }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else {
+            statusText = code == 401 ? "TMDB Key/Token 无效 (HTTP 401)" : "TMDB 返回 HTTP \(code)"
+            return nil
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let first = (root["results"] as? [[String: Any]])?.first else { return nil }
         let title = (media == "tv" ? first["name"] : first["title"]) as? String ?? query
         let orig = (media == "tv" ? first["original_name"] : first["original_title"]) as? String ?? ""
@@ -639,6 +697,7 @@ struct MacCinemaCenterView: View {
         for sc in targetScopes {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
+            req.timeoutInterval = 180
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
             req.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -675,6 +734,7 @@ struct MacCinemaCenterView: View {
         let olToken = await client.currentToken() ?? ""
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 180
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -708,7 +768,11 @@ struct MacCinemaCenterView: View {
             let scopedFiles = items.filter { $0.path.hasPrefix(sc.rootPath) }
             total += await store.scrapeScope(sc, files: scopedFiles, client: client)
         }
-        coordinator.bannerInfo = "刮削完成，共更新 \(total) 条媒体信息"
+        if total == 0 && !store.statusText.isEmpty {
+            coordinator.bannerError = "刮削未命中（更新 0 项）：\(store.statusText)"
+        } else {
+            coordinator.bannerInfo = "刮削完成，共更新 \(total) 条媒体信息"
+        }
     }
 
     private func openVideo(_ item: RemoteFileItem) {

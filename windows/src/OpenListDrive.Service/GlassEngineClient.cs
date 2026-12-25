@@ -16,7 +16,8 @@ namespace OpenListDrive.Service;
 public sealed class GlassEngineClient : IDisposable
 {
     private readonly AppDataContainer _container;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(12) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _longHttp = new() { Timeout = TimeSpan.FromMinutes(3) };
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private Process? _process;
     private volatile bool _stopping;
@@ -67,6 +68,25 @@ public sealed class GlassEngineClient : IDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            // Forward Windows WinINET system proxy (Clash/v2rayN/etc.) to Go engine so TMDB/Bangumi/LRCLIB work seamlessly!
+            try
+            {
+                var probeTarget = new Uri("https://api.themoviedb.org/3/configuration");
+                var sysProxy = System.Net.WebRequest.GetSystemWebProxy();
+                if (sysProxy is not null && !sysProxy.IsBypassed(probeTarget))
+                {
+                    var proxyUri = sysProxy.GetProxy(probeTarget);
+                    if (proxyUri is not null && !string.Equals(proxyUri.Host, probeTarget.Host, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var pStr = proxyUri.AbsoluteUri.TrimEnd('/');
+                        psi.Environment["HTTPS_PROXY"] = pStr;
+                        psi.Environment["HTTP_PROXY"] = pStr;
+                        psi.Environment["NO_PROXY"] = "127.0.0.1,localhost,::1";
+                        DiagnosticLogger.Shared.Info("GlassEngine", $"Inherited Windows system proxy for engine-go: {pStr}");
+                    }
+                }
+            }
+            catch { }
             var proc = Process.Start(psi);
             if (proc is null) return false;
             proc.EnableRaisingEvents = true;
@@ -322,7 +342,7 @@ public sealed class GlassEngineClient : IDisposable
             tmdb_api_key = tmdbApiKey,
             tmdb_api_base = tmdbApiBase
         });
-        using var resp = await _http.SendAsync(req, ct);
+        using var resp = await _longHttp.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
         var list = new List<RenamePlanItemDto>();
@@ -370,7 +390,7 @@ public sealed class GlassEngineClient : IDisposable
             tmdb_api_key = tmdbApiKey,
             tmdb_api_base = tmdbApiBase
         });
-        using var resp = await _http.SendAsync(req, ct);
+        using var resp = await _longHttp.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
         var r = doc.RootElement;
@@ -423,7 +443,7 @@ public sealed class GlassEngineClient : IDisposable
             openlist_url = openListUrl,
             openlist_token = openListToken
         });
-        using var resp = await _http.SendAsync(req, ct);
+        using var resp = await _longHttp.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
         return doc.RootElement.TryGetProperty("saved_path", out var sp) ? sp.GetString() ?? "已保存" : "已保存";
@@ -557,7 +577,7 @@ public sealed class GlassEngineClient : IDisposable
             if (!string.IsNullOrEmpty(Token))
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
             req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-            using var resp = await _http.SendAsync(req, ct);
+            using var resp = await _longHttp.SendAsync(req, ct);
             return resp.IsSuccessStatusCode;
         }
         catch { return false; }
@@ -584,6 +604,7 @@ public sealed class GlassEngineClient : IDisposable
     {
         Stop();
         _http.Dispose();
+        _longHttp.Dispose();
         _startGate.Dispose();
     }
 }

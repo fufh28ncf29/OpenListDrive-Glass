@@ -25,11 +25,21 @@ public static class MediaCandidateSelector
             {
                 if (hit[field] is not JsonValue v || !v.TryGetValue<string>(out var title) || string.IsNullOrWhiteSpace(title)) continue;
                 var candidate = Key(title);
-                if (candidate.Length > 0)
-                    score = Math.Max(score, Fuzz.Ratio(wanted, candidate));
+                if (candidate.Length == 0) continue;
+                var ratio = Fuzz.Ratio(wanted, candidate);
+                if (wanted == candidate)
+                    ratio = 100;
+                else if (wanted.Length >= 2 && (candidate.Contains(wanted, StringComparison.Ordinal) || wanted.Contains(candidate, StringComparison.Ordinal)))
+                {
+                    var shorter = Math.Min(wanted.Length, candidate.Length);
+                    var longer = Math.Max(wanted.Length, candidate.Length);
+                    if (shorter * 2 >= longer)
+                        ratio = Math.Max(ratio, 88);
+                }
+                score = Math.Max(score, ratio);
             }
             // Avoid automatically writing a different show to the user's library.
-            if (score < (wanted.Length <= 3 ? 100 : 80)) continue;
+            if (score < (wanted.Length <= 3 ? 88 : 74)) continue;
             var date = (hit["release_date"] ?? hit["first_air_date"] ?? hit["date"])?.ToString();
             if (year.HasValue && date?.Length >= 4 && int.TryParse(date[..4], out var actual))
             {

@@ -51,10 +51,27 @@ type ParsedTitle struct {
 }
 
 var (
-	seRx    = regexp.MustCompile(`(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})\b`)
-	yearRx  = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
-	noiseRx = regexp.MustCompile(`(?i)(\[[^\]]*\]|【[^】]*】|\([^)]*\)|\b(2160p|4k|1080p|720p|remux|bluray|web-dl|hevc|x265|x264|hdr10|10bit|dv|atmos)\b)`)
+	seRx          = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])S(\d{1,2})[ ._-]?E(\d{1,4})(?:$|[^A-Za-z0-9])`)
+	cnEpRx        = regexp.MustCompile(`第\s*0*(\d{1,4})\s*[集话話]`)
+	yearRx        = regexp.MustCompile(`(?:^|[^0-9])(19\d{2}|20\d{2})(?:$|[^0-9])`)
+	noiseRx       = regexp.MustCompile(`(?i)(\[[^\]]*\]|【[^】]*】|\([^)]*\)|\b(2160p|4k|1080p|720p|remux|bluray|blu-ray|web-dl|hevc|x265|x264|hdr10\+?|10bit|dv|atmos)\b)`)
+	bracketGrpRx  = regexp.MustCompile(`(?:\[([^\]]+)\]|【([^】]+)】)`)
+	bracketMetaRx = regexp.MustCompile(`(?i)^(全\d|第?\d+[-~]\d+季|中字|中英|双语|国语|英语|日语|韩语|蓝光|高码|内封|特效|字幕|1080p|2160p|4k|720p|\d+(\.\d+)?[gm]b?$|hdr|sdr|dv|remux|web-dl|nf版)`)
 )
+
+func extractBracketTitleFallback(raw string) string {
+	for _, m := range bracketGrpRx.FindAllStringSubmatch(raw, -1) {
+		cand := strings.TrimSpace(m[1])
+		if cand == "" {
+			cand = strings.TrimSpace(m[2])
+		}
+		if cand == "" || bracketMetaRx.MatchString(cand) {
+			continue
+		}
+		return cand
+	}
+	return ""
+}
 
 func ParseVideoTitle(fileName string) ParsedTitle {
 	stem := fileName
@@ -67,6 +84,15 @@ func ParseVideoTitle(fileName string) ParsedTitle {
 		s, _ := strconv.Atoi(stem[m[2]:m[3]])
 		e, _ := strconv.Atoi(stem[m[4]:m[5]])
 		out.Season, out.Episode = &s, &e
+		// m[2] is the start of season digits, so 'S' is right before m[2]
+		sPos := m[2] - 1
+		if sPos >= 0 && sPos < cut {
+			cut = sPos
+		}
+	} else if m := cnEpRx.FindStringSubmatchIndex(stem); m != nil {
+		s := 1
+		e, _ := strconv.Atoi(stem[m[2]:m[3]])
+		out.Season, out.Episode = &s, &e
 		if m[0] < cut {
 			cut = m[0]
 		}
@@ -75,13 +101,17 @@ func ParseVideoTitle(fileName string) ParsedTitle {
 		last := matches[len(matches)-1]
 		y, _ := strconv.Atoi(stem[last[2]:last[3]])
 		out.Year = &y
-		if out.Season == nil && last[0] < cut {
-			cut = last[0]
+		if out.Season == nil && last[2] < cut {
+			cut = last[2]
 		}
 	}
-	clean := noiseRx.ReplaceAllString(stem[:cut], " ")
+	prefix := stem[:cut]
+	clean := noiseRx.ReplaceAllString(prefix, " ")
 	clean = strings.NewReplacer(".", " ", "_", " ").Replace(clean)
 	clean = strings.Trim(strings.Join(strings.Fields(clean), " "), " -—·")
+	if clean == "" {
+		clean = extractBracketTitleFallback(prefix)
+	}
 	if clean == "" {
 		clean = stem
 	}
@@ -355,14 +385,40 @@ func (s *Scraper) fetchBangumiByID(ctx context.Context, id int) *MatchCandidate 
 	}
 }
 
+// BuildTMDBRequest supports BOTH TMDB v3 API Keys (query param `api_key`) AND TMDB v4 Read Access Tokens (Bearer JWT).
+func BuildTMDBRequest(ctx context.Context, rawURL, rawKey string) (*http.Request, error) {
+	key := strings.TrimSpace(rawKey)
+	if strings.HasPrefix(strings.ToLower(key), "bearer ") {
+		key = strings.TrimSpace(key[7:])
+	}
+	isBearer := len(key) > 45 || strings.Contains(key, ".")
+	finalURL := rawURL
+	if !isBearer && key != "" {
+		sep := "?"
+		if strings.Contains(finalURL, "?") {
+			sep = "&"
+		}
+		finalURL += sep + "api_key=" + url.QueryEscape(key)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, finalURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "OpenListDrive-Glass/1.0")
+	if isBearer && key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	return req, nil
+}
+
 func (s *Scraper) searchTMDB(ctx context.Context, kind, query string, year *int) []MatchCandidate {
 	mediaType := "tv"
 	if kind == "movie" {
 		mediaType = "movie"
 	}
-	u := fmt.Sprintf("%s/search/%s?api_key=%s&language=zh-CN&query=%s",
-		strings.TrimRight(s.Cfg.TmdbAPIBase, "/"), mediaType,
-		url.QueryEscape(s.Cfg.TmdbAPIKey), url.QueryEscape(query))
+	u := fmt.Sprintf("%s/search/%s?language=zh-CN&query=%s",
+		strings.TrimRight(s.Cfg.TmdbAPIBase, "/"), mediaType, url.QueryEscape(query))
 	if year != nil && *year > 1900 {
 		if mediaType == "movie" {
 			u += fmt.Sprintf("&year=%d", *year)
@@ -370,7 +426,7 @@ func (s *Scraper) searchTMDB(ctx context.Context, kind, query string, year *int)
 			u += fmt.Sprintf("&first_air_date_year=%d", *year)
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := BuildTMDBRequest(ctx, u, s.Cfg.TmdbAPIKey)
 	if err != nil {
 		return nil
 	}
@@ -440,9 +496,9 @@ func (s *Scraper) fetchTMDBByID(ctx context.Context, kind string, id int) *Match
 	if kind == "movie" {
 		mediaType = "movie"
 	}
-	u := fmt.Sprintf("%s/%s/%d?api_key=%s&language=zh-CN",
-		strings.TrimRight(s.Cfg.TmdbAPIBase, "/"), mediaType, id, url.QueryEscape(s.Cfg.TmdbAPIKey))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	u := fmt.Sprintf("%s/%s/%d?language=zh-CN",
+		strings.TrimRight(s.Cfg.TmdbAPIBase, "/"), mediaType, id)
+	req, err := BuildTMDBRequest(ctx, u, s.Cfg.TmdbAPIKey)
 	if err != nil {
 		return nil
 	}

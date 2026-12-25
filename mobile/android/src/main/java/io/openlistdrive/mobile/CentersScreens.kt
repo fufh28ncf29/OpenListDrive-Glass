@@ -351,11 +351,24 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         }
         statusMsg = "正在刮削电影 / 剧集 / 番剧海报与简介…"
         var matched = 0
+        var lastErr = ""
+        val seriesCache = HashMap<String, AndroidMediaMeta?>()
+        val tmdbBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3").orEmpty().trim().trimEnd('/').ifEmpty { "https://api.themoviedb.org/3" }
         withContext(Dispatchers.IO) {
             for (sc in onlineScopes) {
                 val scopedFiles = entries.filter { it.path.startsWith(sc.rootPath.trimEnd('/') + "/") }
-                for (e in scopedFiles.take(40)) {
-                    val parsed = MediaTitleParser.parse(e.name)
+                for (e in scopedFiles.take(120)) {
+                    val parentFolder = e.path.substringBeforeLast('/', "").substringAfterLast('/')
+                    val parsed = MediaTitleParser.parse(e.name, parentFolder)
+                    val cacheKey = "${sc.kind}|${parsed.cleanTitle.lowercase()}"
+                    if (seriesCache.containsKey(cacheKey)) {
+                        seriesCache[cacheKey]?.let { cached ->
+                            saveMeta(prefs, e.path, cached)
+                            matched++
+                        }
+                        continue
+                    }
+                    var found: AndroidMediaMeta? = null
                     if (sc.kind == "anime") {
                         runCatching {
                             val body = JSONObject().put("keyword", parsed.cleanTitle)
@@ -370,37 +383,52 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                                 val score = first?.optJSONObject("rating")?.optDouble("score", 0.0) ?: 0.0
                                 val summary = first?.optString("summary").orEmpty()
                                 val yr = first?.optString("date").orEmpty().take(4)
-                                if (cn.isNotBlank()) {
-                                    saveMeta(prefs, e.path, AndroidMediaMeta(cn, summary, poster, score, yr, "anime"))
-                                    matched++
-                                }
+                                if (cn.isNotBlank()) found = AndroidMediaMeta(cn, summary, poster, score, yr, "anime")
                             }
-                        }
-                    } else if (tmdbKey.isNotBlank()) {
+                        }.onFailure { lastErr = "Bangumi 失败：${it.message}" }
+                    }
+                    if (found == null && tmdbKey.isNotBlank()) {
                         runCatching {
+                            val cleanKey = tmdbKey.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+                            val isBearer = cleanKey.length > 45 || cleanKey.contains('.')
                             val q = URLEncoder.encode(parsed.cleanTitle, "UTF-8")
                             val media = if (sc.kind == "movie") "movie" else "tv"
-                            val req = Request.Builder().url("https://api.themoviedb.org/3/search/$media?api_key=$tmdbKey&language=zh-CN&query=$q").build()
-                            drive.videoClient.newCall(req).execute().use { resp ->
-                                val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results")?.optJSONObject(0)
-                                val t = first?.optString(if (media == "movie") "title" else "name").orEmpty()
-                                val pp = first?.optString("poster_path").orEmpty()
-                                val poster = if (pp.isNotBlank()) "https://image.tmdb.org/t/p/w500$pp" else ""
-                                val ov = first?.optString("overview").orEmpty()
-                                val rating = first?.optDouble("vote_average", 0.0) ?: 0.0
-                                val yr = first?.optString(if (media == "movie") "release_date" else "first_air_date").orEmpty().take(4)
-                                if (t.isNotBlank()) {
-                                    saveMeta(prefs, e.path, AndroidMediaMeta(t, ov, poster, rating, yr, sc.kind))
-                                    matched++
+                            val urlStr = if (isBearer) "$tmdbBase/search/$media?language=zh-CN&query=$q"
+                            else "$tmdbBase/search/$media?api_key=${URLEncoder.encode(cleanKey, "UTF-8")}&language=zh-CN&query=$q"
+                            val reqB = Request.Builder().url(urlStr).header("Accept", "application/json")
+                            if (isBearer) reqB.header("Authorization", "Bearer $cleanKey")
+                            drive.videoClient.newCall(reqB.build()).execute().use { resp ->
+                                if (!resp.isSuccessful) {
+                                    lastErr = if (resp.code == 401) "TMDB 密钥无效 (HTTP 401)" else "TMDB 返回 HTTP ${resp.code}"
+                                    Diagnostics.warn("CinemaScrape", "$lastErr for '${parsed.cleanTitle}'")
+                                } else {
+                                    val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results")?.optJSONObject(0)
+                                    val t = first?.optString(if (media == "movie") "title" else "name").orEmpty()
+                                    val pp = first?.optString("poster_path").orEmpty()
+                                    val poster = if (pp.isNotBlank()) "https://image.tmdb.org/t/p/w500$pp" else ""
+                                    val ov = first?.optString("overview").orEmpty()
+                                    val rating = first?.optDouble("vote_average", 0.0) ?: 0.0
+                                    val yr = first?.optString(if (media == "movie") "release_date" else "first_air_date").orEmpty().take(4)
+                                    if (t.isNotBlank()) found = AndroidMediaMeta(t, ov, poster, rating, yr, sc.kind)
                                 }
                             }
+                        }.onFailure {
+                            lastErr = "连接 TMDB 失败：${it.message}"
+                            Diagnostics.warn("CinemaScrape", "$lastErr for '${parsed.cleanTitle}'")
                         }
+                    } else if (found == null && sc.kind != "anime" && tmdbKey.isBlank()) {
+                        lastErr = "未填写 TMDB API Key / Read Access Token"
+                    }
+                    seriesCache[cacheKey] = found
+                    if (found != null) {
+                        saveMeta(prefs, e.path, found)
+                        matched++
                     }
                 }
             }
         }
         metaVersion++
-        statusMsg = "刮削完成，已更新 $matched 部影视海报与元数据"
+        statusMsg = if (matched == 0 && lastErr.isNotBlank()) "刮削未命中：$lastErr" else "刮削完成，已更新 $matched 部影视海报与元数据"
     }
 
     val filtered = remember(entries, filter, metaVersion, scopes, favorites) {
@@ -473,7 +501,8 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                                         dirPath = sc.rootPath,
                                         kind = sc.kind,
                                         resolveOnline = true,
-                                        tmdbApiKey = tmdbKey
+                                        tmdbApiKey = tmdbKey,
+                                        tmdbApiBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3").orEmpty()
                                     )
                                     r.onSuccess { allItems.addAll(it) }.onFailure { err = it.message }
                                 }
@@ -807,7 +836,8 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                             items = plan,
                             scrapeAfter = true,
                             writebackNfo = true,
-                            tmdbApiKey = tmdbKey
+                            tmdbApiKey = tmdbKey,
+                            tmdbApiBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3").orEmpty()
                         )
                         drive.invalidateListings(clear = true)
                         withContext(Dispatchers.Main) {
@@ -830,19 +860,32 @@ internal fun AndroidCinemaScreen(drive: Drive) {
         )
     }
 
-    // TMDB API Key Settings Dialog
+    // TMDB API Key & Reverse Proxy Settings Dialog
     if (showScraperSettings) {
         var keyInput by remember { mutableStateOf(tmdbKey) }
+        var baseInput by remember { mutableStateOf(prefs.getString("tmdbBase", "https://api.themoviedb.org/3") ?: "https://api.themoviedb.org/3") }
         AlertDialog(
             onDismissRequest = { showScraperSettings = false },
             title = { Text("刮削数据源设置") },
             text = {
-                OutlinedTextField(keyInput, { keyInput = it }, label = { Text("TMDB API Key（Bangumi 番剧免 Key）") }, singleLine = true)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        keyInput, { keyInput = it },
+                        label = { Text("TMDB API Key (v3) 或 Read Access Token (v4)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        baseInput, { baseInput = it },
+                        label = { Text("TMDB API 地址（国内超时可填反代）") },
+                        singleLine = true
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = {
                     tmdbKey = keyInput.trim()
-                    prefs.edit().putString("tmdbKey", tmdbKey).apply()
+                    val cleanBase = baseInput.trim().ifEmpty { "https://api.themoviedb.org/3" }
+                    prefs.edit().putString("tmdbKey", tmdbKey).putString("tmdbBase", cleanBase).apply()
                     showScraperSettings = false
                 }) { Text("保存") }
             },

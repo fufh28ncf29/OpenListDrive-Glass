@@ -24,6 +24,22 @@ func TestPersonalVideoPrefersExistingNFOAndNeverScrapesOnline(t *testing.T) {
 		t.Fatalf("unexpected parsed title: %+v", p)
 	}
 
+	p2 := ParseVideoTitle("好想做一次S01E02.mp4")
+	if p2.CleanTitle != "好想做一次" || p2.Season == nil || *p2.Season != 1 || p2.Episode == nil || *p2.Episode != 2 {
+		t.Fatalf("unexpected CJK-glued parsed title: %+v", p2)
+	}
+
+	// Verify BOTH TMDB v3 API Key (?api_key=) AND TMDB v4 Bearer JWT Token (Authorization: Bearer ...)
+	reqV3, err := BuildTMDBRequest(context.Background(), "https://api.themoviedb.org/3/search/tv?language=zh-CN", "abc123v3key")
+	if err != nil || !strings.Contains(reqV3.URL.RawQuery, "api_key=abc123v3key") || reqV3.Header.Get("Authorization") != "" {
+		t.Fatalf("unexpected v3 TMDB request: url=%v auth=%q err=%v", reqV3.URL, reqV3.Header.Get("Authorization"), err)
+	}
+	v4Jwt := "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIxMjM0NTY3ODkwIiwiZXhwIjoxOTk5OTk5OTk5fQ.signaturetoken"
+	reqV4, err := BuildTMDBRequest(context.Background(), "https://api.themoviedb.org/3/search/tv?language=zh-CN", v4Jwt)
+	if err != nil || strings.Contains(reqV4.URL.RawQuery, "api_key=") || reqV4.Header.Get("Authorization") != "Bearer "+v4Jwt {
+		t.Fatalf("unexpected v4 TMDB request: url=%v auth=%q err=%v", reqV4.URL, reqV4.Header.Get("Authorization"), err)
+	}
+
 	xml := BuildKodiNFO(*res)
 	if !strings.Contains(xml, "2026 北海道家庭游") {
 		t.Fatalf("invalid NFO xml: %s", xml)

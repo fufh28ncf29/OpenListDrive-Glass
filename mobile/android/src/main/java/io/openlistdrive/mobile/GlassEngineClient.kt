@@ -109,8 +109,8 @@ internal object AndroidGlassEngineClient {
     val isConnected: Boolean get() = port > 0
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -159,7 +159,8 @@ internal object AndroidGlassEngineClient {
         dirPath: String,
         kind: String,
         resolveOnline: Boolean,
-        tmdbApiKey: String
+        tmdbApiKey: String,
+        tmdbApiBase: String = ""
     ): Result<List<RenamePlanItemDto>> = runCatching {
         check(port > 0) { "统一 Go 后端尚未就绪" }
         val body = JSONObject()
@@ -169,6 +170,7 @@ internal object AndroidGlassEngineClient {
             .put("kind", kind)
             .put("resolve_online", resolveOnline)
             .put("tmdb_api_key", tmdbApiKey)
+            .put("tmdb_api_base", tmdbApiBase)
             .toString().toRequestBody(jsonType)
         http.newCall(reqBuilder("/v1/cinema/rename/preview").post(body).build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
@@ -202,7 +204,8 @@ internal object AndroidGlassEngineClient {
         items: List<RenamePlanItemDto>,
         scrapeAfter: Boolean,
         writebackNfo: Boolean,
-        tmdbApiKey: String
+        tmdbApiKey: String,
+        tmdbApiBase: String = ""
     ): Result<RenameApplyResultDto> = runCatching {
         check(port > 0) { "统一 Go 后端尚未就绪" }
         val arr = JSONArray()
@@ -228,6 +231,7 @@ internal object AndroidGlassEngineClient {
             .put("scrape_after", scrapeAfter)
             .put("writeback_nfo", writebackNfo)
             .put("tmdb_api_key", tmdbApiKey)
+            .put("tmdb_api_base", tmdbApiBase)
             .toString().toRequestBody(jsonType)
         http.newCall(reqBuilder("/v1/cinema/rename/apply").post(body).build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()

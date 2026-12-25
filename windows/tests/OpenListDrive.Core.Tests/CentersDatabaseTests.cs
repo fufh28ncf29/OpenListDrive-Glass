@@ -203,6 +203,13 @@ public sealed class CentersDatabaseTests : IDisposable
         Assert.Same(hits[1], MediaCandidateSelector.Best(hits, "SOLARIS", 1972));
         Assert.Same(hits[2], MediaCandidateSelector.Best(hits, "星际穿越", null));
         Assert.Null(MediaCandidateSelector.Best(hits, "Family trip", null));
+
+        var cnHits = System.Text.Json.Nodes.JsonNode.Parse("""
+            [{"name":"好想做一次","original_name":"Never Have I Ever","first_air_date":"2020-04-27"},
+             {"name":"黄石","original_name":"Yellowstone","first_air_date":"2018-06-20"}]
+            """)!.AsArray();
+        Assert.Same(cnHits[0], MediaCandidateSelector.Best(cnHits, "好想做一次", null));
+        Assert.Same(cnHits[1], MediaCandidateSelector.Best(cnHits, "黄石", null));
     }
 
     [Theory]

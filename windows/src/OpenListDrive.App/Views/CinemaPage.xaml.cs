@@ -420,7 +420,8 @@ public sealed partial class CinemaPage : Page
                 tmdbApiBase: settings.TmdbApiBaseUrl);
 
             _coordinator.PostInfo($"规范重命名完成：成功 {res.Renamed} 项（失败 {res.Failed} 项），正在同步新文件名并完成刮削…");
-            foreach (var sc in scopes) _coordinator.StartLocalDirectoryIndexing(sc.RootPath);
+            foreach (var sc in scopes)
+                await MediaScraperService.EnsureScopeIndexedAsync(_coordinator.Database, site.Id, client, sc.RootPath);
             await RunScrapeScopesAsync(scopes);
         }
         catch (Exception ex)
@@ -857,7 +858,13 @@ public sealed partial class CinemaPage : Page
         {
             foreach (var s in scopes)
                 total += await MediaScraperService.Shared.ScrapeScopeAsync(_coordinator.Database, site.Id, client, s, progress);
-            _coordinator.PostInfo($"媒体刮削完成，共更新 {total} 部条目（已复用现有索引与 NFO）");
+            var diag = MediaScraperService.Shared.LastScrapeDiagnostic;
+            if (total == 0 && !string.IsNullOrWhiteSpace(diag))
+                _coordinator.PostError($"媒体刮削未命中（更新 0 项）：{diag}");
+            else if (!string.IsNullOrWhiteSpace(diag))
+                _coordinator.PostInfo($"媒体刮削完成，共更新 {total} 部条目（提示：{diag}）");
+            else
+                _coordinator.PostInfo($"媒体刮削完成，共更新 {total} 部条目（已复用现有索引与 NFO）");
         }
         catch (Exception ex) { _coordinator.PostError($"刮削失败：{ex.Message}"); }
         finally
@@ -870,25 +877,35 @@ public sealed partial class CinemaPage : Page
     private async void ScraperSettings_Click(object sender, RoutedEventArgs e)
     {
         var cur = MediaScraperService.Shared.Settings;
-        var keyBox = new TextBox { Header = "TMDB API Key（免费申请；番剧 Bangumi 无需 Key）", Text = cur.TmdbApiKey };
-        var apiBox = new TextBox { Header = "TMDB API 地址（可填反代）", Text = cur.TmdbApiBaseUrl };
+        var keyBox = new TextBox { Header = "TMDB API Key (v3) 或 Read Access Token (v4 均自动识别；番剧 Bangumi 免 Key)", Text = cur.TmdbApiKey };
+        var apiBox = new TextBox { Header = "TMDB API 地址（国内直连超时可填反代，如 https://api.tmdb.org/3 或自建反代）", Text = cur.TmdbApiBaseUrl };
         var imgBox = new TextBox { Header = "TMDB 海报图片地址（可填反代）", Text = cur.TmdbImageBaseUrl };
         var bgmBox = new TextBox { Header = "Bangumi API 地址", Text = cur.BangumiApiBaseUrl };
         var wbCheck = new CheckBox { Content = "默认刮削后直接写回 .nfo 与海报到网盘同目录", IsChecked = cur.DefaultWritebackToCloud };
         var p = new StackPanel { Spacing = 8 };
         foreach (UIElement el in new UIElement[] { keyBox, apiBox, imgBox, bgmBox, wbCheck }) p.Children.Add(el);
-        var dlg = new ContentDialog { Title = "TMDB / Bangumi 刮削设置", Content = p, PrimaryButtonText = "保存", CloseButtonText = "取消", XamlRoot = XamlRoot };
+        var dlg = new ContentDialog { Title = "TMDB / Bangumi 刮削设置", Content = p, PrimaryButtonText = "保存并测试 TMDB 连接", CloseButtonText = "取消", XamlRoot = XamlRoot };
         if (await dlg.ShowAsync() == ContentDialogResult.Primary)
         {
-            MediaScraperService.Shared.SaveSettings(new MediaScraperSettings
+            var next = new MediaScraperSettings
             {
                 TmdbApiKey = keyBox.Text.Trim(),
                 TmdbApiBaseUrl = string.IsNullOrWhiteSpace(apiBox.Text) ? "https://api.themoviedb.org/3" : apiBox.Text.Trim(),
                 TmdbImageBaseUrl = string.IsNullOrWhiteSpace(imgBox.Text) ? "https://image.tmdb.org/t/p/w500" : imgBox.Text.Trim(),
                 BangumiApiBaseUrl = string.IsNullOrWhiteSpace(bgmBox.Text) ? "https://api.bgm.tv" : bgmBox.Text.Trim(),
                 DefaultWritebackToCloud = wbCheck.IsChecked == true
-            });
-            _coordinator.PostInfo("已保存 TMDB / Bangumi 刮削设置");
+            };
+            MediaScraperService.Shared.SaveSettings(next);
+            if (!string.IsNullOrWhiteSpace(next.TmdbApiKey))
+            {
+                var (ok, msg) = await MediaScraperService.Shared.TestTmdbConnectionAsync(next);
+                if (ok) _coordinator.PostInfo($"已保存刮削设置 · {msg}");
+                else _coordinator.PostError($"已保存设置，但 {msg}");
+            }
+            else
+            {
+                _coordinator.PostInfo("已保存 TMDB / Bangumi 刮削设置");
+            }
         }
     }
 }

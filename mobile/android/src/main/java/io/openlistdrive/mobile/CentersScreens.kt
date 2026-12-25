@@ -288,6 +288,182 @@ private fun EmptyScopesCard(
     }
 }
 
+// MARK: - 0. Android Unified Time Photos Hub (Apple Liquid Glass × Immich + Go 380px Thumbnail Engine)
+
+private class AndroidPhotosJsBridge(
+    private val onPlayVideo: (path: String, name: String, sign: String, size: Long) -> Unit,
+    private val onDownload: (path: String, name: String, sign: String, size: Long) -> Unit,
+    private val onOpenSynology: () -> Unit
+) {
+    @JavascriptInterface
+    fun postMessage(rawJson: String) {
+        runCatching {
+            val obj = JSONObject(rawJson)
+            when (obj.optString("type")) {
+                "play_video" -> {
+                    val path = obj.optString("remote_path").trim()
+                    if (path.isNotEmpty()) {
+                        val name = obj.optString("name").ifBlank { path.substringAfterLast('/') }
+                        val sign = obj.optString("sign")
+                        val size = obj.optLong("size", 0L)
+                        Handler(Looper.getMainLooper()).post { onPlayVideo(path, name, sign, size) }
+                    }
+                }
+                "download" -> {
+                    val path = obj.optString("remote_path").trim()
+                    if (path.isNotEmpty()) {
+                        val name = obj.optString("name").ifBlank { path.substringAfterLast('/') }
+                        val sign = obj.optString("sign")
+                        val size = obj.optLong("size", 0L)
+                        Handler(Looper.getMainLooper()).post { onDownload(path, name, sign, size) }
+                    }
+                }
+                "open_synology" -> {
+                    Handler(Looper.getMainLooper()).post { onOpenSynology() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AndroidPhotosScreen(
+    drive: Drive,
+    albumRoot: String,
+    onOpenSynology: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val themeStr = if (darkTheme) "dark" else "light"
+
+    var hubUrl by remember(drive.siteId) { mutableStateOf<String?>(null) }
+    var bootFailed by remember(drive.siteId) { mutableStateOf(false) }
+    var statusMessage by remember(drive.siteId) { mutableStateOf("正在启动时光相册统一缩略图引擎…") }
+    var retryTick by remember(drive.siteId) { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                webViewRef?.evaluateJavascript("window.__glassPhotosRefresh && window.__glassPhotosRefresh()", null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(drive.siteId, retryTick) {
+        bootFailed = false
+        hubUrl = null
+        statusMessage = "正在启动时光相册统一缩略图引擎…"
+
+        val engine = AndroidGlassEngineClient
+        var tries = 0
+        while ((engine.port <= 0 || engine.token.isBlank()) && tries < 24) {
+            delay(150)
+            tries++
+        }
+        if (engine.port <= 0 || engine.token.isBlank()) {
+            bootFailed = true
+            statusMessage = "本机统一引擎尚未就绪，请点击重试"
+            return@LaunchedEffect
+        }
+
+        withContext(Dispatchers.IO) {
+            val scopeArr = JSONArray()
+            val trimmedRoot = albumRoot.trim()
+            if (trimmedRoot.isNotEmpty() && trimmedRoot != "/") {
+                scopeArr.put(
+                    JSONObject()
+                        .put("site_id", drive.siteId)
+                        .put("root_path", trimmedRoot)
+                        .put("kind", "photos")
+                        .put("label", trimmedRoot.substringAfterLast('/').ifEmpty { "云端相册" })
+                )
+            }
+            val payload = JSONObject()
+                .put("site_id", drive.siteId)
+                .put("openlist_url", drive.base)
+                .put("openlist_token", drive.token)
+                .put("scopes", scopeArr)
+            engine.bootstrapPhotos(payload.toString())
+        }
+
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(("glass-photos:" + engine.token).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val encodedSite = URLEncoder.encode(drive.siteId, "UTF-8")
+        hubUrl = "http://127.0.0.1:${engine.port}/v1/photos-ui#key=$key&site_id=$encodedSite&platform=android&safe_bottom=16&theme=$themeStr"
+    }
+
+    LaunchedEffect(themeStr) {
+        webViewRef?.evaluateJavascript("window.__glassPhotosSetTheme && window.__glassPhotosSetTheme('$themeStr')", null)
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF080B12))) {
+        val url = hubUrl
+        if (url != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                factory = { context ->
+                    WebView(context).apply {
+                        setBackgroundColor(android.graphics.Color.parseColor("#080B12"))
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = WebViewClient()
+                        addJavascriptInterface(
+                            AndroidPhotosJsBridge(
+                                onPlayVideo = { path, _, sign, size ->
+                                    val entry = Entry(path = path, dir = false, size = size, sign = sign, modified = "", thumb = "")
+                                    PlaybackActivity.video(ctx, drive, entry)
+                                },
+                                onDownload = { path, name, sign, size ->
+                                    val entry = Entry(path = path, dir = false, size = size, sign = sign, modified = "", thumb = "")
+                                    scope.launch {
+                                        runCatching { drive.downloadToFile(entry) {} }
+                                            .onSuccess { file ->
+                                                android.widget.Toast.makeText(ctx, "已下载：${file.name}", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                            .onFailure { err ->
+                                                android.widget.Toast.makeText(ctx, "下载失败：${err.message ?: name}", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
+                                onOpenSynology = onOpenSynology
+                            ),
+                            "AndroidPhotosBridge"
+                        )
+                        loadUrl(url)
+                        webViewRef = this
+                    }
+                },
+                update = { wv ->
+                    if (wv.url != url) wv.loadUrl(url)
+                }
+            )
+        } else {
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!bootFailed) {
+                    CircularProgressIndicator(color = Color(0xFF4C9AFF))
+                } else {
+                    Icon(Icons.Default.PhotoLibrary, null, tint = Color(0xFF4C9AFF), modifier = Modifier.size(44.dp))
+                }
+                Text(statusMessage, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                if (bootFailed) {
+                    Button(onClick = { retryTick++ }) { Text("重新连接时光相册") }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - 1. Android Cinema Center (Unified Infuse / Tsukimi / 视界 Hub + Native ExoPlayer PlaybackActivity)
 
 private class AndroidCinemaJsBridge(

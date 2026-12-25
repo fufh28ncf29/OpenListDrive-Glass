@@ -16,8 +16,8 @@ namespace OpenListDrive.Service;
 public sealed class GlassEngineClient : IDisposable
 {
     private readonly AppDataContainer _container;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly HttpClient _longHttp = new() { Timeout = TimeSpan.FromMinutes(3) };
+    private readonly HttpClient _http = new(new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _longHttp = new(new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromMinutes(3) };
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private Process? _process;
     private volatile bool _stopping;
@@ -543,41 +543,67 @@ public sealed class GlassEngineClient : IDisposable
         if (!IsRunning) return outList;
         try
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(4));
             using var req = CreateRequest(HttpMethod.Get, $"/v1/diagnostics/logs?limit={limit}");
-            using var resp = await _http.SendAsync(req, ct);
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return outList;
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("lines", out var arr) && arr.ValueKind == JsonValueKind.Array)
                 foreach (var el in arr.EnumerateArray())
                     if (el.GetString() is { Length: > 0 } line) outList.Add(line);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Debug("GlassEngine", $"FetchEngineLogsAsync skipped: {ex.Message}");
+        }
         return outList;
     }
 
     public async Task<string?> ExportConfigBundleJsonAsync(CancellationToken ct = default)
     {
-        if (!await EnsureStartedAsync(ct)) return null;
+        if (!await EnsureStartedAsync(ct).ConfigureAwait(false)) return null;
         try
         {
             using var req = CreateRequest(HttpMethod.Get, "/v1/config/export");
-            using var resp = await _http.SendAsync(req, ct);
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return null;
-            return await resp.Content.ReadAsStringAsync(ct);
+            return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         }
         catch { return null; }
     }
 
     public async Task<bool> BootstrapCinemaAsync(object payload, CancellationToken ct = default)
     {
-        if (!await EnsureStartedAsync(ct)) return false;
+        if (!await EnsureStartedAsync(ct).ConfigureAwait(false)) return false;
         try
         {
             using var req = CreateRequest(HttpMethod.Post, "/v1/cinema/bootstrap", payload);
-            using var resp = await _longHttp.SendAsync(req, ct);
+            using var resp = await _longHttp.SendAsync(req, ct).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Warn("GlassEngine", $"BootstrapCinemaAsync failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public async Task<bool> BootstrapPhotosAsync(object payload, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct).ConfigureAwait(false)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/photos/bootstrap", payload);
+            using var resp = await _longHttp.SendAsync(req, ct).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Warn("GlassEngine", $"BootstrapPhotosAsync failed: {ex.Message}");
+            return false;
+        }
     }
 
     public async Task PostVideoProgressAsync(string siteId, string remotePath, double positionSec, double durationSec, CancellationToken ct = default)

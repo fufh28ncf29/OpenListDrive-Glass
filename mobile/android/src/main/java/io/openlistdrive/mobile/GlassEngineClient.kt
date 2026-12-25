@@ -396,6 +396,14 @@ internal object AndroidGlassEngineClient {
         }.getOrDefault(false)
     }
 
+    fun bootstrapPhotos(payloadJson: String): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = payloadJson.toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/photos/bootstrap").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     fun postVideoProgress(siteId: String, remotePath: String, posSec: Double, durSec: Double): Boolean {
         if (port <= 0) return false
         return runCatching {

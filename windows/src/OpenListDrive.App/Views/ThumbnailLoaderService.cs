@@ -60,7 +60,12 @@ internal sealed class ThumbnailLoaderService
     private readonly MemoryBudget<byte[]> _ramCache = new(96 * 1024 * 1024, 240);
     private readonly MemoryBudget<VideoSnapshotResult> _videoRamCache = new(32 * 1024 * 1024, 200);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _videoFailCooldown = new(StringComparer.Ordinal);
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(25) };
+    private readonly HttpClient _http = new(new SocketsHttpHandler
+    {
+        AutomaticDecompression = System.Net.DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        MaxConnectionsPerServer = 12
+    }) { Timeout = TimeSpan.FromSeconds(20) };
 
     public void SeedVideoSnapshot(Guid siteId, RemoteFileItem item, VideoSnapshotResult snap)
     {
@@ -479,26 +484,40 @@ internal sealed class ThumbnailLoaderService
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.TryAddWithoutValidation("User-Agent", CinemaPlayerLauncher.BrowserUserAgent);
             if (uri.Scheme == client.BaseUri.Scheme && uri.Port == client.BaseUri.Port &&
                 uri.Host.Equals(client.BaseUri.Host, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(client.CurrentToken))
                 req.Headers.TryAddWithoutValidation("Authorization", client.CurrentToken);
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!resp.IsSuccessStatusCode) return null;
-            if (resp.Content.Headers.ContentLength is long cl && cl > maxBytes) return null;
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Debug("Thumb", $"HTTP {(int)resp.StatusCode} for {uri.Host}{uri.AbsolutePath}");
+                return null;
+            }
+            if (resp.Content.Headers.ContentLength is long cl && cl > maxBytes)
+            {
+                OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Debug("Thumb", $"Skipped oversized image ({cl} > {maxBytes} bytes) for {uri.Host}{uri.AbsolutePath}");
+                return null;
+            }
             // A chunked response may omit Content-Length.
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var output = new MemoryStream();
             var buffer = new byte[64 * 1024];
             while (true)
             {
-                int n = await stream.ReadAsync(buffer.AsMemory(), ct);
+                int n = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
                 if (n == 0) return output.ToArray();
                 if (output.Length + n > maxBytes) return null;
                 output.Write(buffer, 0, n);
             }
         }
-        catch
+        catch (OperationCanceledException)
         {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Debug("Thumb", $"Download error for {uri.Host}: {ex.Message}");
             return null;
         }
     }

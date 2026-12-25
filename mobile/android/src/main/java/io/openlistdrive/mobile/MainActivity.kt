@@ -423,13 +423,10 @@ private fun HomeScaffold(
                         onOpenBook = { PlaybackActivity.book(ctx, drive, it) },
                         onOpenPhotos = { gallery, idx -> PlaybackActivity.gallery(ctx, drive, gallery, idx, allowFullThumb, thumbBudgetMB) }
                     ) }
-                    1 -> galleryState.SaveableStateProvider("album") { PhotosScreen(
+                    1 -> galleryState.SaveableStateProvider("album") { AndroidPhotosScreen(
                         drive = drive,
                         albumRoot = albumRoot,
-                        allowFull = allowFullThumb,
-                        budgetMB = thumbBudgetMB,
-                        onGoFiles = { tab = 0 },
-                        onOpenViewer = { list, idx -> PlaybackActivity.gallery(ctx, drive, list, idx, allowFullThumb, thumbBudgetMB) }
+                        onOpenSynology = { tab = 5 }
                     ) }
                     2 -> AndroidCinemaScreen(drive = drive)
                     3 -> AndroidMusicScreen(drive = drive, audioController = audioController)

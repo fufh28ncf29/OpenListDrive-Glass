@@ -249,35 +249,35 @@ private struct RootShellView: View {
                                 .padding(12)
                         }
                     } detail: {
-                        tabContent(for: selectedTab, drive: drive)
+                        tabContent(for: selectedTab, drive: drive, hasBottomTabBar: false)
                     }
                 } else {
                     TabView(selection: $selectedTab) {
-                        tabContent(for: .files, drive: drive)
+                        tabContent(for: .files, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.files.rawValue, systemImage: AppTab.files.icon) }
                             .tag(AppTab.files)
 
-                        tabContent(for: .photos, drive: drive)
+                        tabContent(for: .photos, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.photos.rawValue, systemImage: AppTab.photos.icon) }
                             .tag(AppTab.photos)
 
-                        tabContent(for: .cinema, drive: drive)
+                        tabContent(for: .cinema, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.cinema.rawValue, systemImage: AppTab.cinema.icon) }
                             .tag(AppTab.cinema)
 
-                        tabContent(for: .music, drive: drive)
+                        tabContent(for: .music, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.music.rawValue, systemImage: AppTab.music.icon) }
                             .tag(AppTab.music)
 
-                        tabContent(for: .books, drive: drive)
+                        tabContent(for: .books, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.books.rawValue, systemImage: AppTab.books.icon) }
                             .tag(AppTab.books)
 
-                        tabContent(for: .devices, drive: drive)
+                        tabContent(for: .devices, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.devices.rawValue, systemImage: AppTab.devices.icon) }
                             .tag(AppTab.devices)
 
-                        tabContent(for: .settings, drive: drive)
+                        tabContent(for: .settings, drive: drive, hasBottomTabBar: true)
                             .tabItem { Label(AppTab.settings.rawValue, systemImage: AppTab.settings.icon) }
                             .tag(AppTab.settings)
                     }
@@ -359,14 +359,16 @@ private struct RootShellView: View {
     }
 
     @ViewBuilder
-    private func tabContent(for tab: AppTab, drive: Drive) -> some View {
+    private func tabContent(for tab: AppTab, drive: Drive, hasBottomTabBar: Bool) -> some View {
         switch tab {
         case .files:
             NavigationStack {
                 FileBrowserView(drive: drive, path: "/", albumRoot: $albumRoot)
             }
         case .photos:
-            PhotosView(drive: drive, albumRoot: $albumRoot)
+            PhotosView(drive: drive, albumRoot: $albumRoot, hasBottomTabBar: hasBottomTabBar) {
+                selectedTab = .devices
+            }
         case .cinema:
             MobileCinemaCenterView(drive: drive)
         case .music:

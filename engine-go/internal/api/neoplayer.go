@@ -65,6 +65,7 @@ func (s *Server) registerNeoPlayer() {
 			return
 		}
 		var req struct {
+			SiteID          string `json:"site_id"`
 			SubtitleURL     string `json:"subtitle_url"`
 			VideoRemotePath string `json:"video_remote_path"`
 			Lang            string `json:"lang"`
@@ -98,7 +99,8 @@ func (s *Server) registerNeoPlayer() {
 			return
 		}
 		sidecarPath := neoplayer.BuildSidecarSubtitlePath(req.VideoRemotePath, req.Lang, req.Format)
-		ol := renamer.NewOpenListClient(req.OpenListURL, req.OpenListToken)
+		olURL, olTok := s.resolveOpenListSession(req.SiteID, req.OpenListURL, req.OpenListToken)
+		ol := renamer.NewOpenListClient(olURL, olTok)
 		if err := ol.WriteFile(r.Context(), sidecarPath, data); err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

@@ -24,7 +24,7 @@ type Store struct {
 	path string
 }
 
-const CurrentSchemaVersion = 4
+const CurrentSchemaVersion = 5
 
 type IndexedFile struct {
 	SiteID     string  `json:"site_id"`
@@ -180,6 +180,10 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.db.Close()
+}
+
+func (s *Store) DataDir() string {
+	return filepath.Dir(s.path)
 }
 
 func (s *Store) SchemaVersion() (int, error) {
@@ -487,6 +491,68 @@ func (s *Store) RunMigrations() error {
 					return err
 				}
 				return nil
+			},
+		},
+		{
+			version: 5,
+			desc:    "Add Infuse/Tsukimi Cinema series_meta, episodes_meta, watched state & unified scraper settings",
+			apply: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS cinema_series_meta (
+						site_id TEXT NOT NULL,
+						series_key TEXT NOT NULL,
+						kind TEXT NOT NULL,
+						title TEXT NOT NULL,
+						original_title TEXT NOT NULL DEFAULT '',
+						tagline TEXT NOT NULL DEFAULT '',
+						year INTEGER,
+						overview TEXT NOT NULL DEFAULT '',
+						rating REAL,
+						runtime_min INTEGER NOT NULL DEFAULT 0,
+						tmdb_id INTEGER,
+						bangumi_id INTEGER,
+						poster_url TEXT NOT NULL DEFAULT '',
+						backdrop_url TEXT NOT NULL DEFAULT '',
+						logo_url TEXT NOT NULL DEFAULT '',
+						genres TEXT NOT NULL DEFAULT '',
+						cast_json TEXT NOT NULL DEFAULT '[]',
+						seasons_count INTEGER NOT NULL DEFAULT 0,
+						source TEXT NOT NULL DEFAULT 'local',
+						manual_locked INTEGER NOT NULL DEFAULT 0,
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(site_id, series_key)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS cinema_episodes_meta (
+						series_key TEXT NOT NULL,
+						season_num INTEGER NOT NULL,
+						episode_num INTEGER NOT NULL,
+						title TEXT NOT NULL DEFAULT '',
+						overview TEXT NOT NULL DEFAULT '',
+						still_url TEXT NOT NULL DEFAULT '',
+						air_date TEXT NOT NULL DEFAULT '',
+						runtime_min INTEGER NOT NULL DEFAULT 0,
+						rating REAL,
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(series_key, season_num, episode_num)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS cinema_watched (
+						site_id TEXT NOT NULL,
+						remote_path TEXT NOT NULL,
+						watched INTEGER NOT NULL DEFAULT 1,
+						updated_at REAL NOT NULL,
+						PRIMARY KEY(site_id, remote_path)
+					) WITHOUT ROWID;
+					CREATE TABLE IF NOT EXISTS cinema_settings (
+						id INTEGER PRIMARY KEY CHECK(id = 1),
+						tmdb_api_key TEXT NOT NULL DEFAULT '',
+						tmdb_api_base TEXT NOT NULL DEFAULT 'https://api.themoviedb.org/3',
+						tmdb_image_base TEXT NOT NULL DEFAULT 'https://image.tmdb.org/t/p/w500',
+						bangumi_api_base TEXT NOT NULL DEFAULT 'https://api.bgm.tv',
+						default_writeback INTEGER NOT NULL DEFAULT 1,
+						updated_at REAL NOT NULL
+					);
+				`)
+				return err
 			},
 		},
 	}

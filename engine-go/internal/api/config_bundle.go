@@ -14,23 +14,25 @@ import (
 // EngineConfigData holds unified engine-go state that can be exported on any
 // platform (macOS / Windows / Android / iOS) and imported cleanly on any other.
 type EngineConfigData struct {
-	SchemaVersion int                `json:"schema_version"`
-	ExportedAt    string             `json:"exported_at"`
-	Scopes        []db.LibraryScope  `json:"scopes"`
-	Favorites     []db.FavoriteRow   `json:"favorites"`
-	SkipConfigs   []db.SkipConfigRow `json:"skip_configs"`
-	Playlists     []db.PlaylistRow   `json:"playlists"`
-	BookLibrary   json.RawMessage    `json:"book_library,omitempty"`
+	SchemaVersion  int                   `json:"schema_version"`
+	ExportedAt     string                `json:"exported_at"`
+	Scopes         []db.LibraryScope     `json:"scopes"`
+	Favorites      []db.FavoriteRow      `json:"favorites"`
+	SkipConfigs    []db.SkipConfigRow    `json:"skip_configs"`
+	Playlists      []db.PlaylistRow      `json:"playlists"`
+	BookLibrary    json.RawMessage       `json:"book_library,omitempty"`
+	CinemaSettings *db.CinemaSettingsRow `json:"cinema_settings,omitempty"`
 }
 
 type configImportRequest struct {
-	TargetSiteID string             `json:"target_site_id"`
-	EngineData   *EngineConfigData  `json:"engine_data,omitempty"`
-	Scopes       []db.LibraryScope  `json:"scopes,omitempty"`
-	Favorites    []db.FavoriteRow   `json:"favorites,omitempty"`
-	SkipConfigs  []db.SkipConfigRow `json:"skip_configs,omitempty"`
-	Playlists    []db.PlaylistRow   `json:"playlists,omitempty"`
-	BookLibrary  json.RawMessage    `json:"book_library,omitempty"`
+	TargetSiteID   string                `json:"target_site_id"`
+	EngineData     *EngineConfigData     `json:"engine_data,omitempty"`
+	Scopes         []db.LibraryScope     `json:"scopes,omitempty"`
+	Favorites      []db.FavoriteRow      `json:"favorites,omitempty"`
+	SkipConfigs    []db.SkipConfigRow    `json:"skip_configs,omitempty"`
+	Playlists      []db.PlaylistRow      `json:"playlists,omitempty"`
+	BookLibrary    json.RawMessage       `json:"book_library,omitempty"`
+	CinemaSettings *db.CinemaSettingsRow `json:"cinema_settings,omitempty"`
 }
 
 func deterministicScopeID(siteID, kind, rootPath string) string {
@@ -88,14 +90,20 @@ func (s *Server) registerConfigBundle() {
 			bookLib = json.RawMessage(raw)
 		}
 
+		var cinemaCfgPtr *db.CinemaSettingsRow
+		if cs, err := s.Store.GetCinemaSettings(ctx); err == nil {
+			cinemaCfgPtr = &cs
+		}
+
 		out := EngineConfigData{
-			SchemaVersion: 1,
-			ExportedAt:    time.Now().UTC().Format(time.RFC3339),
-			Scopes:        scopes,
-			Favorites:     favorites,
-			SkipConfigs:   skips,
-			Playlists:     playlists,
-			BookLibrary:   bookLib,
+			SchemaVersion:  1,
+			ExportedAt:     time.Now().UTC().Format(time.RFC3339),
+			Scopes:         scopes,
+			Favorites:      favorites,
+			SkipConfigs:    skips,
+			Playlists:      playlists,
+			BookLibrary:    bookLib,
+			CinemaSettings: cinemaCfgPtr,
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	})
@@ -119,6 +127,7 @@ func (s *Server) registerConfigBundle() {
 		playlists := append([]db.PlaylistRow{}, req.Playlists...)
 		bookLib := req.BookLibrary
 
+		cinemaCfg := req.CinemaSettings
 		if req.EngineData != nil {
 			scopes = append(scopes, req.EngineData.Scopes...)
 			favorites = append(favorites, req.EngineData.Favorites...)
@@ -127,6 +136,12 @@ func (s *Server) registerConfigBundle() {
 			if len(bookLib) == 0 && len(req.EngineData.BookLibrary) > 0 {
 				bookLib = req.EngineData.BookLibrary
 			}
+			if cinemaCfg == nil && req.EngineData.CinemaSettings != nil {
+				cinemaCfg = req.EngineData.CinemaSettings
+			}
+		}
+		if cinemaCfg != nil && (strings.TrimSpace(cinemaCfg.TmdbAPIKey) != "" || strings.TrimSpace(cinemaCfg.TmdbAPIBase) != "") {
+			_ = s.Store.SaveCinemaSettings(ctx, *cinemaCfg)
 		}
 
 		importedScopes := 0

@@ -3,7 +3,12 @@ package io.openlistdrive.mobile
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.util.LruCache
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,9 +37,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.openlistdrive.shared.BookCatalogRules
 import io.openlistdrive.shared.MediaTitleParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -44,6 +54,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts")
@@ -277,812 +288,166 @@ private fun EmptyScopesCard(
     }
 }
 
-// MARK: - 1. Android Cinema Center (Poster Wall: 2:3 Portrait for Movie/TV/Anime + 16:9 Landscape for Self-Shot + Unified Auto-Rename Before Scrape)
+// MARK: - 1. Android Cinema Center (Unified Infuse / Tsukimi / 视界 Hub + Native ExoPlayer PlaybackActivity)
 
-@OptIn(ExperimentalMaterial3Api::class)
+private class AndroidCinemaJsBridge(
+    private val onPlay: (path: String, name: String, sign: String, size: Long) -> Unit,
+    private val onScraperSaved: (tmdbKey: String, tmdbBase: String) -> Unit
+) {
+    @JavascriptInterface
+    fun postMessage(rawJson: String) {
+        runCatching {
+            val obj = JSONObject(rawJson)
+            when (obj.optString("type")) {
+                "play" -> {
+                    val path = obj.optString("remote_path").trim()
+                    if (path.isNotEmpty()) {
+                        val name = obj.optString("name").ifBlank { path.substringAfterLast('/') }
+                        val sign = obj.optString("sign")
+                        val size = obj.optLong("size", 0L)
+                        Handler(Looper.getMainLooper()).post { onPlay(path, name, sign, size) }
+                    }
+                }
+                "scraper_saved" -> {
+                    val cfg = obj.optJSONObject("config") ?: return
+                    val key = cfg.optString("tmdb_api_key")
+                    val base = cfg.optString("tmdb_api_base", "https://api.themoviedb.org/3")
+                    Handler(Looper.getMainLooper()).post { onScraperSaved(key, base) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun AndroidCinemaScreen(drive: Drive) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val prefs = remember { ctx.getSharedPreferences("android_cinema_v2", Context.MODE_PRIVATE) }
-    val scopeKey = "scopes_${drive.siteId}"
 
-    var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
-    var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
-    var entries by remember { mutableStateOf<List<Entry>>(emptyList()) }
-    var sidecarPosters by remember { mutableStateOf<Map<String, Entry>>(emptyMap()) }
-    var loading by remember { mutableStateOf(false) }
-    var filter by remember { mutableStateOf("all") }
-    var tmdbKey by remember { mutableStateOf(prefs.getString("tmdbKey", "") ?: "") }
-    var statusMsg by remember { mutableStateOf("按目录加载 · 电影/剧集 2:3 竖版海报墙 · 自摄视频 16:9 横版免刮削") }
-    var metaVersion by remember { mutableIntStateOf(0) }
+    var hubUrl by remember(drive.siteId) { mutableStateOf<String?>(null) }
+    var bootFailed by remember(drive.siteId) { mutableStateOf(false) }
+    var statusMessage by remember(drive.siteId) { mutableStateOf("正在启动视界影院统一引擎…") }
+    var retryTick by remember(drive.siteId) { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    var showFolderPicker by remember { mutableStateOf(false) }
-    var pickedPathForKind by remember { mutableStateOf<String?>(null) }
-    var showScraperSettings by remember { mutableStateOf(false) }
-    var selectedDetailEntry by remember { mutableStateOf<Entry?>(null) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                webViewRef?.evaluateJavascript("window.__glassCinemaRefresh && window.__glassCinemaRefresh()", null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
-    // NeoPlayer 1.7.3 Favorites & Continue Watching state
-    var favorites by remember(drive.siteId) { mutableStateOf<Set<String>>(emptySet()) }
-    var recentProgress by remember(drive.siteId) { mutableStateOf<Map<String, VideoProgressRecord>>(emptyMap()) }
-    LaunchedEffect(drive.siteId, metaVersion) {
-        recentProgress = NeoProgressStore.listRecent(ctx, drive.siteId)
+    LaunchedEffect(drive.siteId, retryTick) {
+        bootFailed = false
+        hubUrl = null
+        statusMessage = "正在启动视界影院统一引擎…"
+
+        val engine = AndroidGlassEngineClient
+        var tries = 0
+        while ((engine.port <= 0 || engine.token.isBlank()) && tries < 24) {
+            delay(150)
+            tries++
+        }
+        if (engine.port <= 0 || engine.token.isBlank()) {
+            bootFailed = true
+            statusMessage = "本机统一影院引擎尚未就绪，请点击重试"
+            return@LaunchedEffect
+        }
+
+        val existingScopes = loadScopes(prefs, "scopes_${drive.siteId}")
+        val tmdbKey = prefs.getString("tmdbKey", "") ?: ""
+        val tmdbBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3") ?: "https://api.themoviedb.org/3"
+
         withContext(Dispatchers.IO) {
-            val favs = AndroidGlassEngineClient.listFavorites(drive.siteId, "video")
-            withContext(Dispatchers.Main) { favorites = favs }
+            val scopeArr = JSONArray()
+            existingScopes.forEach { sc ->
+                scopeArr.put(
+                    JSONObject()
+                        .put("site_id", drive.siteId)
+                        .put("root_path", sc.rootPath)
+                        .put("kind", sc.kind)
+                        .put("writeback_nfo", sc.kind != "video_personal")
+                        .put("label", sc.rootPath.substringAfterLast('/').ifEmpty { "根目录" })
+                )
+            }
+            val payload = JSONObject()
+                .put("site_id", drive.siteId)
+                .put("openlist_url", drive.base)
+                .put("openlist_token", drive.token)
+                .put("scopes", scopeArr)
+                .put(
+                    "scraper_config",
+                    JSONObject()
+                        .put("tmdb_api_key", tmdbKey)
+                        .put("tmdb_api_base", tmdbBase)
+                        .put("tmdb_image_base", "https://image.tmdb.org/t/p/w500")
+                        .put("bangumi_api_base", "https://api.bgm.tv")
+                        .put("default_writeback", true)
+                )
+            engine.bootstrapCinema(payload.toString())
         }
+
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(("glass-cinema:" + engine.token).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val encodedSite = URLEncoder.encode(drive.siteId, "UTF-8")
+        hubUrl = "http://127.0.0.1:${engine.port}/v1/cinema-ui#key=$key&site_id=$encodedSite&platform=android&safe_bottom=76"
     }
 
-    // Unified engine-go Auto-Rename preview dialog state
-    var renamePreviewItems by remember { mutableStateOf<List<RenamePlanItemDto>?>(null) }
-    var renameBusy by remember { mutableStateOf(false) }
-
-    fun resolveKind(entry: Entry): String {
-        val m = loadMeta(prefs, entry.path)
-        if (m != null && m.kind.isNotBlank()) return m.kind
-        val best = scopes.filter { entry.path == it.rootPath || entry.path.startsWith(it.rootPath.trimEnd('/') + "/") }
-            .maxByOrNull { it.rootPath.length }
-        return best?.kind ?: "video_personal"
-    }
-
-    suspend fun reloadEntries() {
-        val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
-        if (roots.isEmpty()) {
-            entries = emptyList()
-            sidecarPosters = emptyMap()
-            return
-        }
-        loading = true
-        val scanned = scanCinemaWithSidecars(drive, roots)
-        entries = scanned.videos
-        sidecarPosters = scanned.sidecarPosters
-        loading = false
-    }
-
-    LaunchedEffect(drive.siteId, scopes, browseRootTemp) {
-        reloadEntries()
-    }
-
-    suspend fun runScrapeForMovieTvScopes() {
-        val onlineScopes = scopes.filter { it.kind in setOf("movie", "tv", "anime") }
-        if (onlineScopes.isEmpty()) {
-            statusMsg = "当前仅有自摄视频目录（免刮削，直接显示横版缩略图）"
-            return
-        }
-        statusMsg = "正在刮削电影 / 剧集 / 番剧海报与简介…"
-        var matched = 0
-        var lastErr = ""
-        val seriesCache = HashMap<String, AndroidMediaMeta?>()
-        val tmdbBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3").orEmpty().trim().trimEnd('/').ifEmpty { "https://api.themoviedb.org/3" }
-        withContext(Dispatchers.IO) {
-            for (sc in onlineScopes) {
-                val scopedFiles = entries.filter { it.path.startsWith(sc.rootPath.trimEnd('/') + "/") }
-                for (e in scopedFiles.take(120)) {
-                    val parentFolder = e.path.substringBeforeLast('/', "").substringAfterLast('/')
-                    val parsed = MediaTitleParser.parse(e.name, parentFolder)
-                    val cacheKey = "${sc.kind}|${parsed.cleanTitle.lowercase()}"
-                    if (seriesCache.containsKey(cacheKey)) {
-                        seriesCache[cacheKey]?.let { cached ->
-                            saveMeta(prefs, e.path, cached)
-                            matched++
-                        }
-                        continue
-                    }
-                    var found: AndroidMediaMeta? = null
-                    if (sc.kind == "anime") {
-                        runCatching {
-                            val body = JSONObject().put("keyword", parsed.cleanTitle)
-                                .put("filter", JSONObject().put("type", JSONArray().put(2)))
-                                .toString().toRequestBody("application/json".toMediaType())
-                            val req = Request.Builder().url("https://api.bgm.tv/v0/search/subjects?limit=1")
-                                .header("User-Agent", "OpenListDrive-Glass/1.0").post(body).build()
-                            drive.videoClient.newCall(req).execute().use { resp ->
-                                val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data")?.optJSONObject(0)
-                                val cn = first?.optString("name_cn").orEmpty().ifBlank { first?.optString("name").orEmpty() }
-                                val poster = first?.optJSONObject("images")?.optString("large").orEmpty()
-                                val score = first?.optJSONObject("rating")?.optDouble("score", 0.0) ?: 0.0
-                                val summary = first?.optString("summary").orEmpty()
-                                val yr = first?.optString("date").orEmpty().take(4)
-                                if (cn.isNotBlank()) found = AndroidMediaMeta(cn, summary, poster, score, yr, "anime")
-                            }
-                        }.onFailure { lastErr = "Bangumi 失败：${it.message}" }
-                    }
-                    if (found == null && tmdbKey.isNotBlank()) {
-                        runCatching {
-                            val cleanKey = tmdbKey.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
-                            val isBearer = cleanKey.length > 45 || cleanKey.contains('.')
-                            val q = URLEncoder.encode(parsed.cleanTitle, "UTF-8")
-                            val media = if (sc.kind == "movie") "movie" else "tv"
-                            val urlStr = if (isBearer) "$tmdbBase/search/$media?language=zh-CN&query=$q"
-                            else "$tmdbBase/search/$media?api_key=${URLEncoder.encode(cleanKey, "UTF-8")}&language=zh-CN&query=$q"
-                            val reqB = Request.Builder().url(urlStr).header("Accept", "application/json")
-                            if (isBearer) reqB.header("Authorization", "Bearer $cleanKey")
-                            drive.videoClient.newCall(reqB.build()).execute().use { resp ->
-                                if (!resp.isSuccessful) {
-                                    lastErr = if (resp.code == 401) "TMDB 密钥无效 (HTTP 401)" else "TMDB 返回 HTTP ${resp.code}"
-                                    Diagnostics.warn("CinemaScrape", "$lastErr for '${parsed.cleanTitle}'")
-                                } else {
-                                    val first = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results")?.optJSONObject(0)
-                                    val t = first?.optString(if (media == "movie") "title" else "name").orEmpty()
-                                    val pp = first?.optString("poster_path").orEmpty()
-                                    val poster = if (pp.isNotBlank()) "https://image.tmdb.org/t/p/w500$pp" else ""
-                                    val ov = first?.optString("overview").orEmpty()
-                                    val rating = first?.optDouble("vote_average", 0.0) ?: 0.0
-                                    val yr = first?.optString(if (media == "movie") "release_date" else "first_air_date").orEmpty().take(4)
-                                    if (t.isNotBlank()) found = AndroidMediaMeta(t, ov, poster, rating, yr, sc.kind)
+    Box(Modifier.fillMaxSize().background(Color(0xFF07090F))) {
+        val url = hubUrl
+        if (url != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                factory = { context ->
+                    WebView(context).apply {
+                        setBackgroundColor(android.graphics.Color.parseColor("#07090F"))
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = WebViewClient()
+                        addJavascriptInterface(
+                            AndroidCinemaJsBridge(
+                                onPlay = { path, _, sign, size ->
+                                    val entry = Entry(path = path, dir = false, size = size, sign = sign, modified = "", thumb = "")
+                                    PlaybackActivity.video(ctx, drive, entry)
+                                },
+                                onScraperSaved = { k, b ->
+                                    prefs.edit()
+                                        .putString("tmdbKey", k.trim())
+                                        .putString("tmdbBase", b.trim().ifEmpty { "https://api.themoviedb.org/3" })
+                                        .apply()
                                 }
-                            }
-                        }.onFailure {
-                            lastErr = "连接 TMDB 失败：${it.message}"
-                            Diagnostics.warn("CinemaScrape", "$lastErr for '${parsed.cleanTitle}'")
-                        }
-                    } else if (found == null && sc.kind != "anime" && tmdbKey.isBlank()) {
-                        lastErr = "未填写 TMDB API Key / Read Access Token"
+                            ),
+                            "AndroidCinemaBridge"
+                        )
+                        loadUrl(url)
+                        webViewRef = this
                     }
-                    seriesCache[cacheKey] = found
-                    if (found != null) {
-                        saveMeta(prefs, e.path, found)
-                        matched++
-                    }
+                },
+                update = { wv ->
+                    if (wv.url != url) wv.loadUrl(url)
                 }
-            }
-        }
-        metaVersion++
-        statusMsg = if (matched == 0 && lastErr.isNotBlank()) "刮削未命中：$lastErr" else "刮削完成，已更新 $matched 部影视海报与元数据"
-    }
-
-    val filtered = remember(entries, filter, metaVersion, scopes, favorites) {
-        when (filter) {
-            "all" -> entries
-            "favorites" -> entries.filter { it.path in favorites }
-            else -> entries.filter { resolveKind(it) == filter }
-        }
-    }
-    val continueWatching = remember(entries, recentProgress) {
-        entries.mapNotNull { e -> recentProgress[e.path]?.let { r -> if (r.posMs > 5_000L && r.fraction < 0.95f) e to r else null } }
-            .sortedByDescending { it.second.updatedAt }
-            .take(10)
-    }
-    val cinemaPortraits = remember(filtered, metaVersion, scopes) {
-        filtered.filter { resolveKind(it) in setOf("movie", "tv", "anime") }
-    }
-    val personalLandscapes = remember(filtered, metaVersion, scopes) {
-        filtered.filter { resolveKind(it) !in setOf("movie", "tv", "anime") }
-    }
-    val heroItem = remember(cinemaPortraits, metaVersion) {
-        cinemaPortraits.firstOrNull { !loadMeta(prefs, it.path)?.posterUrl.isNullOrBlank() } ?: cinemaPortraits.firstOrNull()
-    }
-
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("媒体中心 (${filtered.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            IconButton(onClick = { showFolderPicker = true }) { Icon(Icons.Default.CreateNewFolder, "添加媒体目录") }
-            IconButton(onClick = { showScraperSettings = true }) { Icon(Icons.Default.Tune, "TMDB/刮削设置") }
-        }
-
-        // Active Scope Chips + Auto-Rename-Before-Scrape Action
-        if (scopes.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                scopes.forEach { sc ->
-                    val kindTag = when (sc.kind) { "movie" -> "电影"; "tv" -> "剧集"; "anime" -> "番剧"; else -> "自摄" }
-                    InputChip(
-                        selected = true,
-                        onClick = {},
-                        label = { Text("$kindTag · ${sc.rootPath.substringAfterLast('/').ifEmpty { "/" }}") },
-                        trailingIcon = {
-                            Icon(Icons.Default.Close, "移除", modifier = Modifier.size(16.dp).clickable {
-                                scopes = scopes.filterNot { it == sc }
-                                saveScopes(prefs, scopeKey, scopes)
-                            })
-                        }
-                    )
-                }
-                val hasMovieTv = scopes.any { it.kind in setOf("movie", "tv", "anime") }
-                if (hasMovieTv) {
-                    AssistChip(
-                        onClick = {
-                            if (renameBusy) return@AssistChip
-                            renameBusy = true
-                            statusMsg = "正在调用统一 Go 后端分析规范命名…"
-                            scope.launch(Dispatchers.IO) {
-                                val allItems = mutableListOf<RenamePlanItemDto>()
-                                var err: String? = null
-                                for (sc in scopes.filter { it.kind in setOf("movie", "tv", "anime") }) {
-                                    val r = AndroidGlassEngineClient.previewCinemaRename(
-                                        openListUrl = drive.base,
-                                        openListToken = drive.token,
-                                        dirPath = sc.rootPath,
-                                        kind = sc.kind,
-                                        resolveOnline = true,
-                                        tmdbApiKey = tmdbKey,
-                                        tmdbApiBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3").orEmpty()
-                                    )
-                                    r.onSuccess { allItems.addAll(it) }.onFailure { err = it.message }
-                                }
-                                withContext(Dispatchers.Main) {
-                                    renameBusy = false
-                                    if (err != null && allItems.isEmpty()) {
-                                        statusMsg = "命名分析失败：$err"
-                                    } else if (allItems.isEmpty()) {
-                                        statusMsg = "所有影视文件名已符合规范，直接开始刮削…"
-                                        scope.launch { runScrapeForMovieTvScopes() }
-                                    } else {
-                                        renamePreviewItems = allItems
-                                        statusMsg = "发现 ${allItems.size} 个可规范重命名的文件，请确认"
-                                    }
-                                }
-                            }
-                        },
-                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (renameBusy) "分析中…" else "先规范重命名再刮削") }
-                    )
-                    AssistChip(
-                        onClick = { scope.launch { runScrapeForMovieTvScopes() } },
-                        leadingIcon = { Icon(Icons.Default.AutoFixHigh, null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("仅刮削") }
-                    )
-                }
-            }
-        }
-
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("all" to "全部", "favorites" to "❤️ 收藏 (${favorites.size})", "movie" to "🎬 电影", "tv" to "📺 剧集", "anime" to "🌸 番剧", "video_personal" to "🎥 自摄").forEach { (k, label) ->
-                FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(label) })
-            }
-        }
-
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-        if (scopes.isEmpty() && !browseRootTemp) {
-            EmptyScopesCard(
-                icon = Icons.Default.Movie,
-                title = "请添加媒体中心目录",
-                subtitle = "已停止默认扫全盘。你可以分别添加「电影 / 剧集 / 番剧」（2:3 竖版海报墙 + 自动规范重命名刮削）与「自摄视频」（16:9 横版缩略图，绝不联网刮削）。",
-                onAddFolder = { showFolderPicker = true },
-                onBrowseRootTemp = { browseRootTemp = true }
             )
         } else {
-            // Two-tier responsive wall: 2:3 Portrait Posters for Movie/TV/Anime + 16:9 Landscape Thumbs for Self-Shot!
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(6),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 96.dp),
-                modifier = Modifier.weight(1f)
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Hero Spotlight Banner
-                if (heroItem != null && filter != "video_personal") {
-                    item(span = { GridItemSpan(6) }) {
-                        val meta = loadMeta(prefs, heroItem.path)
-                        val heroSidecar = sidecarPosters[heroItem.path]
-                        var posterBmp by remember(meta?.posterUrl, heroItem.path, heroSidecar?.path) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(meta?.posterUrl, heroItem.path, heroSidecar?.path) {
-                            posterBmp = loadCinemaArtwork(drive, heroItem, meta?.posterUrl, heroSidecar)
-                        }
-                        Card(
-                            onClick = { selectedDetailEntry = heroItem },
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.fillMaxWidth().height(196.dp)
-                        ) {
-                            Box(Modifier.fillMaxSize().background(Color(0xFF141B2D))) {
-                                posterBmp?.let {
-                                    Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                }
-                                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))))
-                                Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    val heroBadges = remember(heroItem.name) { extractNeoMediaBadges(heroItem.name) }
-                                    if (heroBadges.isNotEmpty()) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            heroBadges.take(4).forEach { pill ->
-                                                Surface(color = Color.White.copy(alpha = 0.22f), shape = RoundedCornerShape(6.dp)) {
-                                                    Text(pill, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        meta?.title?.ifBlank { MediaTitleParser.parse(heroItem.name).cleanTitle } ?: MediaTitleParser.parse(heroItem.name).cleanTitle,
-                                        color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (!meta?.overview.isNullOrBlank()) {
-                                        Text(meta!!.overview, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(onClick = { PlaybackActivity.video(ctx, drive, heroItem) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
-                                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("立即播放")
-                                        }
-                                        FilledTonalButton(onClick = { selectedDetailEntry = heroItem }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                                            Text("详情 / 字幕 / 弹幕")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if (!bootFailed) {
+                    CircularProgressIndicator(color = Color(0xFFF5C451))
+                } else {
+                    Icon(Icons.Default.Movie, null, tint = Color(0xFFF5C451), modifier = Modifier.size(44.dp))
                 }
-
-                // NeoPlayer Continue Watching 16:9 Lane with Progress Bars
-                if (continueWatching.isNotEmpty() && filter == "all") {
-                    item(span = { GridItemSpan(6) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("▶ 继续观看（${continueWatching.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                continueWatching.forEach { (item, prog) ->
-                                    val meta = loadMeta(prefs, item.path)
-                                    val sidecar = sidecarPosters[item.path]
-                                    var thumbBmp by remember(item.path, meta?.posterUrl, sidecar?.path) { mutableStateOf<Bitmap?>(null) }
-                                    LaunchedEffect(item.path, meta?.posterUrl, sidecar?.path) {
-                                        thumbBmp = loadCinemaArtwork(drive, item, meta?.posterUrl, sidecar)
-                                    }
-                                    ElevatedCard(
-                                        onClick = { PlaybackActivity.video(ctx, drive, item) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.width(188.dp)
-                                    ) {
-                                        Column {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF1A2236))) {
-                                                thumbBmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-                                                Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(6.dp), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-                                                    Text("${(prog.fraction * 100).toInt()}%", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
-                                                }
-                                                LinearProgressIndicator(
-                                                    progress = { prog.fraction },
-                                                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
-                                                    color = Color(0xFF0A84FF),
-                                                    trackColor = Color.White.copy(alpha = 0.25f)
-                                                )
-                                            }
-                                            Text(
-                                                meta?.title?.ifBlank { MediaTitleParser.parse(item.name).cleanTitle } ?: MediaTitleParser.parse(item.name).cleanTitle,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Text(statusMessage, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                if (bootFailed) {
+                    Button(onClick = { retryTick++ }) { Text("重新连接影院引擎") }
                 }
-
-                // Section 1: Movies / TV / Anime -> 2:3 Portrait Poster Wall (3 columns on phone -> span 2 of 6)
-                if (cinemaPortraits.isNotEmpty()) {
-                    item(span = { GridItemSpan(6) }) {
-                        Text("🎬 影视海报墙（2:3 竖版 · ${cinemaPortraits.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                    }
-                    items(cinemaPortraits, key = { "p_${it.path}" }, span = { GridItemSpan(2) }) { item ->
-                        val parsed = remember(item.name) { MediaTitleParser.parse(item.name) }
-                        val meta = loadMeta(prefs, item.path)
-                        val sidecar = sidecarPosters[item.path]
-                        var posterBmp by remember(meta?.posterUrl, item.path, sidecar?.path) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(meta?.posterUrl, item.path, sidecar?.path) {
-                            posterBmp = loadCinemaArtwork(drive, item, meta?.posterUrl, sidecar)
-                        }
-                        ElevatedCard(onClick = { selectedDetailEntry = item }, shape = RoundedCornerShape(14.dp)) {
-                            Column {
-                                Box(
-                                    Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                        .background(Brush.linearGradient(listOf(Color(0xFF1A2236), Color(0xFF283454)))),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (posterBmp != null) {
-                                        Image(posterBmp!!.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    } else {
-                                        Icon(Icons.Default.Movie, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(34.dp))
-                                    }
-                                    val badges = remember(item.name) { extractNeoMediaBadges(item.name) }
-                                    val badge = if ((meta?.rating ?: 0.0) > 0.0) "★ ${String.format("%.1f", meta!!.rating)}"
-                                        else badges.firstOrNull() ?: ""
-                                    if (badge.isNotBlank()) {
-                                        Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-                                            Text(badge, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                        }
-                                    }
-                                    if (badges.isNotEmpty() && (meta?.rating ?: 0.0) > 0.0) {
-                                        Surface(color = Color(0xCC0A84FF), shape = RoundedCornerShape(6.dp), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
-                                            Text(badges.first(), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
-                                        }
-                                    }
-                                    if (item.path in favorites) {
-                                        Icon(Icons.Default.Favorite, null, tint = Color(0xFFFF375F), modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(16.dp))
-                                    }
-                                }
-                                Column(Modifier.padding(8.dp)) {
-                                    Text(meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(meta?.year?.ifBlank { formatBytes(item.size) } ?: formatBytes(item.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Section 2: Personal / Self-Shot Videos -> 16:9 Landscape Thumbnail Cards (2 columns on phone -> span 3 of 6)
-                if (personalLandscapes.isNotEmpty()) {
-                    item(span = { GridItemSpan(6) }) {
-                        Text("🎥 自摄与个人视频（16:9 横版 · ${personalLandscapes.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                    }
-                    items(personalLandscapes, key = { "l_${it.path}" }, span = { GridItemSpan(3) }) { item ->
-                        val sidecar = sidecarPosters[item.path]
-                        var thumbBmp by remember(item.path, sidecar?.path) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(item.path, sidecar?.path) {
-                            thumbBmp = loadCinemaArtwork(drive, item, null, sidecar)
-                        }
-                        ElevatedCard(onClick = { PlaybackActivity.video(ctx, drive, item) }, shape = RoundedCornerShape(14.dp)) {
-                            Column {
-                                Box(
-                                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                                        .background(Brush.linearGradient(listOf(Color(0xFF1E2634), Color(0xFF2B384C)))),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (thumbBmp != null) {
-                                        Image(thumbBmp!!.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    } else {
-                                        Icon(Icons.Default.Videocam, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(34.dp))
-                                    }
-                                    Surface(color = Color.Black.copy(alpha = 0.58f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
-                                        Text(formatBytes(item.size), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                    }
-                                }
-                                Column(Modifier.padding(8.dp)) {
-                                    Text(item.name.substringBeforeLast('.'), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(item.day, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Step 1: Pick Cloud Folder
-    if (showFolderPicker) {
-        FolderPickerDialog(
-            drive = drive,
-            title = "选择要加入媒体中心的目录",
-            onDismiss = { showFolderPicker = false },
-            onSelect = { path ->
-                showFolderPicker = false
-                pickedPathForKind = path
-            }
-        )
-    }
-
-    // Step 2: Choose Scope Kind (Movie / TV / Anime / Self-Shot)
-    pickedPathForKind?.let { chosenPath ->
-        var chosenKind by remember { mutableStateOf("movie") }
-        AlertDialog(
-            onDismissRequest = { pickedPathForKind = null },
-            title = { Text("设置目录媒体类型") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("目录：$chosenPath", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    listOf(
-                        "movie" to "🎬 电影（2:3 竖版海报 + 规范重命名 + TMDB）",
-                        "tv" to "📺 电视剧（2:3 竖版海报 + 规范重命名 + TMDB）",
-                        "anime" to "🌸 番剧动漫（2:3 竖版海报 + Bangumi 免 Key）",
-                        "video_personal" to "🎥 自摄/个人视频（16:9 横版缩略图，绝不联网）"
-                    ).forEach { (k, lbl) ->
-                        Row(Modifier.fillMaxWidth().clickable { chosenKind = k }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = chosenKind == k, onClick = { chosenKind = k })
-                            Spacer(Modifier.width(6.dp))
-                            Text(lbl, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val next = (scopes.filterNot { it.rootPath == chosenPath } + AndroidCenterScope(chosenPath, chosenKind))
-                    scopes = next
-                    saveScopes(prefs, scopeKey, next)
-                    browseRootTemp = false
-                    pickedPathForKind = null
-                }) { Text("添加目录") }
-            },
-            dismissButton = { TextButton(onClick = { pickedPathForKind = null }) { Text("取消") } }
-        )
-    }
-
-    // Rename-Before-Scrape Preview & Confirm Dialog (Powered by engine-go openlist_scraper renamer!)
-    renamePreviewItems?.let { plan ->
-        AlertDialog(
-            onDismissRequest = { if (!renameBusy) renamePreviewItems = null },
-            title = { Text("规范重命名预览（共 ${plan.size} 项）") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(plan.take(60)) { item ->
-                        Column {
-                            Text(
-                                (if (item.isSidecar) "[附属] " else "[视频] ") + item.srcName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "→ ${item.newName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            HorizontalDivider(Modifier.padding(top = 4.dp))
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(enabled = !renameBusy, onClick = {
-                    renameBusy = true
-                    scope.launch(Dispatchers.IO) {
-                        val res = AndroidGlassEngineClient.applyCinemaRename(
-                            siteId = drive.siteId,
-                            openListUrl = drive.base,
-                            openListToken = drive.token,
-                            items = plan,
-                            scrapeAfter = true,
-                            writebackNfo = true,
-                            tmdbApiKey = tmdbKey,
-                            tmdbApiBase = prefs.getString("tmdbBase", "https://api.themoviedb.org/3").orEmpty()
-                        )
-                        drive.invalidateListings(clear = true)
-                        withContext(Dispatchers.Main) {
-                            renameBusy = false
-                            renamePreviewItems = null
-                            res.onSuccess { r ->
-                                statusMsg = "规范重命名 ${r.renamed} 项，刮削 ${r.scraped} 项（失败 ${r.failed}）"
-                                scope.launch {
-                                    reloadEntries()
-                                    runScrapeForMovieTvScopes()
-                                }
-                            }.onFailure {
-                                statusMsg = "重命名失败：${it.message}"
-                            }
-                        }
-                    }
-                }) { Text(if (renameBusy) "执行中…" else "确认重命名并刮削") }
-            },
-            dismissButton = { TextButton(enabled = !renameBusy, onClick = { renamePreviewItems = null }) { Text("取消") } }
-        )
-    }
-
-    // TMDB API Key & Reverse Proxy Settings Dialog
-    if (showScraperSettings) {
-        var keyInput by remember { mutableStateOf(tmdbKey) }
-        var baseInput by remember { mutableStateOf(prefs.getString("tmdbBase", "https://api.themoviedb.org/3") ?: "https://api.themoviedb.org/3") }
-        AlertDialog(
-            onDismissRequest = { showScraperSettings = false },
-            title = { Text("刮削数据源设置") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        keyInput, { keyInput = it },
-                        label = { Text("TMDB API Key (v3) 或 Read Access Token (v4)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        baseInput, { baseInput = it },
-                        label = { Text("TMDB API 地址（国内超时可填反代）") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    tmdbKey = keyInput.trim()
-                    val cleanBase = baseInput.trim().ifEmpty { "https://api.themoviedb.org/3" }
-                    prefs.edit().putString("tmdbKey", tmdbKey).putString("tmdbBase", cleanBase).apply()
-                    showScraperSettings = false
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { showScraperSettings = false }) { Text("取消") } }
-        )
-    }
-
-    // NeoPlayer Enhanced Item Detail Sheet (MediaInfo Pills, Favorite, Wyzie Subtitles, DandanPlay Danmaku, Skip Intro/Outro & Episodes)
-    selectedDetailEntry?.let { entry ->
-        val meta = loadMeta(prefs, entry.path)
-        val parsed = remember(entry.name) { MediaTitleParser.parse(entry.name) }
-        val badges = remember(entry.name) { extractNeoMediaBadges(entry.name) }
-        val parent = entry.path.substringBeforeLast('/', "/")
-        val siblings = entries.filter { it.path.substringBeforeLast('/', "/") == parent }
-            .sortedBy { it.name.lowercase() }
-        val isFav = entry.path in favorites
-
-        var detailStatus by remember(entry.path) { mutableStateOf<String?>(null) }
-        var subResults by remember(entry.path) { mutableStateOf<List<WyzieSubtitleDto>>(emptyList()) }
-        var danmuResults by remember(entry.path) { mutableStateOf<List<DanmakuEpisodeDto>>(emptyList()) }
-        var showSkipEditor by remember(entry.path) { mutableStateOf(false) }
-        var introInput by remember(entry.path) { mutableStateOf("0") }
-        var outroInput by remember(entry.path) { mutableStateOf("0") }
-
-        LaunchedEffect(entry.path) {
-            withContext(Dispatchers.IO) {
-                val cfg = AndroidGlassEngineClient.getSkipConfig(parent)
-                withContext(Dispatchers.Main) {
-                    introInput = (cfg?.introSec ?: 0).toString()
-                    outroInput = (cfg?.outroSec ?: 0).toString()
-                }
-            }
-        }
-
-        ModalBottomSheet(onDismissRequest = { selectedDetailEntry = null }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle,
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                    IconButton(onClick = {
-                        val nextFav = !isFav
-                        favorites = if (nextFav) favorites + entry.path else favorites - entry.path
-                        scope.launch(Dispatchers.IO) { AndroidGlassEngineClient.setFavorite(drive.siteId, entry.path, "video", nextFav) }
-                    }) {
-                        Icon(
-                            if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            "收藏", tint = if (isFav) Color(0xFFFF375F) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (badges.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        badges.forEach { pill ->
-                            AssistChip(onClick = {}, label = { Text(pill, style = MaterialTheme.typography.labelSmall) })
-                        }
-                    }
-                }
-                Text("${meta?.year.orEmpty()} · ${formatBytes(entry.size)} · ${entry.path}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!meta?.overview.isNullOrBlank()) {
-                    Text(meta!!.overview, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                }
-                Button(onClick = {
-                    selectedDetailEntry = null
-                    PlaybackActivity.video(ctx, drive, entry)
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.PlayArrow, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("立即播放")
-                }
-
-                // NeoPlayer Action Strip: Wyzie Online Subtitles | DandanPlay Danmaku | Skip Intro/Outro
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = {
-                        detailStatus = "正在从 Wyzie 检索中文字幕…"
-                        danmuResults = emptyList()
-                        scope.launch(Dispatchers.IO) {
-                            val r = AndroidGlassEngineClient.searchWyzieSubtitles(
-                                meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle,
-                                parsed.season ?: 0, parsed.episode ?: 0, "zh"
-                            )
-                            withContext(Dispatchers.Main) {
-                                r.onSuccess {
-                                    subResults = it
-                                    detailStatus = if (it.isEmpty()) "未找到在线中文字幕" else "找到 ${it.size} 条字幕，点击直接写入云盘同目录"
-                                }.onFailure { detailStatus = "字幕检索失败：${it.message}" }
-                            }
-                        }
-                    }) { Text("🔍 在线搜字幕") }
-
-                    FilledTonalButton(onClick = {
-                        detailStatus = "正在从弹弹play检索番剧弹幕…"
-                        subResults = emptyList()
-                        scope.launch(Dispatchers.IO) {
-                            val r = AndroidGlassEngineClient.searchDanmakuEpisodes(
-                                meta?.title?.ifBlank { parsed.cleanTitle } ?: parsed.cleanTitle,
-                                parsed.episode?.toString().orEmpty()
-                            )
-                            withContext(Dispatchers.Main) {
-                                r.onSuccess {
-                                    danmuResults = it
-                                    detailStatus = if (it.isEmpty()) "未找到弹弹play匹配" else "找到 ${it.size} 集弹幕，点击绑定后播放即加载"
-                                }.onFailure { detailStatus = "弹幕检索失败：${it.message}" }
-                            }
-                        }
-                    }) { Text("💬 弹幕匹配") }
-
-                    FilledTonalButton(onClick = { showSkipEditor = !showSkipEditor }) {
-                        Text("⏭ 片头片尾 (${introInput}s/${outroInput}s)")
-                    }
-                }
-
-                detailStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-
-                if (showSkipEditor) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(introInput, { introInput = it.filter(Char::isDigit) }, label = { Text("片头(秒)") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(outroInput, { outroInput = it.filter(Char::isDigit) }, label = { Text("片尾(秒)") }, singleLine = true, modifier = Modifier.weight(1f))
-                        Button(onClick = {
-                            val iSec = introInput.toIntOrNull() ?: 0
-                            val oSec = outroInput.toIntOrNull() ?: 0
-                            scope.launch(Dispatchers.IO) {
-                                val ok = AndroidGlassEngineClient.saveSkipConfig(parent, iSec, oSec)
-                                withContext(Dispatchers.Main) {
-                                    showSkipEditor = false
-                                    detailStatus = if (ok) "已保存目录片头 ${iSec}s / 片尾 ${oSec}s 自动跳过" else "保存失败（引擎未就绪）"
-                                }
-                            }
-                        }) { Text("保存") }
-                    }
-                }
-
-                if (subResults.isNotEmpty()) {
-                    LazyColumn(Modifier.heightIn(max = 140.dp)) {
-                        items(subResults.take(10)) { sub ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    detailStatus = "正在下载并写回云盘…"
-                                    scope.launch(Dispatchers.IO) {
-                                        val res = AndroidGlassEngineClient.downloadSubtitleToCloud(sub.url, entry.path, sub.language, sub.format, drive.base, drive.token)
-                                        withContext(Dispatchers.Main) {
-                                            detailStatus = res.fold({ "已保存到云盘：$it" }, { "保存失败：${it.message}" })
-                                        }
-                                    }
-                                }.padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("[${sub.format.uppercase()}] ${sub.display}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-
-                if (danmuResults.isNotEmpty()) {
-                    LazyColumn(Modifier.heightIn(max = 140.dp)) {
-                        items(danmuResults.take(12)) { ep ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    NeoProgressStore.saveMatchedDanmakuEpisode(ctx, entry.path, ep.episodeId)
-                                    detailStatus = "已绑定弹幕：${ep.animeTitle} · ${ep.episodeTitle}（播放时点「弹幕」即可开启）"
-                                    danmuResults = emptyList()
-                                }.padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Subtitles, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("${ep.animeTitle} · ${ep.episodeTitle}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-
-                if (siblings.size > 1) {
-                    Text("同目录选集（共 ${siblings.size} 集）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(siblings, key = { it.path }) { ep ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                    .background(if (ep.path == entry.path) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                    .clickable {
-                                        selectedDetailEntry = null
-                                        PlaybackActivity.video(ctx, drive, ep)
-                                    }.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.PlayCircleOutline, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(ep.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }

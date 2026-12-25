@@ -30,9 +30,13 @@ import (
 )
 
 type OpenListEntry struct {
-	Name  string `json:"name"`
-	Size  int64  `json:"size"`
-	IsDir bool   `json:"is_dir"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	IsDir    bool   `json:"is_dir"`
+	Modified string `json:"modified,omitempty"`
+	Sign     string `json:"sign,omitempty"`
+	Thumb    string `json:"thumb,omitempty"`
+	Type     int    `json:"type,omitempty"`
 }
 
 type ParsedMedia struct {

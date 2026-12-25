@@ -19,6 +19,7 @@ func (s *Server) registerRenamer() {
 			return
 		}
 		var req struct {
+			SiteID        string `json:"site_id"`
 			OpenListURL   string `json:"openlist_url"`
 			OpenListToken string `json:"openlist_token"`
 			DirPath       string `json:"dir_path"`
@@ -35,18 +36,10 @@ func (s *Server) registerRenamer() {
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []renamer.RenamePlanItem{}, "skipped_reason": "self_shot_protected"})
 			return
 		}
-		sc := s.Scraper
-		if req.TmdbAPIKey != "" || req.TmdbAPIBase != "" {
-			cfg := sc.Cfg
-			if req.TmdbAPIKey != "" {
-				cfg.TmdbAPIKey = req.TmdbAPIKey
-			}
-			if req.TmdbAPIBase != "" {
-				cfg.TmdbAPIBase = req.TmdbAPIBase
-			}
-			sc = scraper.New(cfg)
-		}
-		ol := renamer.NewOpenListClient(req.OpenListURL, req.OpenListToken)
+		olURL, olTok := s.resolveOpenListSession(req.SiteID, req.OpenListURL, req.OpenListToken)
+		cfg := s.effectiveScraperConfig(r.Context(), req.TmdbAPIKey, req.TmdbAPIBase, "", "")
+		sc := scraper.New(cfg)
+		ol := renamer.NewOpenListClient(olURL, olTok)
 		items, err := renamer.PlanDirectoryRenames(r.Context(), ol, sc, req.DirPath, req.Kind, req.ResolveOnline)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -81,22 +74,13 @@ func (s *Server) registerRenamer() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		ol := renamer.NewOpenListClient(req.OpenListURL, req.OpenListToken)
+		olURL, olTok := s.resolveOpenListSession(req.SiteID, req.OpenListURL, req.OpenListToken)
+		ol := renamer.NewOpenListClient(olURL, olTok)
 		res := renamer.ApplyPlan(r.Context(), ol, req.Items)
 
 		scraped := 0
 		if req.ScrapeAfter && res.Renamed > 0 {
-			sc := s.Scraper
-			if req.TmdbAPIKey != "" || req.TmdbAPIBase != "" {
-				cfg := sc.Cfg
-				if req.TmdbAPIKey != "" {
-					cfg.TmdbAPIKey = req.TmdbAPIKey
-				}
-				if req.TmdbAPIBase != "" {
-					cfg.TmdbAPIBase = req.TmdbAPIBase
-				}
-				sc = scraper.New(cfg)
-			}
+			sc := scraper.New(s.effectiveScraperConfig(r.Context(), req.TmdbAPIKey, req.TmdbAPIBase, "", ""))
 			for _, it := range req.Items {
 				if it.IsSidecar || it.MediaType == "video_personal" {
 					continue

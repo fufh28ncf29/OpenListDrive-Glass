@@ -388,6 +388,29 @@ internal object AndroidGlassEngineClient {
         }.getOrDefault(false)
     }
 
+    fun bootstrapCinema(payloadJson: String): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = payloadJson.toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/cinema/bootstrap").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    fun postVideoProgress(siteId: String, remotePath: String, posSec: Double, durSec: Double): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = JSONObject()
+                .put("site_id", siteId)
+                .put("remote_path", remotePath)
+                .put("kind", "video")
+                .put("position_sec", posSec)
+                .put("duration_sec", durSec)
+                .put("updated_at", System.currentTimeMillis() / 1000.0)
+                .toString().toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/progress").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     fun fetchEngineLogs(limit: Int = 300): List<String> {
         if (port <= 0) return emptyList()
         return runCatching {

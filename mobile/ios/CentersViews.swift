@@ -215,607 +215,217 @@ private func scanFolderMedia(drive: Drive, roots: [String], exts: Set<String>) a
     return out
 }
 
-// MARK: - 1. iOS / iPhone Duo / iPad mini 8 Cinema Center
+// MARK: - 1. iOS / iPhone Duo / iPad mini 8 Cinema Center (Unified Infuse / Tsukimi / 视界 Hub + Native DirectVideoPlayerSheet)
 
 struct MobileCinemaCenterView: View {
     let drive: Drive
     @ObservedObject private var store = MobileCentersStore.shared
-    @State private var entries: [Entry] = []
-    @State private var sidecarPosters: [String: Entry] = [:]
-    @State private var filter = "all"
-    @State private var showAddScope = false
-    @State private var showSettings = false
-    @State private var newPath = "/"
-    @State private var newKind = "movie"
-    @State private var newWriteback = true
-    @State private var showRootFallback = false
-    @State private var selectedEntry: Entry?
+
+    @State private var hubURL: URL?
+    @State private var statusMessage = "正在启动视界影院统一引擎…"
+    @State private var bootFailed = false
     @State private var playingEntry: Entry?
-    @State private var favorites: Set<String> = []
-    @State private var renamePlan: [[String: Any]] = []
-    @State private var showRenamePreview = false
-    @State private var renameStatus: String = ""
-
-    private let videoExts: Set<String> = ["mp4", "mkv", "mov", "avi", "m4v", "webm", "ts"]
-
-    private var activeCinemaScopes: [MobileCenterScope] {
-        store.scopes.filter { ["movie", "tv", "anime", "video_personal"].contains($0.kind) }
-    }
-
-    private func resolveKind(_ e: Entry) -> String {
-        if let k = store.enrichments[e.id]?.kind, !k.isEmpty { return k }
-        return activeCinemaScopes.first(where: { e.id.hasPrefix($0.rootPath) })?.kind ?? "video_personal"
-    }
-
-    private var filteredEntries: [Entry] {
-        entries.filter { e in
-            if filter == "favorites" { return favorites.contains(e.id) }
-            let kind = resolveKind(e)
-            return filter == "all" || kind == filter
-        }
-    }
-
-    private var portraitEntries: [Entry] {
-        filteredEntries.filter { ["movie", "tv", "anime"].contains(resolveKind($0)) }
-    }
-
-    private var personalEntries: [Entry] {
-        filteredEntries.filter { !["movie", "tv", "anime"].contains(resolveKind($0)) }
-    }
-
-    private var heroEntry: Entry? {
-        portraitEntries.first(where: { !(store.enrichments[$0.id]?.posterURL.isEmpty ?? true) }) ?? portraitEntries.first ?? filteredEntries.first
-    }
+    @State private var refreshNonce = 0
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Swiftfin-style Hero Spotlight Card for iPhone Duo & iPad mini 8
-                    if let hero = heroEntry {
-                        let enr = store.enrichments[hero.id]
-                        ZStack(alignment: .bottomLeading) {
-                            RoundedRectangle(cornerRadius: 20).fill(Color.secondary.opacity(0.22)).frame(height: 196)
-                            if let pu = enr?.posterURL, let u = URL(string: pu) {
-                                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
-                                    .frame(height: 196).clipped().clipShape(RoundedRectangle(cornerRadius: 20))
-                            }
-                            LinearGradient(colors: [.black.opacity(0.84), .clear], startPoint: .bottom, endPoint: .top)
-                                .clipShape(RoundedRectangle(cornerRadius: 20))
-                            VStack(alignment: .leading, spacing: 6) {
-                                let badges = store.extractMediaBadges(hero.name)
-                                if !badges.isEmpty {
-                                    HStack(spacing: 5) {
-                                        ForEach(Array(badges.prefix(3)), id: \.self) { pill in
-                                            Text(pill).font(.caption2.bold()).foregroundStyle(.white)
-                                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                                .background(Color.white.opacity(0.24), in: Capsule())
-                                        }
-                                    }
-                                }
-                                Text(enr?.title ?? store.cleanTitle(hero.name)).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
-                                if let ov = enr?.overview, !ov.isEmpty {
-                                    Text(ov).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
-                                }
-                                HStack(spacing: 10) {
-                                    Button { playingEntry = hero } label: { Label("立即播放", systemImage: "play.fill").font(.caption.bold()) }
-                                        .buttonStyle(.borderedProminent)
-                                    Button { selectedEntry = hero } label: { Label("详情 / 字幕 / 弹幕", systemImage: "list.bullet").font(.caption) }
-                                        .buttonStyle(.bordered).tint(.white)
-                                }
-                            }.padding(14)
+        GeometryReader { geo in
+            ZStack {
+                Color(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 15.0 / 255.0)
+                    .ignoresSafeArea()
+
+                if let hubURL {
+                    IOSCinemaHubWebView(
+                        address: hubURL,
+                        refreshNonce: refreshNonce,
+                        onMessage: { payload in handleCinemaBridgeMessage(payload) }
+                    )
+                    .ignoresSafeArea()
+                } else {
+                    VStack(spacing: 14) {
+                        if !bootFailed {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "film.stack")
+                                .font(.system(size: 38))
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal)
-                    }
-
-                    Picker("分类", selection: $filter) {
-                        Text("全部").tag("all"); Text("收藏").tag("favorites"); Text("电影").tag("movie"); Text("剧集").tag("tv"); Text("番剧").tag("anime"); Text("自摄").tag("video_personal")
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-
-                    if activeCinemaScopes.isEmpty && !showRootFallback {
-                        VStack(spacing: 10) {
-                            Image(systemName: "film.stack").font(.largeTitle).foregroundStyle(.secondary)
-                            Text("尚未添加媒体目录").font(.headline)
-                            Text("默认不扫描根目录，避免打开卡顿。").font(.caption).foregroundStyle(.secondary)
-                            HStack(spacing: 10) {
-                                Button("+ 添加媒体目录") { showAddScope = true }.buttonStyle(.borderedProminent)
-                                Button("临时浏览根目录") { showRootFallback = true; Task { await reload() } }.buttonStyle(.bordered)
-                            }
-                        }
-                        .frame(maxWidth: .infinity).padding(24)
-                        .liquidGlassCard(cornerRadius: 18)
-                        .padding(.horizontal)
-                    }
-
-                    if !renameStatus.isEmpty {
-                        Text(renameStatus).font(.caption).foregroundStyle(Color.accentColor).padding(.horizontal)
-                    }
-
-                    if !portraitEntries.isEmpty {
-                        Text("🎬 影视海报墙（2:3 竖版 · \(portraitEntries.count)）")
-                            .font(.subheadline.bold()).padding(.horizontal)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 158), spacing: 10)], spacing: 10) {
-                            ForEach(portraitEntries, id: \.id) { e in
-                                let enr = store.enrichments[e.id]
-                                Button { selectedEntry = e } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        ZStack(alignment: .topTrailing) {
-                                            RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.18))
-                                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                                            let posterURL: URL? = {
-                                                if let pu = enr?.posterURL, !pu.isEmpty, let u = URL(string: pu) { return u }
-                                                if let sc = sidecarPosters[e.id] { return sc.proxy(drive.base) }
-                                                if let th = e.thumb, !th.isEmpty { return URL(string: th, relativeTo: drive.base) }
-                                                return nil
-                                            }()
-                                            if let u = posterURL {
-                                                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "film").font(.title).foregroundStyle(.secondary) }
-                                                    .aspectRatio(2.0 / 3.0, contentMode: .fill).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
-                                            } else {
-                                                Image(systemName: "film.fill").font(.title).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                                            }
-                                            Text(enr?.rating.map { String(format: "★ %.1f", $0) } ?? "影视")
-                                                .font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                                                .background(.ultraThinMaterial, in: Capsule()).padding(6)
-                                            if let pill = store.extractMediaBadges(e.name).first {
-                                                Text(pill).font(.caption2.bold()).foregroundStyle(.white)
-                                                    .padding(.horizontal, 5).padding(.vertical, 2)
-                                                    .background(Color.accentColor.opacity(0.85), in: Capsule())
-                                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                                                    .padding(6)
-                                            }
-                                            if favorites.contains(e.id) {
-                                                Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
-                                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                                    .padding(6)
-                                            }
-                                        }
-                                        Text(enr?.title ?? store.cleanTitle(e.name)).font(.caption.weight(.semibold)).lineLimit(1)
-                                    }
-                                    .padding(6)
-                                    .liquidGlassCard(cornerRadius: 14)
+                        Text(statusMessage)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .multilineTextAlignment(.center)
+                        if bootFailed {
+                            Button("重新连接影院引擎") {
+                                Task {
+                                    await bootstrapAndLoad(
+                                        safeTop: Int(geo.safeAreaInsets.top),
+                                        safeBottom: Int(geo.safeAreaInsets.bottom) + 72
+                                    )
                                 }
-                                .buttonStyle(.plain)
                             }
+                            .buttonStyle(.borderedProminent)
                         }
-                        .padding(.horizontal)
                     }
-
-                    if !personalEntries.isEmpty {
-                        Text("🎥 自摄与个人视频（16:9 横版 · \(personalEntries.count)）")
-                            .font(.subheadline.bold()).padding(.horizontal).padding(.top, 4)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 240), spacing: 10)], spacing: 10) {
-                            ForEach(personalEntries, id: \.id) { e in
-                                Button { playingEntry = e } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        ZStack(alignment: .topTrailing) {
-                                            RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.18))
-                                                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                                            let thumbURL: URL? = {
-                                                if let sc = sidecarPosters[e.id] { return sc.proxy(drive.base) }
-                                                if let th = e.thumb, !th.isEmpty { return URL(string: th, relativeTo: drive.base) }
-                                                return nil
-                                            }()
-                                            if let u = thumbURL {
-                                                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Image(systemName: "video.fill").font(.title2).foregroundStyle(.secondary) }
-                                                    .aspectRatio(16.0 / 9.0, contentMode: .fill).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
-                                            } else {
-                                                Image(systemName: "video.fill").font(.title2).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                                            }
-                                            Text("16:9 自摄")
-                                                .font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                                                .background(.ultraThinMaterial, in: Capsule()).padding(6)
-                                        }
-                                        Text((e.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
-                                    }
-                                    .padding(6)
-                                    .liquidGlassCard(cornerRadius: 14)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal)
-                    }
-                }
-                .padding(.bottom, 100)
-            }
-            .navigationTitle("媒体中心")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { Task { await previewRenameBeforeScrape() } } label: { Image(systemName: "wand.and.stars") }
-                    Button { showAddScope = true } label: { Image(systemName: "folder.badge.plus") }
-                    Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
+                    .padding(28)
                 }
             }
-            .sheet(isPresented: $showRenamePreview) {
-                NavigationStack {
-                    List(Array(renamePlan.prefix(80).enumerated()), id: \.offset) { _, row in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(row["is_sidecar"] as? Bool == true ? "[附属]" : "[视频]") \(row["src_name"] as? String ?? "")").font(.caption).foregroundStyle(.secondary)
-                            Text("→ \(row["new_name"] as? String ?? "")").font(.subheadline.bold()).foregroundStyle(Color.accentColor)
-                        }
-                    }
-                    .navigationTitle("规范重命名预览 (\(renamePlan.count))")
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { Button("取消") { showRenamePreview = false } }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("执行并刮削") {
-                                showRenamePreview = false
-                                Task { await applyRenameAndScrape() }
-                            }.bold()
-                        }
-                    }
-                }
-            }
-            .task { await reload() }
-            .sheet(item: $selectedEntry) { entry in
-                let siblings = entries.filter { $0.folder == entry.folder }
-                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                MobileCinemaDetailSheet(
-                    drive: drive,
-                    entry: entry,
-                    siblings: siblings,
-                    isFavorited: favorites.contains(entry.id),
-                    onToggleFavorite: { nextFav in
-                        if nextFav { favorites.insert(entry.id) } else { favorites.remove(entry.id) }
-                    },
-                    onPlay: { ep in
-                        selectedEntry = nil
-                        playingEntry = ep
-                    },
-                    onDismiss: { selectedEntry = nil }
+            .task(id: drive.siteID) {
+                await bootstrapAndLoad(
+                    safeTop: Int(geo.safeAreaInsets.top),
+                    safeBottom: Int(geo.safeAreaInsets.bottom) + 72
                 )
             }
-            .fullScreenCover(item: $playingEntry) { entry in
-                NavigationStack {
-                    VideoPlayer(player: AVPlayer(url: entry.proxy(drive.base)))
-                        .ignoresSafeArea()
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) { Button("完成") { playingEntry = nil } }
-                        }
-                }
-            }
-            .sheet(isPresented: $showAddScope) {
-                NavigationStack {
-                    Form {
-                        TextField("云盘目录（如 /Movies 或 /Anime）", text: $newPath).textInputAutocapitalization(.never)
-                        Picker("媒体类型", selection: $newKind) {
-                            Text("电影（TMDB）").tag("movie"); Text("电视剧（TMDB）").tag("tv")
-                            Text("番剧（Bangumi + TMDB）").tag("anime"); Text("自摄/个人视频（不刮削）").tag("video_personal")
-                        }
-                        Toggle("刮削后默认写回 .nfo 到网盘同目录", isOn: $newWriteback)
-                    }
-                    .navigationTitle("添加媒体目录")
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { Button("取消") { showAddScope = false } }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("保存并刮削") {
-                                let sc = MobileCenterScope(rootPath: newPath, kind: newKind, writebackNfo: newWriteback)
-                                store.scopes.append(sc); store.save(); showAddScope = false
-                                Task { await reloadAndScrape(scope: sc) }
-                            }.bold()
-                        }
-                    }
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                NavigationStack {
-                    Form {
-                        TextField("TMDB API Key（Bangumi 无需 Key）", text: $store.tmdbApiKey).textInputAutocapitalization(.never)
-                        TextField("TMDB API 地址", text: $store.tmdbApiBase).textInputAutocapitalization(.never)
-                        Toggle("默认写回 NFO 到网盘", isOn: $store.defaultWriteback)
-                    }
-                    .navigationTitle("刮削设置")
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { store.save(); showSettings = false }.bold() } }
-                }
-            }
+        }
+        .fullScreenCover(item: $playingEntry, onDismiss: { refreshNonce += 1 }) { entry in
+            DirectVideoPlayerSheet(entry: entry, drive: drive)
         }
     }
 
-    private func reload() async {
-        let roots = activeCinemaScopes.map(\.rootPath)
-        if roots.isEmpty && !showRootFallback {
-            entries = []
-            sidecarPosters = [:]
-            return
-        }
-        let res = await scanCinemaWithSidecars(drive: drive, roots: roots.isEmpty ? ["/"] : roots, videoExts: videoExts)
-        entries = res.0
-        sidecarPosters = res.1
-        await loadFavorites()
-    }
+    private func bootstrapAndLoad(safeTop: Int, safeBottom: Int) async {
+        bootFailed = false
+        hubURL = nil
+        statusMessage = "正在启动视界影院统一引擎…"
 
-    private func loadFavorites() async {
         let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/favorites?site_id=ios&kind=video") else { return }
-        var req = URLRequest(url: url)
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let arr = obj["favorites"] as? [[String: Any]] {
-            favorites = Set(arr.compactMap { $0["remote_path"] as? String })
+        for _ in 0..<20 {
+            if engine.port > 0 && !engine.token.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
-    }
+        let port = engine.port
+        let token = engine.token
+        guard port > 0, !token.isEmpty else {
+            bootFailed = true
+            statusMessage = "本机统一影院引擎尚未就绪，请稍候点击重试"
+            return
+        }
 
-    private func previewRenameBeforeScrape() async {
-        let targetScopes = activeCinemaScopes.filter { ["movie", "tv", "anime"].contains($0.kind) }
-        guard !targetScopes.isEmpty else {
-            renameStatus = "请先添加电影 / 剧集 / 番剧目录（自摄目录受保护不重命名）"
-            return
-        }
-        let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/rename/preview") else {
-            renameStatus = "本机统一 Go 后端尚未启动"
-            return
-        }
-        renameStatus = "正在分析规范命名…"
-        var combined: [[String: Any]] = []
-        for sc in targetScopes {
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 180
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-            req.httpBody = try? JSONSerialization.data(withJSONObject: [
-                "openlist_url": drive.base.absoluteString,
-                "openlist_token": drive.token,
-                "dir_path": sc.rootPath,
+        let cinemaScopes = store.scopes.filter { ["movie", "tv", "anime", "video_personal"].contains($0.kind) }
+        let scopePayloads: [[String: Any]] = cinemaScopes.map { sc in
+            [
+                "scope_id": sc.id,
+                "site_id": drive.siteID,
+                "root_path": sc.rootPath,
                 "kind": sc.kind,
-                "resolve_online": true,
-                "tmdb_api_key": store.tmdbApiKey,
-                "tmdb_api_base": store.tmdbApiBase
-            ])
-            if let (data, _) = try? await URLSession.shared.data(for: req),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let arr = obj["items"] as? [[String: Any]] {
-                combined.append(contentsOf: arr)
-            }
+                "writeback_nfo": sc.writebackNfo,
+                "label": (sc.rootPath as NSString).lastPathComponent
+            ]
         }
-        if combined.isEmpty {
-            renameStatus = "文件名已符合规范"
-        } else {
-            renamePlan = combined
-            showRenamePreview = true
-            renameStatus = ""
-        }
-    }
-
-    private func applyRenameAndScrape() async {
-        let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/rename/apply") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 180
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "site_id": "ios",
+        let body: [String: Any] = [
+            "site_id": drive.siteID,
             "openlist_url": drive.base.absoluteString,
             "openlist_token": drive.token,
-            "items": renamePlan,
-            "scrape_after": true,
-            "writeback_nfo": store.defaultWriteback,
-            "tmdb_api_key": store.tmdbApiKey,
-            "tmdb_api_base": store.tmdbApiBase
-        ])
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            renameStatus = "规范重命名 \(obj["renamed"] as? Int ?? 0) 项并刮削 \(obj["scraped"] as? Int ?? 0) 项"
+            "scopes": scopePayloads,
+            "scraper_config": [
+                "tmdb_api_key": store.tmdbApiKey,
+                "tmdb_api_base": store.tmdbApiBase,
+                "tmdb_image_base": "https://image.tmdb.org/t/p/w500",
+                "bangumi_api_base": "https://api.bgm.tv",
+                "default_writeback": store.defaultWriteback
+            ]
+        ]
+
+        if let bootURL = URL(string: "http://127.0.0.1:\(port)/v1/cinema/bootstrap"),
+           let data = try? JSONSerialization.data(withJSONObject: body) {
+            var req = URLRequest(url: bootURL)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.httpBody = data
+            _ = try? await URLSession.shared.data(for: req)
         }
-        renamePlan = []
-        await reload()
-        for sc in activeCinemaScopes where ["movie", "tv", "anime"].contains(sc.kind) {
-            await reloadAndScrape(scope: sc)
-        }
+
+        let key = SHA256.hash(data: Data(("glass-cinema:" + token).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let encodedSite = drive.siteID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? drive.siteID
+        hubURL = URL(string: "http://127.0.0.1:\(port)/v1/cinema-ui#key=\(key)&site_id=\(encodedSite)&platform=ios&safe_top=\(safeTop)&safe_bottom=\(safeBottom)")
     }
 
-    private func reloadAndScrape(scope: MobileCenterScope) async {
-        await reload()
-        for e in entries where e.id.hasPrefix(scope.rootPath) {
-            await store.scrapeBangumiOrTmdb(entry: e, kind: scope.kind, writeback: scope.writebackNfo, drive: drive)
+    private func handleCinemaBridgeMessage(_ payload: [String: Any]) {
+        guard let msgType = payload["type"] as? String else { return }
+        if msgType == "play" {
+            guard let remotePath = payload["remote_path"] as? String, !remotePath.isEmpty else { return }
+            let dir = (remotePath as NSString).deletingLastPathComponent
+            let name = (payload["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? (remotePath as NSString).lastPathComponent
+            let sign = payload["sign"] as? String ?? ""
+            let size = (payload["size"] as? NSNumber)?.int64Value ?? 0
+            playingEntry = Entry(
+                name: name,
+                is_dir: false,
+                size: size,
+                modified: nil,
+                sign: sign,
+                thumb: nil,
+                raw_url: nil,
+                folder: dir.isEmpty ? "/" : dir,
+                provider: nil
+            )
+        } else if msgType == "scraper_saved", let cfg = payload["config"] as? [String: Any] {
+            if let k = cfg["tmdb_api_key"] as? String { store.tmdbApiKey = k }
+            if let b = cfg["tmdb_api_base"] as? String, !b.isEmpty { store.tmdbApiBase = b }
+            if let wb = cfg["default_writeback"] as? Bool { store.defaultWriteback = wb }
+            store.save()
         }
     }
 }
 
-private struct MobileCinemaDetailSheet: View {
-    let drive: Drive
-    let entry: Entry
-    let siblings: [Entry]
-    let isFavorited: Bool
-    let onToggleFavorite: (Bool) -> Void
-    let onPlay: (Entry) -> Void
-    let onDismiss: () -> Void
+private struct IOSCinemaHubWebView: UIViewRepresentable {
+    let address: URL
+    let refreshNonce: Int
+    let onMessage: @MainActor ([String: Any]) -> Void
 
-    @ObservedObject private var store = MobileCentersStore.shared
-    @State private var favState = false
-    @State private var statusText = ""
-    @State private var subs: [[String: Any]] = []
-    @State private var danmu: [[String: Any]] = []
-    @State private var introSec = "0"
-    @State private var outroSec = "0"
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        var loadedURL: URL?
+        var lastRefreshNonce: Int = 0
+        var onMessage: @MainActor ([String: Any]) -> Void
 
-    var body: some View {
-        let enr = store.enrichments[entry.id]
-        let badges = store.extractMediaBadges(entry.name)
-        let title = enr?.title ?? store.cleanTitle(entry.name)
-        NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(title).font(.title3.bold())
-                            Spacer()
-                            Button {
-                                favState.toggle()
-                                onToggleFavorite(favState)
-                                Task { await pushFav(favState) }
-                            } label: {
-                                Image(systemName: favState ? "heart.fill" : "heart").foregroundStyle(favState ? .pink : .secondary)
-                            }
-                        }
-                        if !badges.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(badges, id: \.self) { p in
-                                        Text(p).font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 3)
-                                            .background(Color.accentColor.opacity(0.18), in: Capsule())
-                                    }
-                                }
-                            }
-                        }
-                        if let ov = enr?.overview, !ov.isEmpty { Text(ov).font(.subheadline).foregroundStyle(.secondary) }
-                        Button { onPlay(entry) } label: {
-                            Label("立即播放", systemImage: "play.fill").frame(maxWidth: .infinity)
-                        }.buttonStyle(.borderedProminent)
-                    }
-                }
+        init(onMessage: @escaping @MainActor ([String: Any]) -> Void) {
+            self.onMessage = onMessage
+        }
 
-                Section("NeoPlayer 字幕 / 弹幕 / 跳过") {
-                    Button { Task { await searchSubs(title) } } label: { Label("Wyzie 在线搜字幕存云盘", systemImage: "captions.bubble") }
-                    Button { Task { await searchDanmu(title) } } label: { Label("弹弹play 弹幕匹配", systemImage: "text.bubble") }
-                    HStack {
-                        Text("片头(s)").font(.caption)
-                        TextField("0", text: $introSec).keyboardType(.numberPad).frame(width: 54)
-                        Text("片尾(s)").font(.caption)
-                        TextField("0", text: $outroSec).keyboardType(.numberPad).frame(width: 54)
-                        Spacer()
-                        Button("保存") { Task { await saveSkip() } }.buttonStyle(.bordered)
-                    }
-                    if !statusText.isEmpty { Text(statusText).font(.caption).foregroundStyle(Color.accentColor) }
-                }
-
-                if !subs.isEmpty {
-                    Section("中文字幕（点选写入云盘同目录）") {
-                        ForEach(Array(subs.prefix(10).enumerated()), id: \.offset) { _, row in
-                            let fmt = (row["format"] as? String ?? "srt").uppercased()
-                            let disp = (row["display"] as? String ?? "").isEmpty ? (row["file_name"] as? String ?? "字幕") : (row["display"] as? String ?? "字幕")
-                            Button { Task { await downloadSub(row) } } label: {
-                                Label("[\(fmt)] \(disp)", systemImage: "icloud.and.arrow.down").font(.caption)
-                            }
-                        }
-                    }
-                }
-
-                if !danmu.isEmpty {
-                    Section("弹弹play 匹配集数") {
-                        ForEach(Array(danmu.prefix(10).enumerated()), id: \.offset) { _, row in
-                            let anime = row["anime_title"] as? String ?? ""
-                            let ep = row["episode_title"] as? String ?? ""
-                            Text("\(anime) · \(ep)").font(.caption)
-                        }
-                    }
-                }
-
-                if siblings.count > 1 {
-                    Section("同目录选集（共 \(siblings.count) 集）") {
-                        ForEach(siblings, id: \.id) { ep in
-                            Button { onPlay(ep) } label: {
-                                HStack {
-                                    Image(systemName: ep.id == entry.id ? "play.circle.fill" : "play.circle")
-                                    Text(ep.name).lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-                }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "cinemaBridge" else { return }
+            if let dict = message.body as? [String: Any] {
+                onMessage(dict)
+            } else if let str = message.body as? String,
+                      let data = str.data(using: .utf8),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                onMessage(dict)
             }
-            .navigationTitle("影片详情")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { onDismiss() } } }
-            .onAppear { favState = isFavorited }
-            .task { await loadSkip() }
         }
     }
 
-    private func pushFav(_ fav: Bool) async {
-        let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/favorites") else { return }
-        var req = URLRequest(url: url); req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["site_id": "ios", "remote_path": entry.id, "kind": "video", "deleted": !fav])
-        _ = try? await URLSession.shared.data(for: req)
+    func makeCoordinator() -> Coordinator { Coordinator(onMessage: onMessage) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.userContentController.add(context.coordinator, name: "cinemaBridge")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        let bg = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
+        wv.isOpaque = false
+        wv.backgroundColor = bg
+        wv.scrollView.backgroundColor = bg
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        context.coordinator.loadedURL = address
+        wv.load(URLRequest(url: address))
+        return wv
     }
 
-    private func searchSubs(_ title: String) async {
-        let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/subtitles/search?query=\(q)&lang=zh") else { statusText = "引擎未就绪"; return }
-        statusText = "正在搜索中文字幕…"
-        var req = URLRequest(url: url)
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let arr = obj["subtitles"] as? [[String: Any]] {
-            subs = arr
-            statusText = arr.isEmpty ? "未找到在线字幕" : "找到 \(arr.count) 条字幕"
-        } else { statusText = "字幕搜索失败" }
-    }
-
-    private func downloadSub(_ row: [String: Any]) async {
-        let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/subtitles/download-to-cloud") else { return }
-        statusText = "正在写入云盘…"
-        var req = URLRequest(url: url); req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "subtitle_url": row["url"] as? String ?? "",
-            "video_remote_path": entry.id,
-            "lang": row["language"] as? String ?? "zh",
-            "format": row["format"] as? String ?? "srt",
-            "openlist_url": drive.base.absoluteString,
-            "openlist_token": drive.token
-        ])
-        if let (data, resp) = try? await URLSession.shared.data(for: req),
-           (resp as? HTTPURLResponse)?.statusCode == 200,
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            statusText = "✅ 已保存到云盘：\(obj["saved_path"] as? String ?? "")"
-        } else { statusText = "写入云盘失败" }
-    }
-
-    private func searchDanmu(_ title: String) async {
-        let engine = MobileGlassEngineClient.shared
-        guard engine.port > 0, let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/danmaku/search?anime=\(q)") else { statusText = "引擎未就绪"; return }
-        statusText = "正在检索弹弹play…"
-        var req = URLRequest(url: url)
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let arr = obj["episodes"] as? [[String: Any]] {
-            danmu = arr
-            statusText = arr.isEmpty ? "未找到弹幕匹配" : "匹配到 \(arr.count) 条剧集"
-        } else { statusText = "弹幕检索失败" }
-    }
-
-    private func loadSkip() async {
-        let engine = MobileGlassEngineClient.shared
-        let folder = entry.folder.isEmpty ? "/" : entry.folder
-        guard engine.port > 0, let q = folder.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/skip-config?scope_key=\(q)") else { return }
-        var req = URLRequest(url: url)
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let cfg = obj["config"] as? [String: Any] {
-            introSec = "\(cfg["intro_sec"] as? Int ?? 0)"
-            outroSec = "\(cfg["outro_sec"] as? Int ?? 0)"
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.onMessage = onMessage
+        if context.coordinator.loadedURL != address {
+            context.coordinator.loadedURL = address
+            uiView.load(URLRequest(url: address))
+        } else if context.coordinator.lastRefreshNonce != refreshNonce {
+            context.coordinator.lastRefreshNonce = refreshNonce
+            uiView.evaluateJavaScript("window.__glassCinemaRefresh && window.__glassCinemaRefresh()", completionHandler: nil)
         }
     }
 
-    private func saveSkip() async {
-        let engine = MobileGlassEngineClient.shared
-        let folder = entry.folder.isEmpty ? "/" : entry.folder
-        guard engine.port > 0, let url = URL(string: "http://127.0.0.1:\(engine.port)/v1/cinema/skip-config") else { return }
-        var req = URLRequest(url: url); req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !engine.token.isEmpty { req.setValue("Bearer \(engine.token)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["scope_key": folder, "intro_sec": Int(introSec) ?? 0, "outro_sec": Int(outroSec) ?? 0])
-        if let (_, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 {
-            statusText = "已保存片头 \(introSec)s / 片尾 \(outroSec)s 跳过配置"
-        }
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "cinemaBridge")
     }
 }
 

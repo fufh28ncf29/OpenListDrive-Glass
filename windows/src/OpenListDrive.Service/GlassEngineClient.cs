@@ -568,6 +568,37 @@ public sealed class GlassEngineClient : IDisposable
         catch { return null; }
     }
 
+    public async Task<bool> BootstrapCinemaAsync(object payload, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/cinema/bootstrap", payload);
+            using var resp = await _longHttp.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    public async Task PostVideoProgressAsync(string siteId, string remotePath, double positionSec, double durationSec, CancellationToken ct = default)
+    {
+        if (!IsRunning) return;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/progress", new
+            {
+                site_id = siteId,
+                remote_path = remotePath,
+                kind = "video",
+                position_sec = positionSec,
+                duration_sec = durationSec,
+                updated_at = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            });
+            using var _ = await _http.SendAsync(req, ct);
+        }
+        catch { }
+    }
+
     public async Task<bool> ImportConfigBundleJsonAsync(string jsonBody, CancellationToken ct = default)
     {
         if (!await EnsureStartedAsync(ct)) return false;

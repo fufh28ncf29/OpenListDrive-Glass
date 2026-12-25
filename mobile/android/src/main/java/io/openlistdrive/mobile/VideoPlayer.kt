@@ -90,6 +90,13 @@ internal object NeoProgressStore {
             .put("durMs", durMs)
             .put("updatedAt", System.currentTimeMillis())
         prefs.edit().putString("${siteId}|${remotePath}", obj.toString()).apply()
+        val posSec = posMs / 1000.0
+        val durSec = durMs / 1000.0
+        if (posSec > 3.0) {
+            Thread {
+                runCatching { AndroidGlassEngineClient.postVideoProgress(siteId, remotePath, posSec, durSec) }
+            }.start()
+        }
     }
 
     fun load(ctx: Context, siteId: String, remotePath: String): VideoProgressRecord? {

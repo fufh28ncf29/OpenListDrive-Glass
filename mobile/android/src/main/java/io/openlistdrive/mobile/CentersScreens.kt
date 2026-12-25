@@ -890,132 +890,158 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
     }
 }
 
-// MARK: - 3. Android Books & Comics Center (Explicit Scopes + Native Immersive PDF + Foliate-js + Legado Book Sources)
+// MARK: - 3. Android Unified Legado-iOS Books Hub + Native PdfRenderer & Foliate-js Immersive Reader
+
+private class AndroidBooksJsBridge(
+    private val onOpenCloudBook: (entry: Entry) -> Unit,
+    private val onOpenSources: () -> Unit,
+    private val onScopeDeleted: (rootPath: String) -> Unit
+) {
+    @JavascriptInterface
+    fun postMessage(rawJson: String) {
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val main = Handler(Looper.getMainLooper())
+            when (obj.optString("type")) {
+                "open_cloud_book" -> {
+                    val path = obj.optString("remote_path").trim()
+                    if (path.isNotEmpty()) {
+                        val sign = obj.optString("sign")
+                        val size = obj.optLong("size", 0L)
+                        val entry = Entry(path = path, dir = false, size = size, sign = sign, modified = "", thumb = "")
+                        main.post { onOpenCloudBook(entry) }
+                    }
+                }
+                "open_sources" -> main.post { onOpenSources() }
+                "scope_deleted" -> {
+                    val rp = obj.optString("root_path").trim()
+                    if (rp.isNotEmpty()) main.post { onScopeDeleted(rp) }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun AndroidBooksScreen(drive: Drive) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
     val scopeKey = "scopes_${drive.siteId}"
-    var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
-    var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
-    var showFolderPicker by remember { mutableStateOf(false) }
-    var books by remember { mutableStateOf<List<Entry>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
+    val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val themeStr = if (darkTheme) "dark" else "light"
 
-    LaunchedEffect(drive.siteId, scopes, browseRootTemp) {
-        val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
-        if (roots.isEmpty()) {
-            books = emptyList()
+    var hubUrl by remember(drive.siteId) { mutableStateOf<String?>(null) }
+    var bootFailed by remember(drive.siteId) { mutableStateOf(false) }
+    var statusMessage by remember(drive.siteId) { mutableStateOf("正在启动 Legado 统一图书中心…") }
+    var retryTick by remember(drive.siteId) { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                webViewRef?.evaluateJavascript("window.__glassBooksRefresh && window.__glassBooksRefresh()", null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(drive.siteId, retryTick) {
+        bootFailed = false
+        hubUrl = null
+        statusMessage = "正在启动 Legado 统一图书中心…"
+
+        val engine = AndroidGlassEngineClient
+        var tries = 0
+        while ((engine.port <= 0 || engine.token.isBlank()) && tries < 24) {
+            delay(150)
+            tries++
+        }
+        if (engine.port <= 0 || engine.token.isBlank()) {
+            bootFailed = true
+            statusMessage = "本机统一引擎尚未就绪，请点击重试"
             return@LaunchedEffect
         }
-        loading = true
-        val all = scanEntriesByExts(drive, roots, BOOK_EXTS)
-        books = all.filter { it.suffix == "pdf" || BookCatalogRules.isBookFile(it.name) }
-        loading = false
+
+        withContext(Dispatchers.IO) {
+            val existing = loadScopes(prefs, scopeKey)
+            val scopeArr = JSONArray()
+            existing.forEach { sc ->
+                scopeArr.put(
+                    JSONObject()
+                        .put("site_id", drive.siteId)
+                        .put("root_path", sc.rootPath)
+                        .put("kind", "books")
+                        .put("label", sc.rootPath.substringAfterLast('/').ifEmpty { "云端书库" })
+                )
+            }
+            val payload = JSONObject()
+                .put("site_id", drive.siteId)
+                .put("openlist_url", drive.base)
+                .put("openlist_token", drive.token)
+                .put("scopes", scopeArr)
+            engine.bootstrapBooks(payload.toString())
+        }
+
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(("glass-books:" + engine.token).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val encodedSite = URLEncoder.encode(drive.siteId, "UTF-8")
+        hubUrl = "http://127.0.0.1:${engine.port}/v1/books-ui#key=$key&site_id=$encodedSite&platform=android&safe_bottom=12&theme=$themeStr"
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("图书中心 (${books.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("全屏沉浸阅读 · 原生 PDF 引擎 + foliate-js + Legado 书源", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            FilledTonalButton(onClick = { PlaybackActivity.bookSources(ctx, drive) }) { Text("在线书源") }
-            IconButton(onClick = { showFolderPicker = true }) { Icon(Icons.Default.CreateNewFolder, "添加图书目录") }
-        }
+    LaunchedEffect(themeStr) {
+        webViewRef?.evaluateJavascript("window.__glassBooksSetTheme && window.__glassBooksSetTheme('$themeStr')", null)
+    }
 
-        if (scopes.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                scopes.forEach { sc ->
-                    InputChip(
-                        selected = true,
-                        onClick = {},
-                        label = { Text(sc.rootPath.substringAfterLast('/').ifEmpty { "/" }) },
-                        trailingIcon = {
-                            Icon(Icons.Default.Close, "移除", modifier = Modifier.size(16.dp).clickable {
-                                scopes = scopes.filterNot { it == sc }
-                                saveScopes(prefs, scopeKey, scopes)
-                            })
-                        }
-                    )
+    Box(Modifier.fillMaxSize().background(if (darkTheme) Color(0xFF0C0D10) else Color.White)) {
+        val url = hubUrl
+        if (url != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                factory = { context ->
+                    WebView(context).apply {
+                        setBackgroundColor(android.graphics.Color.parseColor(if (darkTheme) "#0C0D10" else "#FFFFFF"))
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = WebViewClient()
+                        addJavascriptInterface(
+                            AndroidBooksJsBridge(
+                                onOpenCloudBook = { entry -> PlaybackActivity.book(ctx, drive, entry) },
+                                onOpenSources = { PlaybackActivity.bookSources(ctx, drive) },
+                                onScopeDeleted = { rp ->
+                                    val next = loadScopes(prefs, scopeKey).filterNot { it.rootPath.equals(rp, ignoreCase = true) }
+                                    saveScopes(prefs, scopeKey, next)
+                                }
+                            ),
+                            "AndroidBooksBridge"
+                        )
+                        loadUrl(url)
+                        webViewRef = this
+                    }
+                },
+                update = { wv ->
+                    if (wv.url != url) wv.loadUrl(url)
                 }
-            }
-        }
-
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-        if (scopes.isEmpty() && !browseRootTemp) {
-            EmptyScopesCard(
-                icon = Icons.Default.MenuBook,
-                title = "请添加电子书 / PDF 目录",
-                subtitle = "已停止默认扫全盘。支持原生高清 PDF 沉浸阅读、EPUB / MOBI / TXT / CBZ 漫画，以及右上角 Legado 在线书源。",
-                onAddFolder = { showFolderPicker = true },
-                onBrowseRootTemp = { browseRootTemp = true }
             )
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 116.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 96.dp),
-                modifier = Modifier.weight(1f)
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(books, key = { it.path }) { book ->
-                    val ext = book.suffix.uppercase()
-                    val pct = (prefs.getFloat("frac_${book.path}", 0f) * 100f).toInt()
-                    ElevatedCard(
-                        onClick = { PlaybackActivity.book(ctx, drive, book) },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column {
-                            Box(
-                                Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                    .background(
-                                        if (ext == "PDF") Brush.linearGradient(listOf(Color(0xFF7B1F2E), Color(0xFF3E1929)))
-                                        else Brush.linearGradient(listOf(Color(0xFF1F4B8E), Color(0xFF3A2D6E)))
-                                    )
-                                    .padding(10.dp)
-                            ) {
-                                Surface(color = Color.Black.copy(alpha = 0.45f), shape = RoundedCornerShape(6.dp)) {
-                                    Text(ext, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                }
-                                Text(
-                                    book.name.substringBeforeLast('.'),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.align(Alignment.BottomStart)
-                                )
-                            }
-                            Text(
-                                if (pct > 0) "已读 $pct%" else formatBytes(book.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(8.dp)
-                            )
-                        }
-                    }
+                if (!bootFailed) {
+                    CircularProgressIndicator()
+                } else {
+                    Icon(Icons.Default.MenuBook, null, modifier = Modifier.size(44.dp))
+                }
+                Text(statusMessage, style = MaterialTheme.typography.bodyMedium)
+                if (bootFailed) {
+                    Button(onClick = { retryTick++ }) { Text("重新连接图书中心") }
                 }
             }
         }
-    }
-
-    if (showFolderPicker) {
-        FolderPickerDialog(
-            drive = drive,
-            title = "选择要加入图书中心的目录",
-            onDismiss = { showFolderPicker = false },
-            onSelect = { path ->
-                val next = scopes.filterNot { it.rootPath == path } + AndroidCenterScope(path, "books")
-                scopes = next
-                saveScopes(prefs, scopeKey, next)
-                browseRootTemp = false
-                showFolderPicker = false
-            }
-        )
     }
 }

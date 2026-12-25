@@ -412,6 +412,27 @@ internal object AndroidGlassEngineClient {
         }.getOrDefault(false)
     }
 
+    fun bootstrapBooks(payloadJson: String): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = payloadJson.toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/books/bootstrap").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    fun postBookProgress(siteId: String, remotePath: String, fraction: Double, cfi: String): Boolean {
+        if (port <= 0) return false
+        return runCatching {
+            val body = JSONObject()
+                .put("site_id", siteId)
+                .put("remote_path", remotePath)
+                .put("fraction", fraction.coerceIn(0.0, 1.0))
+                .put("cfi", cfi)
+                .toString().toRequestBody(jsonType)
+            http.newCall(reqBuilder("/v1/books/progress").post(body).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     fun postVideoProgress(siteId: String, remotePath: String, posSec: Double, durSec: Double): Boolean {
         if (port <= 0) return false
         return runCatching {

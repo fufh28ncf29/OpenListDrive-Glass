@@ -22,12 +22,36 @@ import (
 //go:embed books.html
 var bookPage []byte
 
-func (s *Server) authorizedBooks(path, token string) bool {
-	if path != "/v1/book-library" && path != "/v1/book-fetch" {
+func (s *Server) booksKey() string {
+	hash := sha256.Sum256([]byte("glass-books:" + s.Token))
+	return hex.EncodeToString(hash[:])
+}
+
+func (s *Server) authorizedBooks(reqPath, token string) bool {
+	if reqPath != "/v1/book-library" &&
+		reqPath != "/v1/book-fetch" &&
+		!strings.HasPrefix(reqPath, "/v1/books/") &&
+		reqPath != "/v1/scopes" &&
+		reqPath != "/v1/favorites" &&
+		reqPath != "/v1/progress" {
 		return false
 	}
-	hash := sha256.Sum256([]byte("glass-books:" + s.Token))
-	return subtle.ConstantTimeCompare([]byte(token), []byte(hex.EncodeToString(hash[:]))) == 1
+	return subtle.ConstantTimeCompare([]byte(token), []byte(s.booksKey())) == 1
+}
+
+func (s *Server) booksAssetAuthorized(r *http.Request) bool {
+	if s.Token == "" {
+		return true
+	}
+	k := strings.TrimSpace(r.URL.Query().Get("k"))
+	if k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(s.booksKey())) == 1 {
+		return true
+	}
+	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if got == s.Token || subtle.ConstantTimeCompare([]byte(got), []byte(s.booksKey())) == 1 {
+		return true
+	}
+	return false
 }
 
 // Validate every dial, including redirects. Never pass credentials, cookies or
@@ -130,7 +154,7 @@ func (s *Server) registerBooks() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
 		_, _ = w.Write(bookPage)
 	})
 	s.mux.HandleFunc("/v1/book-library", func(w http.ResponseWriter, r *http.Request) {

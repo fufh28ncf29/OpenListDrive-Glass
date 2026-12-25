@@ -133,7 +133,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			}
 			s.logDiag(lvl, "HTTP", r.Method+" "+r.URL.Path+" status="+strconv.Itoa(cw.status)+" ms="+strconv.FormatInt(time.Since(start).Milliseconds(), 10))
 		}()
-		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" || r.URL.Path == "/v1/music-ui" || r.URL.Path == "/v1/music/cover" {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/books-ui" || r.URL.Path == "/v1/books/cover" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" || r.URL.Path == "/v1/music-ui" || r.URL.Path == "/v1/music/cover" {
 			next.ServeHTTP(cw, r)
 			return
 		}
@@ -164,6 +164,7 @@ func parsePageParams(r *http.Request) (cursor string, limit int) {
 
 func (s *Server) registerRoutes() {
 	s.registerBooks()
+	s.registerBooksHub()
 	s.registerPhotos()
 	s.registerPhotosHub()
 	s.registerMusicHub()

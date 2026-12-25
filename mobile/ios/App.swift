@@ -376,7 +376,7 @@ private struct RootShellView: View {
         case .music:
             MobileMusicCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
         case .books:
-            MobileBooksCenterView(drive: drive)
+            MobileBooksCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
         case .devices:
             MobileNasDevicesView(session: session)
         case .settings:

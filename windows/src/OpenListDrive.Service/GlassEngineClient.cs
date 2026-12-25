@@ -622,6 +622,39 @@ public sealed class GlassEngineClient : IDisposable
         }
     }
 
+    public async Task<bool> BootstrapBooksAsync(object payload, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct).ConfigureAwait(false)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/books/bootstrap", payload);
+            using var resp = await _longHttp.SendAsync(req, ct).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Warn("GlassEngine", $"BootstrapBooksAsync failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public async Task PostBookProgressAsync(string siteId, string remotePath, double fraction, string cfi, CancellationToken ct = default)
+    {
+        if (!IsRunning) return;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/books/progress", new
+            {
+                site_id = siteId,
+                remote_path = remotePath,
+                fraction,
+                cfi
+            });
+            using var _ = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
     public async Task PostVideoProgressAsync(string siteId, string remotePath, double positionSec, double durationSec, CancellationToken ct = default)
     {
         if (!IsRunning) return;

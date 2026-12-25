@@ -53,6 +53,7 @@ final class MacCentersStore {
     var statusText: String = ""
 
     // Global full-window immersive book reader state (rendered above NavigationSplitView in MainWindowView!)
+    var activeBookSiteID: String = ""
     var activeBookItem: RemoteFileItem?
     var activeBookLocalURL: URL?
     var activeBookPdfData: Data?
@@ -1046,27 +1047,16 @@ private struct NativeMacPDFView: NSViewRepresentable {
 }
 
 struct MacBooksCenterView: View {
-    @State private var showSources = false
     @Bindable var coordinator: AppCoordinator
     private let store = MacCentersStore.shared
-    @State private var books: [RemoteFileItem] = []
-    @State private var search = ""
-    @State private var showAllIndexed = false
-    @State private var showAddScope = false
-    @State private var newBookPath = "/Books"
-    @State private var isIndexing = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var hubURL: URL?
+    @State private var statusMessage = "正在启动 Legado 统一图书中心…"
+    @State private var bootFailed = false
     @State private var isLoadingBook = false
     @State private var loadingStatus = ""
-    private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr"]
-
-    private var siteIDStr: String { coordinator.selectedSite?.id.uuidString ?? "" }
-    private var bookScopes: [MacLibraryScope] {
-        store.scopes.filter { $0.siteID == siteIDStr && $0.kind == "books" }
-    }
-
-    private var filtered: [RemoteFileItem] {
-        search.isEmpty ? books : books.filter { $0.name.localizedCaseInsensitiveContains(search) }
-    }
+    @State private var refreshNonce = 0
 
     private var bundledReaderDir: URL? {
         if let res = Bundle.main.resourceURL?.appendingPathComponent("BookReader"),
@@ -1077,151 +1067,175 @@ struct MacBooksCenterView: View {
     }
 
     var body: some View {
-        shelfScrollView
-        .task {
-            await loadBooks()
-        }
-        .sheet(isPresented: $showAddScope) {
-            VStack(spacing: 14) {
-                Text("添加图书目录").font(.headline)
-                Text("仅索引并展示所选书库目录，不会扫描整个网盘。").font(.caption).foregroundStyle(.secondary)
-                TextField("云盘图书目录（如 /Books 或 /电子书）", text: $newBookPath).textFieldStyle(.roundedBorder)
-                HStack {
-                    Spacer()
-                    Button("取消") { showAddScope = false }
-                    Button("添加并索引") {
-                        let clean = newBookPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let path = clean.isEmpty ? "/" : (clean.hasPrefix("/") ? clean : "/" + clean)
-                        let sc = MacLibraryScope(siteID: siteIDStr, rootPath: path, kind: "books", writebackNfo: false)
-                        store.scopes.append(sc); store.save(); store.syncScopeToEngine(sc); showAddScope = false
-                        Task {
-                            isIndexing = true
-                            if let site = coordinator.selectedSite, let client = coordinator.client(for: site.id), let db = coordinator.database {
-                                await store.ensureScopeIndexed(siteID: site.id, client: client, db: db, rootPath: path)
-                            }
-                            isIndexing = false
-                            await loadBooks()
-                        }
-                    }.buttonStyle(.borderedProminent)
-                }
-            }.padding(20).frame(width: 440)
-        }
-    }
+        ZStack {
+            Color(nsColor: colorScheme == .dark
+                ? NSColor(red: 0.047, green: 0.051, blue: 0.063, alpha: 1)
+                : NSColor.white)
+                .ignoresSafeArea()
 
-    @ViewBuilder
-    private var shelfScrollView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Image(systemName: "books.vertical.fill").font(.title2).foregroundStyle(Color.accentColor)
-                    Text("图书与漫画中心").font(.title2.weight(.bold))
-                    Text("\(filtered.count) 本").font(.caption).padding(.horizontal, 10).padding(.vertical, 4).liquidGlassCapsule(interactive: false)
-                    if isLoadingBook || isIndexing {
-                        ProgressView().controlSize(.small)
-                        if !loadingStatus.isEmpty { Text(loadingStatus).font(.caption).foregroundStyle(.secondary) }
+            if let hubURL {
+                MacBooksHubWebView(
+                    address: hubURL,
+                    theme: colorScheme == .dark ? "dark" : "light",
+                    refreshNonce: refreshNonce,
+                    onMessage: { payload in handleBooksBridgeMessage(payload) }
+                )
+            } else {
+                VStack(spacing: 14) {
+                    if !bootFailed {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "books.vertical")
+                            .font(.system(size: 38))
+                            .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Toggle("全盘索引", isOn: $showAllIndexed)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .onChange(of: showAllIndexed) { _, _ in Task { await loadBooks() } }
-                    Button("+ 添加书库目录") { showAddScope = true }.buttonStyle(.borderedProminent)
-                    Button("在线书源") { showSources = true }
-                        .sheet(isPresented: $showSources) {
-                            VStack {
-                                HStack { Spacer(); Button("完成") { showSources = false } }.padding()
-                                SourceLibraryView()
-                            }.frame(minWidth: 660, minHeight: 520)
+                    Text(statusMessage)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if bootFailed {
+                        Button("重新连接图书中心") {
+                            Task { await bootstrapAndLoad() }
                         }
-                    TextField("搜索书名…", text: $search).textFieldStyle(.roundedBorder).frame(width: 180)
-                }
-                Text("统一 Readest / Legado 跨端阅读引擎（覆盖/平移/仿真卷曲动画 + 本地磁盘秒开缓存）· 原生 PDFKit · 默认不扫全盘")
-                    .font(.caption).foregroundStyle(.secondary)
-
-                if !bookScopes.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(bookScopes) { sc in
-                                HStack(spacing: 5) {
-                                    Image(systemName: "folder.fill").font(.caption2).foregroundStyle(Color.accentColor)
-                                    Text(sc.rootPath).font(.caption).lineLimit(1)
-                                    Button {
-                                        store.scopes.removeAll { $0.id == sc.id }
-                                        store.save()
-                                        store.syncScopeToEngine(sc, deleted: true)
-                                        Task { await loadBooks() }
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill").font(.caption2).foregroundStyle(.secondary)
-                                    }.buttonStyle(.plain)
-                                }
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(.ultraThinMaterial, in: Capsule())
-                            }
-                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 }
-
-                if bookScopes.isEmpty && !showAllIndexed {
-                    VStack(spacing: 12) {
-                        Image(systemName: "books.vertical").font(.system(size: 40)).foregroundStyle(.secondary)
-                        Text("尚未添加图书目录").font(.headline)
-                        Text("已停止默认扫描全盘，避免打开时卡顿。请先添加你的电子书 / PDF 目录，或开启右上角「全盘索引」。")
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button("+ 添加图书目录") { showAddScope = true }.buttonStyle(.borderedProminent)
-                            Button("临时显示全盘已索引图书") { showAllIndexed = true; Task { await loadBooks() } }
-                        }
-                    }
-                    .frame(maxWidth: .infinity).padding(40)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 156, maximum: 190), spacing: 14)], spacing: 14) {
-                        ForEach(filtered) { item in
-                            bookCard(item)
-                        }
-                    }
-                }
-            }.padding(20).padding(.bottom, 86)
-        }
-    }
-
-    private func bookCard(_ item: RemoteFileItem) -> some View {
-        let ext = (item.name as NSString).pathExtension.uppercased()
-        let pct = Int((store.bookProgress[item.path] ?? 0) * 100)
-        return Button { openBook(item) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(LinearGradient(colors: ext == "PDF" ? [Color.red.opacity(0.65), Color.purple.opacity(0.55)] : [Color.accentColor.opacity(0.65), Color.indigo.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(height: 180)
-                    .overlay(VStack(alignment: .leading, spacing: 6) {
-                        Text(ext).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.black.opacity(0.35), in: Capsule()).foregroundStyle(.white)
-                        Spacer()
-                        Text((item.name as NSString).deletingPathExtension).font(.callout.weight(.bold)).foregroundStyle(.white).lineLimit(3)
-                    }.padding(12), alignment: .leading)
-                Text((item.name as NSString).deletingPathExtension).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(pct > 0 ? "已读 \(pct)% · \(Formatters.byteCount(item.size))" : Formatters.byteCount(item.size)).font(.caption2).foregroundStyle(.secondary)
+                .padding(28)
             }
-            .padding(8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }.buttonStyle(.plain)
+
+            if isLoadingBook {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(loadingStatus.isEmpty ? "正在准备沉浸阅读器…" : loadingStatus)
+                        .font(.callout.weight(.semibold))
+                }
+                .padding(24)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+        .task(id: coordinator.selectedSiteID) {
+            await bootstrapAndLoad()
+        }
+        .onChange(of: store.isImmersiveBookOpen) { _, open in
+            if !open { refreshNonce += 1 }
+        }
     }
 
-    private func loadBooks() async {
-        guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-        let scopes = bookScopes
-        if scopes.isEmpty && !showAllIndexed {
-            books = []
+    private func bootstrapAndLoad() async {
+        bootFailed = false
+        hubURL = nil
+        statusMessage = "正在启动 Legado 统一图书中心…"
+
+        guard let site = coordinator.selectedSite,
+              let client = coordinator.client(for: site.id) else {
+            bootFailed = true
+            statusMessage = "请先在左侧连接一个 OpenList 站点"
             return
         }
-        let roots = showAllIndexed ? ["/"] : scopes.map(\.rootPath)
-        var collected: [RemoteFileItem] = []
-        var seen = Set<String>()
-        for root in roots {
-            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: root, extensions: bookExts) {
-                for h in hits where seen.insert(h.path).inserted { collected.append(h) }
+
+        let engine = GlassEngineClient.shared
+        var port = await engine.port
+        var token = await engine.token
+        if port <= 0 {
+            let root = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory)
+                .appendingPathComponent("OpenListDriveGlass", isDirectory: true)
+            _ = await engine.ensureStarted(dataDirectory: root)
+            for _ in 0..<15 {
+                port = await engine.port
+                token = await engine.token
+                if port > 0 && !token.isEmpty { break }
+                try? await Task.sleep(nanoseconds: 200_000_000)
             }
         }
-        books = collected.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        guard port > 0, !token.isEmpty else {
+            bootFailed = true
+            statusMessage = "未能启动本机统一引擎（glass-engine），请点击重试"
+            return
+        }
+
+        let siteIDStr = site.id.uuidString
+        let olToken = await client.currentToken() ?? ""
+        let bookScopes = store.scopes.filter { $0.siteID == siteIDStr && $0.kind == "books" }
+
+        let scopePayloads: [[String: Any]] = bookScopes.map { sc in
+            [
+                "scope_id": sc.id,
+                "site_id": siteIDStr,
+                "root_path": sc.rootPath,
+                "kind": "books",
+                "label": (sc.rootPath as NSString).lastPathComponent
+            ]
+        }
+
+        var indexedFiles: [[String: Any]] = []
+        if let db = coordinator.database, !bookScopes.isEmpty {
+            let exts: Set<String> = ["epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr", "jpg", "jpeg", "png", "webp"]
+            var seen = Set<String>()
+            for sc in bookScopes {
+                if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: sc.rootPath, extensions: exts) {
+                    for h in hits where seen.insert(h.path).inserted {
+                        indexedFiles.append([
+                            "site_id": siteIDStr,
+                            "dir_path": h.parentPath,
+                            "remote_path": h.path,
+                            "name": h.name,
+                            "is_dir": h.isDir,
+                            "size": h.size,
+                            "modified": h.modified?.timeIntervalSince1970 ?? 0,
+                            "sign": h.sign,
+                            "thumb": h.thumb,
+                            "file_type": h.fileType,
+                            "provider": h.provider ?? "",
+                            "can_write": h.canWrite
+                        ])
+                    }
+                }
+            }
+        }
+
+        let body: [String: Any] = [
+            "site_id": siteIDStr,
+            "openlist_url": client.baseURL.absoluteString,
+            "openlist_token": olToken,
+            "scopes": scopePayloads,
+            "files": indexedFiles
+        ]
+
+        if let bootURL = URL(string: "http://127.0.0.1:\(port)/v1/books/bootstrap"),
+           let data = try? JSONSerialization.data(withJSONObject: body) {
+            var req = URLRequest(url: bootURL)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 30
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.httpBody = data
+            _ = try? await URLSession.shared.data(for: req)
+        }
+
+        let key = SHA256.hash(data: Data(("glass-books:" + token).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let encodedSite = siteIDStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? siteIDStr
+        let theme = colorScheme == .dark ? "dark" : "light"
+        hubURL = URL(string: "http://127.0.0.1:\(port)/v1/books-ui#key=\(key)&site_id=\(encodedSite)&platform=macos&theme=\(theme)")
+    }
+
+    private func handleBooksBridgeMessage(_ payload: [String: Any]) {
+        guard let msgType = payload["type"] as? String else { return }
+        if msgType == "open_cloud_book" {
+            guard let rp = payload["remote_path"] as? String, !rp.isEmpty else { return }
+            let nm = (payload["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (rp as NSString).lastPathComponent
+            let sg = payload["sign"] as? String ?? ""
+            let sz = (payload["size"] as? NSNumber)?.int64Value ?? 0
+            if let cfi = payload["cfi"] as? String, !cfi.isEmpty {
+                store.bookCfi[rp] = cfi
+            }
+            let item = RemoteFileItem(name: nm, path: rp, size: sz, isDir: false, modified: nil, created: nil, sign: sg, fileType: 4)
+            openBook(item)
+        } else if msgType == "scope_deleted", let rp = payload["root_path"] as? String, !rp.isEmpty {
+            store.scopes.removeAll { $0.kind == "books" && $0.rootPath.caseInsensitiveCompare(rp) == .orderedSame }
+            store.save()
+        }
     }
 
     private func localBookCacheFile(siteID: String, item: RemoteFileItem) -> URL {
@@ -1278,12 +1292,14 @@ struct MacBooksCenterView: View {
 
             if ext == "pdf" {
                 if let data = try? Data(contentsOf: cachedURL), !data.isEmpty {
+                    store.activeBookSiteID = site.id.uuidString
                     store.activeBookTitle = title
                     store.activeBookLocalURL = nil
                     store.activeBookItem = item
                     store.activeBookPdfData = data
                 }
             } else if bundledReaderDir != nil {
+                store.activeBookSiteID = site.id.uuidString
                 store.activeBookTitle = title
                 store.activeBookPdfData = nil
                 store.activeBookItem = item
@@ -1292,6 +1308,71 @@ struct MacBooksCenterView: View {
                 NSWorkspace.shared.open(cachedURL)
             }
         }
+    }
+}
+
+private struct MacBooksHubWebView: NSViewRepresentable {
+    let address: URL
+    let theme: String
+    let refreshNonce: Int
+    let onMessage: @MainActor ([String: Any]) -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        var loadedURL: URL?
+        var lastTheme: String = ""
+        var lastRefreshNonce: Int = 0
+        var onMessage: @MainActor ([String: Any]) -> Void
+
+        init(onMessage: @escaping @MainActor ([String: Any]) -> Void) {
+            self.onMessage = onMessage
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "booksBridge" else { return }
+            if let dict = message.body as? [String: Any] {
+                onMessage(dict)
+            } else if let str = message.body as? String,
+                      let data = str.data(using: .utf8),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                onMessage(dict)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onMessage: onMessage) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(context.coordinator, name: "booksBridge")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.setValue(false, forKey: "drawsBackground")
+        context.coordinator.loadedURL = address
+        context.coordinator.lastTheme = theme
+        wv.load(URLRequest(url: address))
+        return wv
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        context.coordinator.onMessage = onMessage
+        if context.coordinator.loadedURL != address {
+            context.coordinator.loadedURL = address
+            context.coordinator.lastTheme = theme
+            nsView.load(URLRequest(url: address))
+            return
+        }
+        if context.coordinator.lastTheme != theme {
+            context.coordinator.lastTheme = theme
+            nsView.evaluateJavaScript("window.__glassBooksSetTheme && window.__glassBooksSetTheme('\(theme)')", completionHandler: nil)
+        }
+        if context.coordinator.lastRefreshNonce != refreshNonce {
+            context.coordinator.lastRefreshNonce = refreshNonce
+            nsView.evaluateJavaScript("window.__glassBooksRefresh && window.__glassBooksRefresh()", completionHandler: nil)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: "booksBridge")
     }
 }
 
@@ -1321,6 +1402,27 @@ struct MacGlobalImmersiveBookReaderOverlay: View {
                             store.bookProgress[item.path] = frac
                             if !cfi.isEmpty { store.bookCfi[item.path] = cfi }
                             store.save()
+                            let siteID = store.activeBookSiteID.isEmpty ? "local-openlist" : store.activeBookSiteID
+                            let pathCopy = item.path
+                            Task.detached {
+                                let port = await GlassEngineClient.shared.port
+                                let token = await GlassEngineClient.shared.token
+                                guard port > 0, !token.isEmpty,
+                                      let url = URL(string: "http://127.0.0.1:\(port)/v1/books/progress") else { return }
+                                var req = URLRequest(url: url)
+                                req.httpMethod = "POST"
+                                req.timeoutInterval = 5
+                                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                                let payload: [String: Any] = [
+                                    "site_id": siteID,
+                                    "remote_path": pathCopy,
+                                    "fraction": frac,
+                                    "cfi": cfi
+                                ]
+                                req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+                                _ = try? await URLSession.shared.data(for: req)
+                            }
                         }
                     },
                     onClose: { store.closeActiveBook() }
@@ -1425,34 +1527,4 @@ private struct MacImmersiveWindowBridge: NSViewRepresentable {
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.restore()
     }
-}
-
-private struct SourceLibraryView: View {
-    @State private var address: URL?
-    @State private var failed = false
-    var body: some View {
-        Group {
-            if let address { SourceLibraryBrowser(address: address) }
-            else if failed { Text("本机图书引擎尚未启动，请稍后重新打开") }
-            else { ProgressView() }
-        }
-        .task {
-            let engine = GlassEngineClient.shared
-            let port = await engine.port
-            let token = await engine.token
-            guard port > 0, !token.isEmpty else { failed = true; return }
-            let key = SHA256.hash(data: Data(("glass-books:" + token).utf8)).map { String(format: "%02x", $0) }.joined()
-            address = URL(string: "http://127.0.0.1:\(port)/v1/book-ui#\(key)")
-        }
-    }
-}
-
-private struct SourceLibraryBrowser: NSViewRepresentable {
-    let address: URL
-    func makeNSView(context: Context) -> WKWebView {
-        let browser = WKWebView(frame: .zero)
-        browser.load(URLRequest(url: address))
-        return browser
-    }
-    func updateNSView(_ browser: WKWebView, context: Context) {}
 }

@@ -519,6 +519,9 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
                                     .putString("cfi_${entry.path}", cfi)
                                     .putFloat("frac_${entry.path}", fraction.toFloat().coerceIn(0f, 1f))
                                     .apply()
+                                Thread {
+                                    AndroidGlassEngineClient.postBookProgress(drive.siteId, entry.path, fraction, cfi)
+                                }.start()
                                 Diagnostics.debug("Reader", "Progress ${entry.name}: ${(fraction * 100).toInt()}% ($label)")
                             }
 

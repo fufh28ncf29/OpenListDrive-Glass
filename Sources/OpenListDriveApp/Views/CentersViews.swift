@@ -1873,6 +1873,7 @@ struct MacGlobalImmersiveBookReaderOverlay: View {
 /// AppKit window bridge that hides macOS NSToolbar / titlebar / traffic-light buttons and enters native full-screen
 /// while reading a book, restoring exact previous window chrome & full-screen state when exiting.
 private struct MacImmersiveWindowBridge: NSViewRepresentable {
+    @MainActor
     final class Coordinator {
         weak var window: NSWindow?
         var prevToolbarVisible = true
@@ -1922,9 +1923,10 @@ private struct MacImmersiveWindowBridge: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let v = NSView(frame: .zero)
-        DispatchQueue.main.async {
+        let coord = context.coordinator
+        Task { @MainActor in
             if let win = v.window ?? NSApp.keyWindow ?? NSApp.mainWindow {
-                context.coordinator.apply(to: win)
+                coord.apply(to: win)
             }
         }
         return v

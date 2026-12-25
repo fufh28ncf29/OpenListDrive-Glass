@@ -1411,6 +1411,7 @@ private struct DirectoryScrollPositionBridge: NSViewRepresentable {
     let savedOffsetY: CGFloat?
     let onOffsetChange: (String, CGFloat) -> Void
 
+    @MainActor
     final class Coordinator: NSObject {
         var dirKey: String = ""
         var itemCount: Int = 0
@@ -1420,14 +1421,17 @@ private struct DirectoryScrollPositionBridge: NSViewRepresentable {
         var isRestoring = false
         var lastRestoredKey: String?
         var lastItemCount: Int = 0
-        private var observer: NSObjectProtocol?
+        nonisolated(unsafe) private var observer: NSObjectProtocol?
 
         init(onOffsetChange: @escaping (String, CGFloat) -> Void) {
             self.onOffsetChange = onOffsetChange
         }
 
         deinit {
-            detach()
+            if let obs = observer {
+                NotificationCenter.default.removeObserver(obs)
+                observer = nil
+            }
         }
 
         func detach() {
@@ -1452,32 +1456,37 @@ private struct DirectoryScrollPositionBridge: NSViewRepresentable {
                 object: clip,
                 queue: .main
             ) { [weak self] _ in
-                guard let self, !self.isRestoring, self.itemCount > 0,
-                      let cv = self.observedClipView else { return }
-                let y = max(0, cv.bounds.origin.y)
-                self.onOffsetChange(self.dirKey, y)
+                MainActor.assumeIsolated {
+                    guard let self, !self.isRestoring, self.itemCount > 0,
+                          let cv = self.observedClipView else { return }
+                    let y = max(0, cv.bounds.origin.y)
+                    self.onOffsetChange(self.dirKey, y)
+                }
+            }
+        }
+
+        private func applyOffset(_ targetY: CGFloat, forKey key: String) {
+            guard dirKey == key, let sv = scrollView else { return }
+            let clip = sv.contentView
+            let docH = sv.documentView?.frame.height ?? 0
+            let clipH = clip.bounds.height
+            let maxY = max(0, docH - clipH)
+            let clamped = maxY > 0 ? min(max(0, targetY), maxY) : max(0, targetY)
+            if abs(clip.bounds.origin.y - clamped) > 1 {
+                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clamped))
+                sv.reflectScrolledClipView(clip)
             }
         }
 
         func restoreOffset(_ targetY: CGFloat, forKey key: String) {
-            guard let sv = scrollView else { return }
+            guard scrollView != nil else { return }
             isRestoring = true
-            let applyOnce = { [weak self, weak sv] in
-                guard let self, let sv, self.dirKey == key else { return }
-                let clip = sv.contentView
-                let docH = sv.documentView?.frame.height ?? 0
-                let clipH = clip.bounds.height
-                let maxY = max(0, docH - clipH)
-                let clamped = maxY > 0 ? min(max(0, targetY), maxY) : max(0, targetY)
-                if abs(clip.bounds.origin.y - clamped) > 1 {
-                    clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clamped))
-                    sv.reflectScrolledClipView(clip)
-                }
-            }
             // Apply across two layout ticks so LazyVGrid / NSTableView finishes measuring documentView height.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: applyOnce)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
-                applyOnce()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                self?.applyOffset(targetY, forKey: key)
+                try? await Task.sleep(nanoseconds: 110_000_000)
+                self?.applyOffset(targetY, forKey: key)
                 self?.isRestoring = false
             }
         }
@@ -1524,14 +1533,17 @@ private struct DirectoryScrollPositionBridge: NSViewRepresentable {
         c.itemCount = itemCount
         c.lastItemCount = itemCount
 
-        DispatchQueue.main.async {
+        let targetKey = dirKey
+        let countNow = itemCount
+        let savedYNow = savedOffsetY
+        Task { @MainActor in
             c.attachIfNeeded(from: nsView)
-            if (keyChanged || populatedNow || c.lastRestoredKey != dirKey),
-               itemCount > 0,
-               let savedY = savedOffsetY,
+            if (keyChanged || populatedNow || c.lastRestoredKey != targetKey),
+               countNow > 0,
+               let savedY = savedYNow,
                savedY > 1 {
-                c.lastRestoredKey = dirKey
-                c.restoreOffset(savedY, forKey: dirKey)
+                c.lastRestoredKey = targetKey
+                c.restoreOffset(savedY, forKey: targetKey)
             } else if keyChanged {
                 c.lastRestoredKey = nil
             }

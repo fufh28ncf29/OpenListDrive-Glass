@@ -13,7 +13,7 @@ namespace OpenListDrive.App;
 
 public sealed partial class MainWindow : Window
 {
-    public static MainWindow? Current { get; private set; }
+    public new static MainWindow? Current { get; private set; }
     private readonly AppCoordinator _coordinator;
     private bool _immersiveReaderActive;
     private bool _enteredFullScreenForReader;

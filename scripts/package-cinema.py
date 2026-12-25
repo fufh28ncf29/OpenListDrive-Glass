@@ -17,7 +17,7 @@ def run(*args, **opts):
     subprocess.run([str(x) for x in args], check=True, **opts)
 
 def download(url, target, sha):
-    run('curl' if mac else 'curl.exe','-fsSL','--retry','4','--max-time','240',url,'-o',target)
+    run('curl' if mac else 'curl.exe','-fsSL','--retry','6','--retry-delay','3','--retry-all-errors','--max-time','240',url,'-o',target)
     if sha and hashlib.sha256(target.read_bytes()).hexdigest() != sha:
         raise RuntimeError('Digest mismatch for '+target.name)
 

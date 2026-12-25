@@ -99,7 +99,7 @@ public sealed partial class CinemaPage : Page
                     .ToList();
                 var mediaExts = new[] { "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "flv", "wmv", "jpg", "jpeg", "png", "webp", "nfo", "srt", "ass", "ssa", "vtt" };
                 var files = scopes.Count > 0
-                    ? db.ReadCenterFiles(site.Id, scopes.Select(s => s.RootPath), mediaExts, includeAllIndexed: false)
+                    ? db.ReadCenterFiles(site.Id, scopes.Select(s => s.RootPath), mediaExts, false)
                     : new List<RemoteFileItem>();
 
                 return new

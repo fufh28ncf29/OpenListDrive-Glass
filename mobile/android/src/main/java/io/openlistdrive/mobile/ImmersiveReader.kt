@@ -356,8 +356,8 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
     val ctx = LocalContext.current
     val activity = androidx.activity.compose.LocalActivity.current
     val density = LocalDensity.current
-    val statusTopDp = with(density) { WindowInsets.statusBars.getTop(density).toDp().value.toInt() }.coerceAtLeast(24)
-    val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value.toInt() }
+    val statusTopDp = with(density) { WindowInsets.statusBars.getTop(density).toDp().value.toInt() }.coerceAtLeast(28)
+    val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value.toInt() }.coerceAtLeast(22)
     val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
     val savedCfi = remember(entry.path) { prefs.getString("cfi_${entry.path}", "") ?: "" }
 
@@ -500,6 +500,12 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
                                 }.getOrNull()
                             }
                         }
+                        webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onConsoleMessage(msg: android.webkit.ConsoleMessage): Boolean {
+                                Diagnostics.warn("ReaderJS", "[${msg.messageLevel()}] ${msg.message()} (${msg.lineNumber()})")
+                                return true
+                            }
+                        }
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun onProgress(cfi: String, fraction: Double, label: String) {
@@ -532,6 +538,7 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
 
                             @JavascriptInterface
                             fun onChromeToggle(visible: Boolean) {
+                                Diagnostics.debug("ReaderUI", "Chrome toggle visible=$visible")
                                 post {
                                     activity?.window?.let { win ->
                                         val ctrl = androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
@@ -539,6 +546,11 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
                                         else ctrl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                                     }
                                 }
+                            }
+
+                            @JavascriptInterface
+                            fun onLog(msg: String) {
+                                Diagnostics.debug("ReaderUI", msg)
                             }
                         }, "AndroidBookBridge")
                         Diagnostics.info("Reader", "Opening cached book ${entry.name} via https://$readerHost/ (safeTop=$statusTopDp, safeBottom=$navBottomDp)")

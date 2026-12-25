@@ -20,8 +20,8 @@
   :root, html[data-theme="light"] {
     color-scheme: light;
     --bg: #ffffff; --fg: #1a1a1a; --muted: #666c78;
-    --bar-bg: rgba(255,255,255,0.96); --panel-bg: rgba(255,255,255,0.98);
-    --border: rgba(0,0,0,0.10); --chip: rgba(0,0,0,0.06); --accent: #0a84ff;
+    --bar-bg: #ffffff; --panel-bg: #ffffff;
+    --border: rgba(0,0,0,0.12); --chip: rgba(0,0,0,0.06); --accent: #0a84ff;
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --foliate-vt-bg: #ffffff;
@@ -29,43 +29,43 @@
   html[data-theme="sepia"] {
     color-scheme: light;
     --bg: #f5eedc; --fg: #3c3123; --muted: #7a6852;
-    --bar-bg: rgba(246,238,218,0.97); --panel-bg: rgba(249,243,227,0.99);
-    --border: rgba(60,49,35,0.14); --chip: rgba(60,49,35,0.08); --accent: #9a5b13;
+    --bar-bg: #f6eeda; --panel-bg: #f9f3e3;
+    --border: rgba(60,49,35,0.16); --chip: rgba(60,49,35,0.08); --accent: #9a5b13;
     --foliate-vt-bg: #f5eedc;
   }
   html[data-theme="wechat"] {
     color-scheme: light;
     --bg: #c0edc6; --fg: #0b0b0b; --muted: #2d5535;
-    --bar-bg: rgba(196,238,202,0.97); --panel-bg: rgba(206,242,211,0.99);
-    --border: rgba(11,55,20,0.14); --chip: rgba(11,55,20,0.08); --accent: #147a36;
+    --bar-bg: #c4eeca; --panel-bg: #cef2d3;
+    --border: rgba(11,55,20,0.16); --chip: rgba(11,55,20,0.08); --accent: #147a36;
     --foliate-vt-bg: #c0edc6;
   }
   html[data-theme="paper"] {
     color-scheme: light;
     --bg: #ddc090; --fg: #3e3422; --muted: #6e5a39;
-    --bar-bg: rgba(224,196,148,0.97); --panel-bg: rgba(230,205,162,0.99);
-    --border: rgba(62,52,34,0.16); --chip: rgba(62,52,34,0.09); --accent: #8c4a08;
+    --bar-bg: #e0c494; --panel-bg: #e6cda2;
+    --border: rgba(62,52,34,0.18); --chip: rgba(62,52,34,0.09); --accent: #8c4a08;
     --foliate-vt-bg: #ddc090;
   }
   html[data-theme="sage"] {
     color-scheme: light;
     --bg: #c2d8aa; --fg: #26331a; --muted: #4b5e39;
-    --bar-bg: rgba(198,219,175,0.97); --panel-bg: rgba(208,226,188,0.99);
-    --border: rgba(38,51,26,0.15); --chip: rgba(38,51,26,0.08); --accent: #2f6b2f;
+    --bar-bg: #c6dbaf; --panel-bg: #d0e2bc;
+    --border: rgba(38,51,26,0.17); --chip: rgba(38,51,26,0.08); --accent: #2f6b2f;
     --foliate-vt-bg: #c2d8aa;
   }
   html[data-theme="dark"] {
     color-scheme: dark;
     --bg: #16181f; --fg: #dce1ec; --muted: #8c95a6;
-    --bar-bg: rgba(22,25,34,0.96); --panel-bg: rgba(20,23,31,0.98);
-    --border: rgba(255,255,255,0.11); --chip: rgba(255,255,255,0.09); --accent: #4c9aff;
+    --bar-bg: #1a1e28; --panel-bg: #1d212d;
+    --border: rgba(255,255,255,0.12); --chip: rgba(255,255,255,0.10); --accent: #4c9aff;
     --foliate-vt-bg: #16181f;
   }
   html[data-theme="oled"] {
     color-scheme: dark;
     --bg: #000000; --fg: #adadad; --muted: #6f7682;
-    --bar-bg: rgba(12,12,16,0.96); --panel-bg: rgba(10,10,14,0.98);
-    --border: rgba(255,255,255,0.10); --chip: rgba(255,255,255,0.08); --accent: #4c9aff;
+    --bar-bg: #111216; --panel-bg: #14161c;
+    --border: rgba(255,255,255,0.12); --chip: rgba(255,255,255,0.09); --accent: #4c9aff;
     --foliate-vt-bg: #000000;
   }
 
@@ -78,9 +78,10 @@
   }
 
   #stage {
-    position: fixed; inset: 0; width: 100%; height: 100%;
+    position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
     background: var(--bg); color: var(--fg);
     display: flex; flex-direction: column; overflow: hidden;
+    isolation: isolate;
   }
   #viewport {
     position: relative; flex: 1; width: 100%; height: 100%;
@@ -186,6 +187,8 @@
     background: var(--bg); color: var(--fg);
     overflow: hidden;
     touch-action: none;
+  }
+  #txt-reader.animating-curl {
     perspective: 1600px;
   }
   #txt-reader.scrolled-mode {
@@ -199,7 +202,6 @@
     background: var(--bg); color: var(--fg);
     padding-top: calc(var(--safe-top) + 26px);
     padding-bottom: calc(var(--safe-bottom) + 30px);
-    will-change: transform;
     backface-visibility: hidden;
   }
   #txt-under { z-index: 1; }
@@ -258,13 +260,13 @@
   #imm-footer-left { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #imm-footer-right { flex-shrink: 0; white-space: nowrap; }
 
-  /* Full-Width Edge-Docked Legado / Readest Top & Bottom Control Bars (ZERO collisions, ZERO clipping!) */
+  /* Full-Width Edge-Docked Legado / Readest Top & Bottom Control Bars (Solid opaque for 100% Android/iOS/macOS/Windows GPU stability!) */
   .glass-bar {
-    position: fixed; left: 0; right: 0; z-index: 30;
+    position: fixed; left: 0; right: 0; z-index: 1000;
     background: var(--bar-bg); color: var(--fg);
-    backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
-    box-shadow: 0 6px 26px rgba(0,0,0,0.18);
-    transition: opacity .22s ease, transform .24s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 0 6px 26px rgba(0,0,0,0.22);
+    transition: opacity .20s ease, transform .22s cubic-bezier(0.22, 1, 0.36, 1);
+    touch-action: manipulation;
   }
   #top-bar {
     top: 0;
@@ -275,11 +277,11 @@
   #bottom-bar {
     bottom: 0;
     border-top: 1px solid var(--border);
-    padding: 10px 14px calc(var(--safe-bottom) + 10px);
+    padding: 10px 14px calc(var(--safe-bottom) + 12px);
     display: flex; flex-direction: column; gap: 10px;
   }
-  body.bars-hidden #top-bar { opacity: 0; pointer-events: none; transform: translateY(-100%); }
-  body.bars-hidden #bottom-bar { opacity: 0; pointer-events: none; transform: translateY(100%); }
+  body.bars-hidden #top-bar { opacity: 0; pointer-events: none; transform: translateY(-105%); }
+  body.bars-hidden #bottom-bar { opacity: 0; pointer-events: none; transform: translateY(105%); }
 
   .book-title {
     flex: 1; min-width: 0; font-weight: 600; font-size: 15px; color: var(--fg);
@@ -328,28 +330,33 @@
   }
   .pill-btn.active { background: var(--accent); color: #fff; border-color: transparent; }
 
-  /* Responsive Bottom Sheet / Side Drawer (Legado / Readest Inspector) */
+  /* Responsive Bottom Sheet / Side Drawer (Solid opaque root layer — zero Android WebView backdrop-filter invisibility!) */
   #drawer-backdrop {
-    position: fixed; inset: 0; z-index: 38; display: none;
-    background: rgba(0,0,0,0.32);
+    position: fixed; inset: 0; z-index: 2000; display: none;
+    background: rgba(0,0,0,0.42);
+    touch-action: manipulation;
   }
   #drawer-backdrop.open { display: block; }
   #drawer {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-    height: min(68vh, 540px); display: none; flex-direction: column;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 3000;
+    height: 66vh; min-height: 300px; max-height: 560px;
+    display: none; flex-direction: column;
     background: var(--panel-bg); color: var(--fg);
     border-top: 1px solid var(--border); border-radius: 22px 22px 0 0;
-    padding-bottom: var(--safe-bottom);
-    backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
-    box-shadow: 0 -14px 40px rgba(0,0,0,0.28); overflow: hidden;
+    padding-bottom: calc(var(--safe-bottom) + 8px);
+    box-shadow: 0 -14px 42px rgba(0,0,0,0.36); overflow: hidden;
+    transform: translate3d(0,0,0);
+    isolation: isolate;
+    touch-action: manipulation;
   }
   @media (min-width: 760px) {
     #drawer {
       left: auto; top: 64px; bottom: 112px; right: 16px;
-      width: 370px; height: auto; border: 1px solid var(--border); border-radius: 22px; padding-bottom: 0;
+      width: 380px; height: auto; min-height: 0; max-height: none;
+      border: 1px solid var(--border); border-radius: 22px; padding-bottom: 0;
     }
   }
-  #drawer.open { display: flex; }
+  #drawer.open { display: flex !important; }
   .drawer-tabs { display: flex; border-bottom: 1px solid var(--border); padding: 10px 10px 8px; gap: 6px; }
   .drawer-tabs button { flex: 1; }
   .drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -420,12 +427,6 @@
 <div id="stage">
   <div id="imm-header"></div>
 
-  <div id="top-bar" class="glass-bar">
-    <button id="btn-back" class="icon-btn" title="返回书架">← 返回</button>
-    <div id="book-title" class="book-title">正在加载图书…</div>
-    <button id="btn-bookmark" class="icon-btn" title="添加书签">🔖</button>
-  </div>
-
   <div id="viewport">
     <div id="txt-reader" class="paginated-mode">
       <div id="txt-under" class="txt-sheet"><div id="txt-track-under" class="txt-track"></div></div>
@@ -444,22 +445,29 @@
     <span id="imm-footer-left"></span>
     <span id="imm-footer-right">0%</span>
   </div>
+</div>
 
-  <div id="bottom-bar" class="glass-bar">
-    <div class="bottom-progress-row">
-      <button id="btn-prev" class="chap-btn">上一页</button>
-      <input id="progress-slider" type="range" min="0" max="1000" value="0" />
-      <span id="pct-label">0%</span>
-      <button id="btn-next" class="chap-btn">下一页</button>
-    </div>
-    <div class="bottom-actions-grid">
-      <button id="btn-toc" class="act-btn"><span class="act-ic">☰</span><span>目录</span></button>
-      <button id="btn-daynight" class="act-btn"><span class="act-ic" id="ic-daynight">🌙</span><span id="lbl-daynight">夜间</span></button>
-      <button id="btn-style" class="act-btn"><span class="act-ic">Aa</span><span>排版</span></button>
-      <button id="btn-search" class="act-btn"><span class="act-ic">⌕</span><span>搜索</span></button>
-      <button id="btn-notes" class="act-btn"><span class="act-ic">✎</span><span>笔记</span></button>
-      <button id="btn-tts" class="act-btn"><span class="act-ic">♪</span><span>朗读</span></button>
-    </div>
+<!-- Top & Bottom Immersive Bars live directly under <body> so 3D page transforms can NEVER trap or occlude them! -->
+<div id="top-bar" class="glass-bar">
+  <button id="btn-back" class="icon-btn" title="返回书架">← 返回</button>
+  <div id="book-title" class="book-title">正在加载图书…</div>
+  <button id="btn-bookmark" class="icon-btn" title="添加书签">🔖</button>
+</div>
+
+<div id="bottom-bar" class="glass-bar">
+  <div class="bottom-progress-row">
+    <button id="btn-prev" class="chap-btn">上一页</button>
+    <input id="progress-slider" type="range" min="0" max="1000" value="0" />
+    <span id="pct-label">0%</span>
+    <button id="btn-next" class="chap-btn">下一页</button>
+  </div>
+  <div class="bottom-actions-grid">
+    <button id="btn-toc" class="act-btn"><span class="act-ic">☰</span><span>目录</span></button>
+    <button id="btn-daynight" class="act-btn"><span class="act-ic" id="ic-daynight">🌙</span><span id="lbl-daynight">夜间</span></button>
+    <button id="btn-style" class="act-btn"><span class="act-ic">Aa</span><span>排版</span></button>
+    <button id="btn-search" class="act-btn"><span class="act-ic">⌕</span><span>搜索</span></button>
+    <button id="btn-notes" class="act-btn"><span class="act-ic">✎</span><span>笔记</span></button>
+    <button id="btn-tts" class="act-btn"><span class="act-ic">♪</span><span>朗读</span></button>
   </div>
 </div>
 
@@ -571,6 +579,8 @@ let ttsSpeaking = false;
 let barsVisible = false;
 let epubTurning = false;
 let lastTouchTapAt = 0;
+let drawerOpenedAt = 0;
+let lastLayoutWidth = window.innerWidth;
 
 // Readest #555 safe View Transitions gate (Chrome/Edge/Android WebView 140+ ONLY; avoids iOS 18 WebKit VT crash!)
 function supportsViewTransitionTurns() {
@@ -591,6 +601,7 @@ function emitHostEvent(payload) {
     if (payload.type === 'close') window.AndroidBookBridge?.close?.();
     else if (payload.type === 'theme') window.AndroidBookBridge?.onTheme?.(payload.bg || '', !!payload.dark);
     else if (payload.type === 'chrome') window.AndroidBookBridge?.onChromeToggle?.(!!payload.visible);
+    else if (payload.type === 'log') window.AndroidBookBridge?.onLog?.(String(payload.message || ''));
   } catch {}
   try { window.webkit?.messageHandlers?.bookBridge?.postMessage(json); } catch {}
 }
@@ -752,6 +763,7 @@ function renderTxtChapter(chIdx, pageTarget = 0, notify = true) {
 }
 
 function resetTxtSheetTransforms() {
+  txtEl.classList.remove('animating-curl');
   txtCurrSheet.style.transition = 'none';
   txtUnderSheet.style.transition = 'none';
   txtCurrSheet.style.transform = 'translate3d(0,0,0)';
@@ -817,6 +829,7 @@ function applyTxtDragTransform(dx, dir) {
     txtCurrSheet.style.transform = `translate3d(${dx}px, 0, 0)`;
     txtUnderSheet.style.transform = `translate3d(${dir > 0 ? w + dx : -w + dx}px, 0, 0)`;
   } else if (style === 'curl') {
+    txtEl.classList.add('animating-curl');
     txtCurrSheet.classList.remove('sheet-shadow');
     txtUnderSheet.style.transform = 'translate3d(0,0,0)';
     if (dir > 0) {
@@ -889,6 +902,7 @@ function animateTxtTurn(dir, fromDragDx = null) {
       txtUnderSheet.style.transform = `translate3d(${-w}px, 0, 0)`;
       txtCurrSheet.style.transform = 'translate3d(0,0,0)';
     } else if (style === 'curl') {
+      txtEl.classList.add('animating-curl');
       txtCurrSheet.classList.add(dir > 0 ? 'curl-shadow' : 'curl-shadow-back');
       txtCurrSheet.style.transform = 'translate3d(0,0,0) rotateY(0deg)';
       txtUnderSheet.style.transform = 'translate3d(0,0,0)';
@@ -1177,14 +1191,20 @@ function bindAnnotations(view) {
 }
 function openDrawer(tab) {
   currentTab = tab;
+  drawerOpenedAt = Date.now();
   drawerEl.classList.add('open');
   drawerBackdrop.classList.add('open');
+  drawerEl.style.display = 'flex';
+  drawerBackdrop.style.display = 'block';
   document.querySelectorAll('.drawer-tabs [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   renderDrawer();
+  emitHostEvent({ type: 'log', message: 'openDrawer:' + tab + ' rect=' + Math.round(drawerEl.getBoundingClientRect().height) });
 }
 function closeDrawer() {
   drawerEl.classList.remove('open');
   drawerBackdrop.classList.remove('open');
+  drawerEl.style.display = 'none';
+  drawerBackdrop.style.display = 'none';
 }
 
 function renderDrawer() {
@@ -1621,7 +1641,12 @@ document.getElementById('btn-daynight').onclick = () => {
   if (drawerEl.classList.contains('open') && currentTab === 'style') renderDrawer();
 };
 document.getElementById('btn-close-drawer').onclick = closeDrawer;
-drawerBackdrop.onclick = closeDrawer;
+drawerBackdrop.onclick = e => {
+  e.stopPropagation();
+  if (Date.now() - drawerOpenedAt < 320) return;
+  closeDrawer();
+};
+drawerEl.onclick = e => e.stopPropagation();
 document.querySelectorAll('.drawer-tabs [data-tab]').forEach(b => b.onclick = () => openDrawer(b.dataset.tab));
 
 document.getElementById('btn-prev').onclick = prevPage;
@@ -1639,7 +1664,12 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') nextPage();
   else if (e.key === 'Escape') { if (drawerEl.classList.contains('open')) closeDrawer(); else setBarsVisible(false); }
 });
-window.addEventListener('resize', () => { applyTypography(); });
+window.addEventListener('resize', () => {
+  if (Math.abs(window.innerWidth - lastLayoutWidth) >= 24) {
+    lastLayoutWidth = window.innerWidth;
+    applyTypography();
+  }
+});
 setInterval(() => updateFooterText(txtEl.style.display === 'block' && prefs.flow !== 'scrolled' ? `${txtPageIdx + 1}/${txtChapterPages}` : ''), 30000);
 
 function flashGestureHintOnce() {

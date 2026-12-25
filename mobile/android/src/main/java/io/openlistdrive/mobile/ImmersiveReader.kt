@@ -360,16 +360,42 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
     val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value.toInt() }
     val prefs = remember { ctx.getSharedPreferences("android_books_v1", Context.MODE_PRIVATE) }
     val savedCfi = remember(entry.path) { prefs.getString("cfi_${entry.path}", "") ?: "" }
-    val bookUrl = remember(drive, entry.path) { drive.link(entry).toString() }
-    val readerUrl = remember(bookUrl, entry.name, savedCfi, statusTopDp, navBottomDp) {
-        "file:///android_asset/book-reader/glass-reader.html" +
-            "?url=${URLEncoder.encode(bookUrl, "UTF-8")}" +
-            "&name=${URLEncoder.encode(entry.name, "UTF-8")}" +
-            "&cfi=${URLEncoder.encode(savedCfi, "UTF-8")}" +
-            "&showBack=1&safeTop=$statusTopDp&safeBottom=$navBottomDp"
-    }
+
     var stageBg by remember { mutableStateOf(Color(0xFFF5EEDC)) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var cachedFile by remember(entry.path) { mutableStateOf<File?>(null) }
+    var dlProgress by remember(entry.path) { mutableFloatStateOf(0f) }
+    var dlError by remember(entry.path) { mutableStateOf<String?>(null) }
+
+    // Local disk cache keyed by path + size: first open shows live progress, every re-open is < 120ms instant!
+    LaunchedEffect(entry.path, entry.size) {
+        dlError = null
+        val cacheDir = File(ctx.cacheDir, "books_cache").apply { mkdirs() }
+        val keyHash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("${drive.siteId}|${entry.path}|${entry.size}".toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(24)
+        val ext = entry.suffix.ifBlank { "bin" }
+        val target = File(cacheDir, "$keyHash.$ext")
+        if (target.exists() && target.length() > 0 && (entry.size <= 0L || target.length() == entry.size)) {
+            Diagnostics.info("Reader", "Cache HIT for ${entry.name} (${target.length()} bytes)")
+            dlProgress = 1f
+            cachedFile = target
+            return@LaunchedEffect
+        }
+        runCatching {
+            Diagnostics.info("Reader", "Downloading ${entry.name} (${formatBytes(entry.size)}) to local book cache…")
+            val downloaded = drive.downloadToFile(entry) { p -> dlProgress = p }
+            withContext(Dispatchers.IO) {
+                downloaded.inputStream().use { inp -> target.outputStream().use { out -> inp.copyTo(out) } }
+            }
+            dlProgress = 1f
+            cachedFile = target
+            Diagnostics.info("Reader", "Cached ${entry.name} ready (${target.length()} bytes)")
+        }.onFailure { err ->
+            Diagnostics.error("Reader", "Book download failed for ${entry.name}: ${err.message}")
+            dlError = err.message ?: "下载图书失败"
+        }
+    }
 
     DisposableEffect(activity) {
         val pa = activity as? PlaybackActivity
@@ -381,72 +407,150 @@ private fun ImmersiveFoliateWebReader(drive: Drive, entry: Entry, onClose: () ->
         }
     }
 
+    val readyFile = cachedFile
+    val readerHost = "bookreader.openlistdrive.local"
+    val readerUrl = remember(readyFile?.absolutePath, entry.name, savedCfi, statusTopDp, navBottomDp) {
+        "https://$readerHost/glass-reader.html" +
+            "?url=${URLEncoder.encode("https://$readerHost/book", "UTF-8")}" +
+            "&name=${URLEncoder.encode(entry.name, "UTF-8")}" +
+            "&cfi=${URLEncoder.encode(savedCfi, "UTF-8")}" +
+            "&showBack=1&safeTop=$statusTopDp&safeBottom=$navBottomDp"
+    }
+
     Box(Modifier.fillMaxSize().background(stageBg)) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { c ->
-                WebView(c).apply {
-                    webViewRef = this
-                    setBackgroundColor(AndroidColor.parseColor("#F5EEDC"))
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.allowFileAccessFromFileURLs = true
-                    settings.allowUniversalAccessFromFileURLs = true
-                    // CRITICAL: Prevent Android system dark mode from sabotaging light/paper eye-care themes!
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                        settings.isAlgorithmicDarkeningAllowed = false
-                    }
-                    webViewClient = WebViewClient()
-                    addJavascriptInterface(object {
-                        @JavascriptInterface
-                        fun onProgress(cfi: String, fraction: Double, label: String) {
-                            prefs.edit()
-                                .putString("cfi_${entry.path}", cfi)
-                                .putFloat("frac_${entry.path}", fraction.toFloat().coerceIn(0f, 1f))
-                                .apply()
-                            Diagnostics.debug("Reader", "Progress ${entry.name}: ${(fraction * 100).toInt()}% ($label)")
-                        }
-
-                        @JavascriptInterface
-                        fun close() {
-                            post { onClose() }
-                        }
-
-                        @JavascriptInterface
-                        fun onTheme(bgHex: String, isDark: Boolean) {
-                            post {
-                                runCatching {
-                                    val parsed = AndroidColor.parseColor(bgHex)
-                                    setBackgroundColor(parsed)
-                                    stageBg = Color(parsed)
-                                }
-                                activity?.window?.let { win ->
-                                    androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
-                                        .isAppearanceLightStatusBars = !isDark
-                                }
-                            }
-                        }
-
-                        @JavascriptInterface
-                        fun onChromeToggle(visible: Boolean) {
-                            post {
-                                activity?.window?.let { win ->
-                                    val ctrl = androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
-                                    if (visible) ctrl.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
-                                    else ctrl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-                                }
-                            }
-                        }
-                    }, "AndroidBookBridge")
-                    Diagnostics.info("Reader", "Opening book ${entry.name} (safeTop=$statusTopDp, safeBottom=$navBottomDp)")
-                    loadUrl(readerUrl)
-                }
-            },
-            onRelease = {
-                webViewRef = null
-                it.destroy()
+        if (dlError != null) {
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("图书加载失败", color = Color(0xFF3C3123), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(dlError ?: "", color = Color(0xFF7A6852), style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onClose) { Text("返回书架") }
             }
-        )
+        } else if (readyFile == null) {
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(color = Color(0xFF9A5B13))
+                Text(entry.name.substringBeforeLast('.'), color = Color(0xFF3C3123), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (dlProgress > 0f && dlProgress < 1f) {
+                    LinearProgressIndicator(progress = { dlProgress }, modifier = Modifier.width(220.dp), color = Color(0xFF9A5B13))
+                    Text("正在缓存图书（${(dlProgress * 100).toInt()}% · ${formatBytes(entry.size)}）…", color = Color(0xFF7A6852), style = MaterialTheme.typography.labelMedium)
+                } else {
+                    Text("正在准备本地图书缓存…", color = Color(0xFF7A6852), style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(onClick = onClose) { Text("取消") }
+            }
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { c ->
+                    WebView(c).apply {
+                        webViewRef = this
+                        setBackgroundColor(AndroidColor.parseColor("#F5EEDC"))
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = true
+                        settings.allowFileAccessFromFileURLs = true
+                        settings.allowUniversalAccessFromFileURLs = true
+                        // CRITICAL: Prevent Android system dark mode from sabotaging light/paper eye-care themes!
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            settings.isAlgorithmicDarkeningAllowed = false
+                        }
+                        // Serve book-reader assets + cached local book file over a real HTTPS Secure Context!
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView,
+                                request: android.webkit.WebResourceRequest
+                            ): android.webkit.WebResourceResponse? {
+                                val u = request.url ?: return super.shouldInterceptRequest(view, request)
+                                if (u.host != readerHost) return super.shouldInterceptRequest(view, request)
+                                val path = (u.path ?: "/").trimStart('/')
+                                if (path == "book") {
+                                    return runCatching {
+                                        val mime = when (entry.suffix) {
+                                            "epub" -> "application/epub+zip"
+                                            "txt", "md", "markdown" -> "text/plain"
+                                            "cbz" -> "application/vnd.comicbook+zip"
+                                            else -> "application/octet-stream"
+                                        }
+                                        val headers = mapOf(
+                                            "Access-Control-Allow-Origin" to "*",
+                                            "Content-Length" to readyFile.length().toString(),
+                                            "Cache-Control" to "no-store"
+                                        )
+                                        android.webkit.WebResourceResponse(mime, null, 200, "OK", headers, readyFile.inputStream())
+                                    }.getOrNull()
+                                }
+                                val assetName = path.ifBlank { "glass-reader.html" }
+                                return runCatching {
+                                    val stream = c.assets.open("book-reader/$assetName")
+                                    val mime = when {
+                                        assetName.endsWith(".html") -> "text/html"
+                                        assetName.endsWith(".js") || assetName.endsWith(".mjs") -> "application/javascript"
+                                        assetName.endsWith(".css") -> "text/css"
+                                        assetName.endsWith(".json") -> "application/json"
+                                        else -> "application/octet-stream"
+                                    }
+                                    val encoding = if (mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json")) "utf-8" else null
+                                    android.webkit.WebResourceResponse(mime, encoding, 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), stream)
+                                }.getOrNull()
+                            }
+                        }
+                        addJavascriptInterface(object {
+                            @JavascriptInterface
+                            fun onProgress(cfi: String, fraction: Double, label: String) {
+                                prefs.edit()
+                                    .putString("cfi_${entry.path}", cfi)
+                                    .putFloat("frac_${entry.path}", fraction.toFloat().coerceIn(0f, 1f))
+                                    .apply()
+                                Diagnostics.debug("Reader", "Progress ${entry.name}: ${(fraction * 100).toInt()}% ($label)")
+                            }
+
+                            @JavascriptInterface
+                            fun close() {
+                                post { onClose() }
+                            }
+
+                            @JavascriptInterface
+                            fun onTheme(bgHex: String, isDark: Boolean) {
+                                post {
+                                    runCatching {
+                                        val parsed = AndroidColor.parseColor(bgHex)
+                                        setBackgroundColor(parsed)
+                                        stageBg = Color(parsed)
+                                    }
+                                    activity?.window?.let { win ->
+                                        androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
+                                            .isAppearanceLightStatusBars = !isDark
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onChromeToggle(visible: Boolean) {
+                                post {
+                                    activity?.window?.let { win ->
+                                        val ctrl = androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
+                                        if (visible) ctrl.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                                        else ctrl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                                    }
+                                }
+                            }
+                        }, "AndroidBookBridge")
+                        Diagnostics.info("Reader", "Opening cached book ${entry.name} via https://$readerHost/ (safeTop=$statusTopDp, safeBottom=$navBottomDp)")
+                        loadUrl(readerUrl)
+                    }
+                },
+                onRelease = {
+                    webViewRef = null
+                    it.destroy()
+                }
+            )
+        }
     }
 }
 

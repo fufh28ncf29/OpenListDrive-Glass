@@ -863,7 +863,7 @@ struct MobileMusicCenterView: View {
                         Button {
                             if let first = tracks.first {
                                 audio.playFromFolder(drive: drive, folderPath: first.folder, entries: tracks, startEntry: first)
-                                tab = 1
+                                audio.showExpandedSheet = true
                             }
                         } label: {
                             HStack {
@@ -880,7 +880,7 @@ struct MobileMusicCenterView: View {
                         Button {
                             if let first = tracks.first {
                                 audio.playFromFolder(drive: drive, folderPath: first.folder, entries: tracks, startEntry: first)
-                                tab = 1
+                                audio.showExpandedSheet = true
                             }
                         } label: {
                             HStack {
@@ -929,31 +929,85 @@ struct MobileMusicCenterView: View {
 
     @ViewBuilder
     private var lyricsView: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                Toggle("LRCLIB 在线同步歌词自动补齐", isOn: $audio.lrclibAutoFetchEnabled)
-                    .padding(.horizontal)
-                Text(audio.currentEntry?.title ?? "请先从歌曲列表点一首歌")
-                    .font(.title3.bold())
-                Text(audio.lyricSourceLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
-                    let isActive = idx == audio.activeLyricIndex
+        VStack(spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(audio.currentEntry?.title ?? "请先从歌曲列表点一首歌")
+                        .font(.headline.bold()).foregroundStyle(.white).lineLimit(1)
+                    Text(audio.lyricSourceLabel.isEmpty ? "本地 .lrc + LRCLIB / 网易云双语同步" : audio.lyricSourceLabel)
+                        .font(.caption2).foregroundStyle(.white.opacity(0.68))
+                }
+                Spacer()
+                if audio.hasActiveTrack {
                     Button {
-                        audio.seek(to: Double(line.timeMs) / 1000.0)
+                        audio.showExpandedSheet = true
                     } label: {
-                        Text(line.text)
-                            .font(isActive ? .title3.bold() : .body)
-                            .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Label("全屏沉浸", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.white.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.white)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding()
-            .padding(.bottom, 100)
+            Toggle("在线双语歌词自动补齐", isOn: $audio.lrclibAutoFetchEnabled)
+                .tint(Color(red: 0.45, green: 0.72, blue: 1.0))
+                .foregroundStyle(.white.opacity(0.85))
+                .font(.caption)
+
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 16) {
+                        if audio.lyrics.isEmpty {
+                            Text("播放歌曲后自动加载同步歌词")
+                                .font(.callout).foregroundStyle(.white.opacity(0.55))
+                                .padding(.top, 60)
+                        } else {
+                            ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
+                                let isActive = idx == audio.activeLyricIndex
+                                Button {
+                                    audio.seek(to: Double(line.timeMs) / 1000.0)
+                                } label: {
+                                    VStack(spacing: 3) {
+                                        Text(line.text)
+                                            .font(isActive ? .title3.bold() : .body)
+                                            .foregroundStyle(.white.opacity(isActive ? 1.0 : 0.42))
+                                            .multilineTextAlignment(.center)
+                                        if let tr = line.translation, !tr.isEmpty {
+                                            Text(tr)
+                                                .font(.caption)
+                                                .foregroundStyle(Color(red: 0.75, green: 0.87, blue: 1.0).opacity(isActive ? 0.92 : 0.35))
+                                                .multilineTextAlignment(.center)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
+                                .id(idx)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 20)
+                    .padding(.bottom, 80)
+                }
+                .onChange(of: audio.activeLyricIndex) { _, idx in
+                    if idx >= 0 && idx < audio.lyrics.count {
+                        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(idx, anchor: .center) }
+                    }
+                }
+            }
         }
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.11, green: 0.18, blue: 0.32), Color(red: 0.06, green: 0.08, blue: 0.14)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .padding(.horizontal)
+        .padding(.bottom, 86)
     }
 
     @ViewBuilder
@@ -961,7 +1015,7 @@ struct MobileMusicCenterView: View {
         List(songs, id: \.id) { item in
             Button {
                 audio.playFromFolder(drive: drive, folderPath: item.folder, entries: songs, startEntry: item)
-                tab = 1
+                audio.showExpandedSheet = true
             } label: {
                 HStack {
                     Image(systemName: "music.note")

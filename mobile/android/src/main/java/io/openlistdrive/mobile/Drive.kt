@@ -594,7 +594,7 @@ class Drive(
     }
 
     // Keep auth on our own origin. Follow 302 redirects cleanly for cloud CDN thumbnails (Quark/Aliyun/115/Baidu/NAS)!
-    private val thumbClient by lazy {
+    internal val thumbClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)

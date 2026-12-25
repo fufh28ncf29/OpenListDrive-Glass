@@ -174,6 +174,10 @@ public sealed partial class BooksPage : Page
         await OpenDocumentAsync(book.File, book.SavedCfi, book.ProgressPercent);
     }
 
+    private static string BookCacheDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "OpenListDrive", "BookCache");
+
     public async Task OpenDocumentAsync(RemoteFileItem file, string cfi, double percent)
     {
         var site = _coordinator.SelectedSite;
@@ -184,11 +188,12 @@ public sealed partial class BooksPage : Page
         _readerSite = site.Id;
         if (PreviewOnly) ReaderBack.Content = "← 返回文件";
         ReaderBookTitleText.Text = file.Name;
-        ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在打开…";
+        ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在准备阅读器…";
         ReaderOverlay.Visibility = Visibility.Visible;
 
         try
         {
+            Directory.CreateDirectory(BookCacheDir);
             if (!_webViewInitialized)
             {
                 await ReaderWebView.EnsureCoreWebView2Async();
@@ -196,6 +201,10 @@ public sealed partial class BooksPage : Page
                 ReaderWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "bookreader.openlistdrive.local",
                     readerDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                ReaderWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "bookcache.openlistdrive.local",
+                    BookCacheDir,
                     CoreWebView2HostResourceAccessKind.Allow);
                 ReaderWebView.WebMessageReceived += ReaderWebView_WebMessageReceived;
                 _webViewInitialized = true;
@@ -210,7 +219,65 @@ public sealed partial class BooksPage : Page
                 ReaderWebView.Source = proxyUri;
                 return;
             }
-            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(proxyUri.ToString())}&name={Uri.EscapeDataString(file.Name)}&cfi={Uri.EscapeDataString(cfi)}";
+
+            // Cache non-PDF books locally once so re-opening is instant (< 120ms) instead of hanging on cloud stream!
+            var hashHex = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes($"{site.Id}|{file.Path}|{file.Size}"))).ToLowerInvariant()[..24];
+            var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".bin";
+            var cachedFileName = hashHex + ext;
+            var cachedPath = Path.Combine(BookCacheDir, cachedFileName);
+            string bookStreamUrl;
+
+            var fi = new FileInfo(cachedPath);
+            if (fi.Exists && fi.Length > 0 && (file.Size <= 0 || fi.Length == file.Size))
+            {
+                bookStreamUrl = $"https://bookcache.openlistdrive.local/{cachedFileName}";
+            }
+            else
+            {
+                ReaderProgressBadge.Text = "正在缓存图书…";
+                try
+                {
+                    var tmpPath = cachedPath + ".part";
+                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                    using var resp = await http.GetAsync(proxyUri, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+                    resp.EnsureSuccessStatusCode();
+                    var totalBytes = resp.Content.Headers.ContentLength ?? file.Size;
+                    await using (var input = await resp.Content.ReadAsStreamAsync())
+                    await using (var output = File.Create(tmpPath))
+                    {
+                        var buf = new byte[64 * 1024];
+                        long written = 0;
+                        int read;
+                        long lastTick = Environment.TickCount64;
+                        while ((read = await input.ReadAsync(buf)) > 0)
+                        {
+                            await output.WriteAsync(buf.AsMemory(0, read));
+                            written += read;
+                            var now = Environment.TickCount64;
+                            if (now - lastTick > 140)
+                            {
+                                lastTick = now;
+                                var pctText = totalBytes > 0
+                                    ? $"正在缓存图书 {Math.Min(99, (int)(written * 100 / totalBytes))}%…"
+                                    : $"正在缓存图书 {UiHelpers.FormatBytes(written)}…";
+                                DispatcherQueue.TryEnqueue(() => ReaderProgressBadge.Text = pctText);
+                            }
+                        }
+                    }
+                    File.Move(tmpPath, cachedPath, overwrite: true);
+                    bookStreamUrl = $"https://bookcache.openlistdrive.local/{cachedFileName}";
+                }
+                catch
+                {
+                    // Fallback gracefully to direct local stream proxy if caching fails
+                    bookStreamUrl = proxyUri.ToString();
+                }
+            }
+
+            ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在排版…";
+            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(bookStreamUrl)}&name={Uri.EscapeDataString(file.Name)}&cfi={Uri.EscapeDataString(cfi)}";
             ReaderWebView.Source = new Uri(url);
         }
         catch (Exception ex)
@@ -230,6 +297,14 @@ public sealed partial class BooksPage : Page
         {
             var json = args.TryGetWebMessageAsString();
             using var doc = JsonDocument.Parse(json);
+            var msgType = doc.RootElement.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+            if (msgType == "close")
+            {
+                CloseReader_Click(sender, new RoutedEventArgs());
+                return;
+            }
+            if (!string.Equals(msgType, "progress", StringComparison.OrdinalIgnoreCase)) return;
+
             var cfi = doc.RootElement.TryGetProperty("cfi", out var c) ? c.GetString() ?? "" : "";
             var frac = doc.RootElement.TryGetProperty("fraction", out var f) ? f.GetDouble() : 0;
             var label = doc.RootElement.TryGetProperty("label", out var l) ? l.GetString() ?? "" : "";

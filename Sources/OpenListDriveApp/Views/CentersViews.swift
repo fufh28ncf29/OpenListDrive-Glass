@@ -1064,51 +1064,138 @@ struct MacMusicCenterView: View {
 
     @ViewBuilder
     private var immersiveStage: some View {
-        HStack(spacing: 28) {
-            VStack(spacing: 14) {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(LinearGradient(colors: [.accentColor.opacity(0.6), .purple.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 240, height: 240)
-                    .overlay(Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.85)))
-                Text(audio.currentEntry?.title ?? "从「全部歌曲」点选一首开始播放")
-                    .font(.title3.weight(.bold))
-                    .lineLimit(2)
-                Text(audio.lyricSourceLabel.isEmpty ? "支持本地 .lrc + LRCLIB 自动匹配" : audio.lyricSourceLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 16) {
-                    Button { audio.previous() } label: { Image(systemName: "backward.fill").font(.title3) }
-                        .buttonStyle(.bordered)
-                    Button { audio.togglePlayPause() } label: { Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill").font(.title2) }
-                        .buttonStyle(.borderedProminent)
-                    Button { audio.next(userInitiated: true) } label: { Image(systemName: "forward.fill").font(.title3) }
-                        .buttonStyle(.bordered)
-                }
-            }
-            .frame(width: 300)
+        let seed = audio.currentEntry?.title ?? "OpenList"
+        let palettes: [[Color]] = [
+            [Color(red: 0.12, green: 0.21, blue: 0.38), Color(red: 0.30, green: 0.16, blue: 0.42), Color(red: 0.06, green: 0.08, blue: 0.13)],
+            [Color(red: 0.30, green: 0.12, blue: 0.28), Color(red: 0.50, green: 0.20, blue: 0.38), Color(red: 0.08, green: 0.06, blue: 0.10)],
+            [Color(red: 0.10, green: 0.28, blue: 0.24), Color(red: 0.16, green: 0.42, blue: 0.38), Color(red: 0.05, green: 0.09, blue: 0.10)]
+        ]
+        let pal = palettes[abs(seed.hashValue) % palettes.count]
 
-            lyricsScrollView
+        ZStack {
+            LinearGradient(colors: pal, startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [pal[1].opacity(0.65), .clear], center: .topTrailing, startRadius: 30, endRadius: 480)
+            RadialGradient(colors: [pal[0].opacity(0.55), .clear], center: .bottomLeading, startRadius: 20, endRadius: 420)
+            Color.black.opacity(0.24)
+
+            HStack(spacing: 36) {
+                VStack(spacing: 16) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(LinearGradient(colors: Array(pal.prefix(2)), startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 268, height: 268)
+                            .shadow(color: .black.opacity(0.45), radius: 26, x: 0, y: 14)
+                        Image(systemName: "opticaldisc.fill")
+                            .font(.system(size: 86))
+                            .foregroundStyle(.white.opacity(0.86))
+                    }
+                    .scaleEffect(audio.isPlaying ? 1.0 : 0.90)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.72), value: audio.isPlaying)
+
+                    VStack(spacing: 4) {
+                        Text(audio.currentEntry?.title ?? "从「全部」点选一首歌开始播放")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        Text(audio.lyricSourceLabel.isEmpty ? "支持同目录 .lrc + LRCLIB / 网易云双语同步" : audio.lyricSourceLabel)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.68))
+                    }
+
+                    // Live Progress Scrubber
+                    VStack(spacing: 4) {
+                        Slider(
+                            value: Binding(get: { audio.currentTime }, set: { audio.seek(to: $0) }),
+                            in: 0...max(audio.duration, 1)
+                        )
+                        .tint(.white)
+                        HStack {
+                            Text(macClock(audio.currentTime))
+                            Spacer()
+                            Text(macClock(audio.duration))
+                        }
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.68))
+                    }
+
+                    // Full 5-Button Apple Music / OuterTune Transport Row
+                    HStack(spacing: 18) {
+                        Button { audio.toggleShuffle() } label: {
+                            Image(systemName: "shuffle")
+                                .font(.body)
+                                .foregroundStyle(audio.isShuffle ? Color(red: 0.48, green: 0.75, blue: 1.0) : .white.opacity(0.65))
+                        }
+                        Button { audio.previous() } label: {
+                            Image(systemName: "backward.fill").font(.title3).foregroundStyle(.white)
+                        }
+                        Button { audio.togglePlayPause() } label: {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: audio.isPlaying ? 18 : 28, style: .continuous)
+                                    .fill(.white)
+                                    .frame(width: 56, height: 56)
+                                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.title2.weight(.bold))
+                                    .foregroundStyle(Color.black.opacity(0.9))
+                            }
+                            .animation(.easeInOut(duration: 0.2), value: audio.isPlaying)
+                        }
+                        Button { audio.next(userInitiated: true) } label: {
+                            Image(systemName: "forward.fill").font(.title3).foregroundStyle(.white)
+                        }
+                        Button { audio.cycleRepeat() } label: {
+                            Image(systemName: audio.repeatMode == .one ? "repeat.1" : "repeat")
+                                .font(.body)
+                                .foregroundStyle(audio.repeatMode == .off ? .white.opacity(0.65) : Color(red: 0.48, green: 0.75, blue: 1.0))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(width: 316)
+
+                lyricsScrollView
+            }
+            .padding(28)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private func macClock(_ secs: Double) -> String {
+        guard secs.isFinite && secs >= 0 else { return "0:00" }
+        let s = Int(secs)
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 
     @ViewBuilder
     private var lyricsScrollView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if audio.lyrics.isEmpty {
-                    Text("暂无同步歌词（播放歌曲后自动读取同目录 .lrc 或请求 LRCLIB）")
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 40)
-                } else {
-                    ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
-                        lyricRowButton(index: idx, line: line)
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    Spacer().frame(height: 80)
+                    if audio.lyrics.isEmpty {
+                        Text("暂无同步歌词（播放歌曲后自动读取同目录 .lrc 或请求 LRCLIB）")
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(0.55))
+                            .padding(.top, 40)
+                    } else {
+                        ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
+                            lyricRowButton(index: idx, line: line)
+                                .id(idx)
+                        }
+                    }
+                    Spacer().frame(height: 120)
+                }
+                .padding(.horizontal, 16)
+            }
+            .onChange(of: audio.activeLyricIndex) { _, newIdx in
+                if newIdx >= 0 && newIdx < audio.lyrics.count {
+                    withAnimation(.easeInOut(duration: 0.34)) {
+                        proxy.scrollTo(newIdx, anchor: .center)
                     }
                 }
             }
-            .padding(16)
         }
     }
 
@@ -1117,10 +1204,19 @@ struct MacMusicCenterView: View {
         return Button {
             audio.seek(to: Double(line.timeMs) / 1000.0)
         } label: {
-            Text(line.text)
-                .font(isActive ? .title2.weight(.bold) : .title3)
-                .foregroundStyle(isActive ? Color.primary : Color.secondary.opacity(0.65))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.text)
+                    .font(.system(size: isActive ? 28 : 21, weight: isActive ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(isActive ? 1.0 : 0.38))
+                if let tr = line.translation, !tr.isEmpty {
+                    Text(tr)
+                        .font(.system(size: isActive ? 17 : 14, weight: .regular))
+                        .foregroundStyle(Color(red: 0.76, green: 0.88, blue: 1.0).opacity(isActive ? 0.92 : 0.34))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .scaleEffect(isActive ? 1.02 : 0.98, anchor: .leading)
+            .animation(.easeOut(duration: 0.25), value: isActive)
         }
         .buttonStyle(.plain)
     }

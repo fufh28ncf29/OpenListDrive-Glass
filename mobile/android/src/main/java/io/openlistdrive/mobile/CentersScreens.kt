@@ -1119,39 +1119,10 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
         if (tab == 3) {
-            val cur = audioController.queueState.currentEntry
-            Column(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFF1A2236), Color(0xFF10131C))))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(cur?.title ?: "从「歌曲」点选一首歌开始播放", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (audioController.lyricSourceLabel.isNotBlank()) {
-                    Text(audioController.lyricSourceLabel, color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
-                }
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
-                    items(audioController.lyrics.indices.toList()) { idx ->
-                        val line = audioController.lyrics[idx]
-                        val active = idx == audioController.activeLyricIndex
-                        Column(Modifier.fillMaxWidth().clickable { audioController.seekTo(line.timeMs) }) {
-                            Text(
-                                text = line.text,
-                                color = if (active) Color.White else Color.White.copy(alpha = 0.48f),
-                                style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                            )
-                            if (!line.translation.isNullOrBlank()) {
-                                Text(
-                                    text = line.translation!!,
-                                    color = if (active) Color(0xFFD0E3FF) else Color.White.copy(alpha = 0.35f),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            OuterTuneEmbeddedMusicStage(
+                controller = audioController,
+                modifier = Modifier.weight(1f).padding(bottom = 86.dp)
+            )
         } else if (scopes.isEmpty() && !browseRootTemp) {
             EmptyScopesCard(
                 icon = Icons.Default.MusicNote,
@@ -1172,8 +1143,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                     ElevatedCard(
                         onClick = {
                             val first = tracks.first()
-                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first)
-                            tab = 3
+                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first, openImmersive = true)
                         },
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -1197,8 +1167,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                     ElevatedCard(
                         onClick = {
                             val first = tracks.first()
-                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first)
-                            tab = 3
+                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first, openImmersive = true)
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1220,8 +1189,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                     ElevatedCard(
                         onClick = {
                             val folder = item.path.substringBeforeLast('/', "/")
-                            audioController.playFromFolder(drive, folder, songs, item)
-                            tab = 3
+                            audioController.playFromFolder(drive, folder, songs, item, openImmersive = true)
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

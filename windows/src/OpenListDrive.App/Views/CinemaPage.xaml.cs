@@ -206,6 +206,18 @@ public sealed partial class CinemaPage : Page
                 }
                 LaunchNativePlayer(item, string.IsNullOrWhiteSpace(title) ? item.Name : title, siblings.Count > 0 ? siblings : null);
             }
+            else if (msgType == "scope_deleted")
+            {
+                var sid = root.TryGetProperty("scope_id", out var se) ? se.GetString() ?? "" : "";
+                var rp = root.TryGetProperty("root_path", out var rpe) ? rpe.GetString() ?? "" : "";
+                if (!string.IsNullOrWhiteSpace(sid))
+                    _coordinator.Database.DeleteLibraryScope(sid);
+                if (!string.IsNullOrWhiteSpace(rp) && _coordinator.SelectedSite is { } curSite)
+                {
+                    foreach (var sc in _coordinator.Database.ListLibraryScopes().Where(s => s.SiteId == curSite.Id && string.Equals(s.RootPath, rp, StringComparison.OrdinalIgnoreCase)))
+                        _coordinator.Database.DeleteLibraryScope(sc.ScopeId);
+                }
+            }
             else if (msgType == "scraper_saved" && root.TryGetProperty("config", out var cfgEl))
             {
                 var cur = MediaScraperService.Shared.Settings;

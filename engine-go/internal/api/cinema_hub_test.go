@@ -141,6 +141,9 @@ func TestCinemaHubSeriesCollapseMultiVersionIsolationAndRichScrape(t *testing.T)
 	if uiResp.StatusCode != 200 {
 		t.Fatalf("expected 200 for /v1/cinema-ui, got %d", uiResp.StatusCode)
 	}
+	if strings.Contains(string(cinemaPage), `onclick="event.stopPropagation()"`) {
+		t.Fatalf("cinema_ui.html must NOT attach inline stopPropagation on .modal (breaks document click delegation!)")
+	}
 	uiResp.Body.Close()
 
 	unauth := doReq(http.MethodGet, "/v1/cinema/home?site_id="+siteID, "wrong-key", nil)

@@ -59,7 +59,7 @@ public actor GlassEngineClient {
             if let p = proxyURL {
                 env["HTTPS_PROXY"] = p
                 env["HTTP_PROXY"] = p
-                env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+                env["NO_PROXY"] = "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
                 proc.environment = env
             }
         }

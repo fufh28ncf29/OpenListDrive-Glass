@@ -623,7 +623,10 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     pickerDir: '/',
     pickerDirs: [],
     pickerVideoCount: 0,
+    pickerLoading: false,
+    pickerError: '',
     pickerKind: 'tv',
+    pickerLabel: '',
     pickerWriteback: true,
     renamePlan: [],
     renameScopeIdx: 0,
@@ -1398,8 +1401,10 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
               <button class="btn-glass" style="padding:7px 12px;font-size:12.5px;" data-act="picker-go">打开</button>
             </div>
             <div style="max-height:190px;overflow-y:auto;padding-right:4px;">
-              ${(state.pickerDirs || []).length === 0 ? `<div style="font-size:12.5px;color:var(--text-dim);padding:10px;">此目录下无子文件夹（当前目录含 ${state.pickerVideoCount || 0} 个视频文件）</div>` :
-                state.pickerDirs.map(d => `<div class="list-row clickable" data-act="picker-enter" data-path="${esc(d.path)}">
+              ${state.pickerLoading ? `<div style="font-size:12.5px;color:var(--gold);padding:12px;">正在读取云盘目录…</div>`
+                : state.pickerError ? `<div style="font-size:12.5px;color:var(--rose);padding:10px;">读取失败：${esc(state.pickerError)} <button class="btn-glass" style="padding:4px 10px;font-size:12px;margin-left:8px;" data-act="picker-go">重试</button></div>`
+                : (state.pickerDirs || []).length === 0 ? `<div style="font-size:12.5px;color:var(--text-dim);padding:10px;">此目录下无子文件夹（当前目录含 ${state.pickerVideoCount || 0} 个视频文件）</div>`
+                : state.pickerDirs.map(d => `<div class="list-row clickable" data-act="picker-enter" data-path="${esc(d.path)}">
                   <span>📁 ${esc(d.name)}</span><span style="font-size:12px;color:var(--text-dim);">进入 ›</span>
                 </div>`).join('')}
             </div>
@@ -1416,11 +1421,12 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
             </div>
             <div class="field">
               <label>自定义标签名称（可选）</label>
-              <input id="pickerLabelInput" type="text" placeholder="留空自动使用文件夹名">
+              <input id="pickerLabelInput" type="text" value="${esc(state.pickerLabel || '')}" placeholder="留空自动使用文件夹名">
             </div>
           </div>
         </div>`;
       foot = `
+        <button class="btn-glass" data-act="close-modal">关闭</button>
         <button class="btn-glass" data-act="resync-scopes">🔄 刷新全部目录</button>
         <button class="btn-gold" data-act="add-scope-confirm" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '正在扫描入库…' : '+ 添加当前目录并扫描'}</button>`;
     } else if (m.type === 'settings') {
@@ -1571,7 +1577,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     }
 
     root.innerHTML = `<div class="modal-backdrop" data-act="backdrop-close">
-      <div class="modal" onclick="event.stopPropagation()">
+      <div class="modal">
         <div class="modal-head"><h3>${title}</h3><button class="modal-close" data-act="close-modal">✕</button></div>
         <div class="modal-body">${body}</div>
         <div class="modal-foot">${foot}</div>
@@ -1581,13 +1587,20 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 
   async function loadPickerDir(dir) {
     state.pickerDir = dir || '/';
+    state.pickerLoading = true;
+    state.pickerError = '';
+    renderModal();
     try {
       const res = await api('/v1/cinema/openlist/ls', { method: 'POST', body: { site_id: SITE_ID, dir_path: state.pickerDir } });
       state.pickerDir = res.dir_path || '/';
       state.pickerDirs = res.dirs || [];
       state.pickerVideoCount = res.video_count || 0;
+      state.pickerLoading = false;
       renderModal();
     } catch(e) {
+      state.pickerLoading = false;
+      state.pickerError = e.message || '无法连接 OpenList';
+      renderModal();
       toast('读取 OpenList 目录失败：' + e.message, 4000);
     }
   }
@@ -1610,7 +1623,11 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     if (!el) return;
     const act = el.getAttribute('data-act');
 
-    if (act === 'backdrop-close' || act === 'close-modal') { closeModal(); return; }
+    if (act === 'close-modal') { closeModal(); return; }
+    if (act === 'backdrop-close') {
+      if (e.target === el) closeModal();
+      return;
+    }
     if (act === 'back') { state.tab = state.prevTab || 'home'; state.detail = null; render(); return; }
     if (act === 'nav') {
       state.tab = el.getAttribute('data-tab');
@@ -1748,10 +1765,11 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     }
     if (act === 'del-scope') {
       const sid = el.getAttribute('data-id');
+      const scObj = ((state.home && state.home.scopes) || []).find(x => x.scope_id === sid);
       try {
         await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID, scope_id: sid, delete: true } });
         toast('已移除影视目录');
-        emitHost({ type: 'scopes_changed' });
+        emitHost({ type: 'scope_deleted', scope_id: sid, root_path: scObj ? scObj.root_path : '' });
         await loadHome(true);
         renderModal();
       } catch(err) { toast('移除失败：' + err.message); }
@@ -1986,6 +2004,8 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       render();
       const inp = document.getElementById('wallSearchInput');
       if (inp) { inp.focus(); inp.selectionStart = inp.selectionEnd = inp.value.length; }
+    } else if (e.target.id === 'pickerLabelInput') {
+      state.pickerLabel = e.target.value;
     } else if (e.target.id === 'globalSearchInput' && state.modal && state.modal.type === 'search') {
       state.modal.query = e.target.value;
       renderModal();
@@ -1996,6 +2016,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 
   document.addEventListener('change', e => {
     if (e.target.id === 'wallSortSelect') { state.sortBy = e.target.value; render(); }
+    else if (e.target.id === 'pickerKindSel') { state.pickerKind = e.target.value; }
   });
 
   document.addEventListener('keydown', e => {

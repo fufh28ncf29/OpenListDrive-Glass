@@ -156,7 +156,7 @@ internal class AndroidAudioController(private val appContext: Context) {
         activeLyricIndex = LrcParser.activeLineIndex(lyrics, clamped)
     }
 
-    fun setVolume(v: Float) {
+    fun updateVolume(v: Float) {
         val clamped = v.coerceIn(0f, 1f)
         volume = clamped
         player?.volume = clamped

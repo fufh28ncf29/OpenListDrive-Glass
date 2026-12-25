@@ -843,7 +843,7 @@ internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioContr
                                 onNext = { audioController.next(userInitiated = true); pushPlaybackState(webViewRef) },
                                 onPrev = { audioController.previous(); pushPlaybackState(webViewRef) },
                                 onSeek = { sec -> audioController.seekTo((sec * 1000.0).toLong()); pushPlaybackState(webViewRef) },
-                                onVolume = { v -> audioController.setVolume(v); pushPlaybackState(webViewRef) },
+                                onVolume = { v -> audioController.updateVolume(v); pushPlaybackState(webViewRef) },
                                 onToggleShuffle = { audioController.toggleShuffle(); pushPlaybackState(webViewRef) },
                                 onCycleRepeat = { audioController.cycleRepeat(); pushPlaybackState(webViewRef) },
                                 onDownload = { path, name, sign, size ->

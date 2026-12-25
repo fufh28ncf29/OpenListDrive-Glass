@@ -28,15 +28,19 @@ func (s *Server) booksKey() string {
 }
 
 func (s *Server) authorizedBooks(reqPath, token string) bool {
-	if reqPath != "/v1/book-library" &&
-		reqPath != "/v1/book-fetch" &&
-		!strings.HasPrefix(reqPath, "/v1/books/") &&
-		reqPath != "/v1/scopes" &&
-		reqPath != "/v1/favorites" &&
-		reqPath != "/v1/progress" {
+	switch reqPath {
+	case "/v1/book-library",
+		"/v1/book-fetch",
+		"/v1/books/feed",
+		"/v1/books/openlist/ls",
+		"/v1/books/sync-scope",
+		"/v1/books/favorite",
+		"/v1/books/progress",
+		"/v1/books/cover":
+		return subtle.ConstantTimeCompare([]byte(token), []byte(s.booksKey())) == 1
+	default:
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(s.booksKey())) == 1
 }
 
 func (s *Server) booksAssetAuthorized(r *http.Request) bool {

@@ -433,239 +433,318 @@ private struct IOSCinemaHubWebView: UIViewRepresentable {
 
 struct MobileMusicCenterView: View {
     let drive: Drive
+    var hasBottomTabBar: Bool = true
     @ObservedObject private var store = MobileCentersStore.shared
     @ObservedObject private var audio = MobileAudioPlayerController.shared
-    @State private var songs: [Entry] = []
-    @State private var tab = 0
-    @State private var showAddScope = false
-    @State private var newMusicPath = "/"
-    @State private var showRootFallback = false
-    private let audioExts: Set<String> = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "alac"]
+    @Environment(\.colorScheme) private var colorScheme
 
-    private var musicScopes: [MobileCenterScope] {
-        store.scopes.filter { $0.kind == "music" }
-    }
+    @State private var hubURL: URL?
+    @State private var statusMessage = "正在启动 MeloX 统一音乐引擎…"
+    @State private var bootFailed = false
+    @State private var shareItem: MusicSharePayload?
+    @State private var playbackStateJSON = ""
 
-    private var groupedAlbums: [(String, [Entry])] {
-        Dictionary(grouping: songs) { item in
-            let name = (item.folder as NSString).lastPathComponent
-            return name.isEmpty || name == "/" ? "未分类专辑" : name
-        }.sorted { $0.value.count > $1.value.count }
-    }
-
-    private var groupedArtists: [(String, [Entry])] {
-        Dictionary(grouping: songs) { item in
-            let stem = (item.name as NSString).deletingPathExtension
-            if let r = stem.range(of: " - ") {
-                let a = String(stem[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-                if !a.isEmpty { return a }
-            }
-            return "未知歌手"
-        }.sorted { $0.value.count > $1.value.count }
+    private struct MusicSharePayload: Identifiable {
+        let id = UUID()
+        let url: URL
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 10) {
-                Picker("", selection: $tab) {
-                    Text("歌曲").tag(0)
-                    Text("专辑").tag(2)
-                    Text("歌手").tag(3)
-                    Text("✨ 歌词").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
+        GeometryReader { geo in
+            let safeTop = Int(geo.safeAreaInsets.top)
+            let safeBottom = Int(geo.safeAreaInsets.bottom) + (hasBottomTabBar ? 62 : 10)
+            let theme = colorScheme == .light ? "light" : "dark"
 
-                if tab == 1 {
-                    lyricsView
-                } else if musicScopes.isEmpty && !showRootFallback {
-                    VStack(spacing: 10) {
-                        Image(systemName: "music.note.list").font(.largeTitle).foregroundStyle(.secondary)
-                        Text("尚未添加音乐目录").font(.headline)
-                        Text("默认不扫描根目录，避免打开卡顿。").font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button("+ 添加音乐目录") { showAddScope = true }.buttonStyle(.borderedProminent)
-                            Button("临时浏览根目录") { showRootFallback = true; Task { await reloadSongs() } }.buttonStyle(.bordered)
-                        }
-                    }
-                    .frame(maxWidth: .infinity).padding(24)
-                    .liquidGlassCard(cornerRadius: 18)
-                    .padding()
-                    Spacer()
-                } else if tab == 2 {
-                    List(groupedAlbums, id: \.0) { albumName, tracks in
-                        Button {
-                            if let first = tracks.first {
-                                audio.playFromFolder(drive: drive, folderPath: first.folder, entries: tracks, startEntry: first)
-                                audio.showExpandedSheet = true
-                            }
-                        } label: {
-                            HStack {
-                                Image(systemName: "opticaldisc.fill").foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading) {
-                                    Text(albumName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text("\(tracks.count) 首歌曲").font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                } else if tab == 3 {
-                    List(groupedArtists, id: \.0) { artistName, tracks in
-                        Button {
-                            if let first = tracks.first {
-                                audio.playFromFolder(drive: drive, folderPath: first.folder, entries: tracks, startEntry: first)
-                                audio.showExpandedSheet = true
-                            }
-                        } label: {
-                            HStack {
-                                Image(systemName: "person.crop.circle.fill").foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading) {
-                                    Text(artistName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text("\(tracks.count) 首歌曲").font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
+            ZStack {
+                Color(red: colorScheme == .light ? 0.961 : 0.020,
+                      green: colorScheme == .light ? 0.961 : 0.020,
+                      blue: colorScheme == .light ? 0.969 : 0.027)
+                    .ignoresSafeArea()
+
+                if let hubURL {
+                    IOSMusicHubWebView(
+                        address: hubURL,
+                        safeTop: safeTop,
+                        safeBottom: safeBottom,
+                        theme: theme,
+                        playbackStateJSON: playbackStateJSON,
+                        onMessage: { payload in handleMusicBridgeMessage(payload) }
+                    )
+                    .ignoresSafeArea()
                 } else {
-                    songsListView
+                    VStack(spacing: 14) {
+                        if !bootFailed {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "music.note.list")
+                                .font(.system(size: 38))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(statusMessage)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        if bootFailed {
+                            Button("重新连接音乐中心") {
+                                Task { await bootstrapAndLoad(safeTop: safeTop, safeBottom: safeBottom) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(28)
                 }
             }
-            .navigationTitle("音乐中心")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showAddScope = true } label: { Image(systemName: "folder.badge.plus") } } }
-            .task { await reloadSongs() }
-            .sheet(isPresented: $showAddScope) {
-                NavigationStack {
-                    Form { TextField("云盘音乐目录（如 /Music）", text: $newMusicPath).textInputAutocapitalization(.never) }
-                        .navigationTitle("添加音乐目录")
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) { Button("取消") { showAddScope = false } }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("添加") {
-                                    store.scopes.append(MobileCenterScope(rootPath: newMusicPath, kind: "music", writebackNfo: false))
-                                    store.save(); showAddScope = false
-                                    Task { await reloadSongs() }
-                                }.bold()
-                            }
-                        }
+            .task(id: drive.siteID) {
+                await bootstrapAndLoad(safeTop: safeTop, safeBottom: safeBottom)
+            }
+            .task {
+                while !Task.isCancelled {
+                    playbackStateJSON = makePlaybackStateJSON()
+                    try? await Task.sleep(nanoseconds: audio.isPlaying ? 180_000_000 : 500_000_000)
                 }
             }
         }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
     }
 
-    private func reloadSongs() async {
-        let roots = musicScopes.map(\.rootPath)
-        if roots.isEmpty && !showRootFallback {
-            songs = []
+    private func makePlaybackStateJSON() -> String {
+        let rep: String = switch audio.repeatMode {
+        case .one: "one"
+        case .all: "all"
+        case .off: "off"
+        }
+        let dict: [String: Any] = [
+            "path": audio.currentEntry?.entry.id ?? "",
+            "is_playing": audio.isPlaying,
+            "position_ms": Int64(max(0, audio.currentTime * 1000)),
+            "duration_ms": Int64(max(0, audio.duration * 1000)),
+            "shuffle": audio.isShuffle,
+            "repeat": rep,
+            "volume": Double(audio.volume)
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else { return "{}" }
+        return str
+    }
+
+    private func bootstrapAndLoad(safeTop: Int, safeBottom: Int) async {
+        bootFailed = false
+        hubURL = nil
+        statusMessage = "正在启动 MeloX 统一音乐引擎…"
+
+        let engine = MobileGlassEngineClient.shared
+        for _ in 0..<20 {
+            if engine.port > 0 && !engine.token.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        let port = engine.port
+        let token = engine.token
+        guard port > 0, !token.isEmpty else {
+            bootFailed = true
+            statusMessage = "本机统一引擎尚未就绪，请稍候点击重试"
             return
         }
-        songs = await scanFolderMedia(drive: drive, roots: roots.isEmpty ? ["/"] : roots, exts: audioExts)
+
+        let scopePayloads: [[String: Any]] = store.scopes
+            .filter { $0.kind == "music" }
+            .map { sc in
+                [
+                    "scope_id": sc.id,
+                    "site_id": drive.siteID,
+                    "root_path": sc.rootPath,
+                    "kind": "music",
+                    "label": (sc.rootPath as NSString).lastPathComponent
+                ]
+            }
+
+        let body: [String: Any] = [
+            "site_id": drive.siteID,
+            "openlist_url": drive.base.absoluteString,
+            "openlist_token": drive.token,
+            "scopes": scopePayloads
+        ]
+
+        if let bootURL = URL(string: "http://127.0.0.1:\(port)/v1/music/bootstrap"),
+           let data = try? JSONSerialization.data(withJSONObject: body) {
+            var req = URLRequest(url: bootURL)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.httpBody = data
+            _ = try? await URLSession.shared.data(for: req)
+        }
+
+        let key = SHA256.hash(data: Data(("glass-music:" + token).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let encodedSite = drive.siteID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? drive.siteID
+        let theme = colorScheme == .light ? "light" : "dark"
+        hubURL = URL(string: "http://127.0.0.1:\(port)/v1/music-ui#key=\(key)&site_id=\(encodedSite)&platform=ios&safe_top=\(safeTop)&safe_bottom=\(safeBottom)&theme=\(theme)")
     }
 
-    @ViewBuilder
-    private var lyricsView: some View {
-        VStack(spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(audio.currentEntry?.title ?? "请先从歌曲列表点一首歌")
-                        .font(.headline.bold()).foregroundStyle(.white).lineLimit(1)
-                    Text(audio.lyricSourceLabel.isEmpty ? "本地 .lrc + LRCLIB / 网易云双语同步" : audio.lyricSourceLabel)
-                        .font(.caption2).foregroundStyle(.white.opacity(0.68))
-                }
-                Spacer()
-                if audio.hasActiveTrack {
-                    Button {
-                        audio.showExpandedSheet = true
-                    } label: {
-                        Label("全屏沉浸", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption.bold())
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(.white.opacity(0.18), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
+    private func handleMusicBridgeMessage(_ payload: [String: Any]) {
+        guard let msgType = payload["type"] as? String else { return }
+        switch msgType {
+        case "play_queue":
+            let startPath = payload["start_path"] as? String ?? ""
+            let wantShuffle = (payload["shuffle"] as? Bool) ?? false
+            var entries: [Entry] = []
+            if let arr = payload["tracks"] as? [[String: Any]] {
+                for row in arr {
+                    guard let rp = row["remote_path"] as? String, !rp.isEmpty else { continue }
+                    let dir = (rp as NSString).deletingLastPathComponent
+                    let nm = (row["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (rp as NSString).lastPathComponent
+                    let sg = row["sign"] as? String ?? ""
+                    let sz = (row["size"] as? NSNumber)?.int64Value ?? 0
+                    entries.append(Entry(name: nm, is_dir: false, size: sz, modified: nil, sign: sg, thumb: nil, raw_url: nil, folder: dir.isEmpty ? "/" : dir, provider: nil))
                 }
             }
-            Toggle("在线双语歌词自动补齐", isOn: $audio.lrclibAutoFetchEnabled)
-                .tint(Color(red: 0.45, green: 0.72, blue: 1.0))
-                .foregroundStyle(.white.opacity(0.85))
-                .font(.caption)
+            guard let start = entries.first(where: { $0.id.caseInsensitiveCompare(startPath) == .orderedSame }) ?? entries.first else { return }
+            if wantShuffle && !audio.isShuffle { audio.toggleShuffle() }
+            audio.playFromFolder(drive: drive, folderPath: start.folder, entries: entries, startEntry: start)
+            playbackStateJSON = makePlaybackStateJSON()
+        case "toggle_play":
+            audio.togglePlayPause()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "next":
+            audio.next(userInitiated: true)
+            playbackStateJSON = makePlaybackStateJSON()
+        case "prev":
+            audio.previous()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "seek":
+            if let sec = (payload["position_sec"] as? NSNumber)?.doubleValue {
+                audio.seek(to: sec)
+                playbackStateJSON = makePlaybackStateJSON()
+            }
+        case "set_volume":
+            if let v = (payload["volume"] as? NSNumber)?.doubleValue {
+                audio.setVolume(v)
+                playbackStateJSON = makePlaybackStateJSON()
+            }
+        case "toggle_shuffle":
+            audio.toggleShuffle()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "cycle_repeat":
+            audio.cycleRepeat()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "apply_melox_audio":
+            if let cfg = payload["config"] as? [String: Any], let autoFetch = cfg["lyrics_auto_fetch"] as? Bool {
+                audio.lrclibAutoFetchEnabled = autoFetch
+            }
+        case "download":
+            guard let rp = payload["remote_path"] as? String, !rp.isEmpty else { return }
+            let dir = (rp as NSString).deletingLastPathComponent
+            let nm = (payload["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (rp as NSString).lastPathComponent
+            let sg = payload["sign"] as? String ?? ""
+            let sz = (payload["size"] as? NSNumber)?.int64Value ?? 0
+            let entry = Entry(name: nm, is_dir: false, size: sz, modified: nil, sign: sg, thumb: nil, raw_url: nil, folder: dir.isEmpty ? "/" : dir, provider: nil)
+            Task {
+                if let fileURL = try? await drive.downloadToFile(entry: entry, progress: { _ in }) {
+                    await MainActor.run { shareItem = MusicSharePayload(url: fileURL) }
+                }
+            }
+        case "scope_deleted":
+            if let rp = payload["root_path"] as? String, !rp.isEmpty {
+                store.scopes.removeAll { $0.kind == "music" && $0.rootPath.caseInsensitiveCompare(rp) == .orderedSame }
+                store.save()
+            }
+        default:
+            break
+        }
+    }
+}
 
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 16) {
-                        if audio.lyrics.isEmpty {
-                            Text("播放歌曲后自动加载同步歌词")
-                                .font(.callout).foregroundStyle(.white.opacity(0.55))
-                                .padding(.top, 60)
-                        } else {
-                            ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
-                                let isActive = idx == audio.activeLyricIndex
-                                Button {
-                                    audio.seek(to: Double(line.timeMs) / 1000.0)
-                                } label: {
-                                    VStack(spacing: 3) {
-                                        Text(line.text)
-                                            .font(isActive ? .title3.bold() : .body)
-                                            .foregroundStyle(.white.opacity(isActive ? 1.0 : 0.42))
-                                            .multilineTextAlignment(.center)
-                                        if let tr = line.translation, !tr.isEmpty {
-                                            Text(tr)
-                                                .font(.caption)
-                                                .foregroundStyle(Color(red: 0.75, green: 0.87, blue: 1.0).opacity(isActive ? 0.92 : 0.35))
-                                                .multilineTextAlignment(.center)
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.plain)
-                                .id(idx)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 20)
-                    .padding(.bottom, 80)
-                }
-                .onChange(of: audio.activeLyricIndex) { _, idx in
-                    if idx >= 0 && idx < audio.lyrics.count {
-                        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(idx, anchor: .center) }
-                    }
-                }
+private struct IOSMusicHubWebView: UIViewRepresentable {
+    let address: URL
+    let safeTop: Int
+    let safeBottom: Int
+    let theme: String
+    let playbackStateJSON: String
+    let onMessage: @MainActor ([String: Any]) -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var loadedURL: URL?
+        var lastSafeTop: Int = -1
+        var lastSafeBottom: Int = -1
+        var lastTheme: String = ""
+        var lastStateJSON: String = ""
+        var onMessage: @MainActor ([String: Any]) -> Void
+
+        init(onMessage: @escaping @MainActor ([String: Any]) -> Void) {
+            self.onMessage = onMessage
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if !lastStateJSON.isEmpty {
+                webView.evaluateJavaScript("window.__glassMusicPlaybackState && window.__glassMusicPlaybackState(\(lastStateJSON))", completionHandler: nil)
             }
         }
-        .padding(16)
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.11, green: 0.18, blue: 0.32), Color(red: 0.06, green: 0.08, blue: 0.14)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .padding(.horizontal)
-        .padding(.bottom, 86)
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "musicBridge" else { return }
+            if let dict = message.body as? [String: Any] {
+                onMessage(dict)
+            } else if let str = message.body as? String,
+                      let data = str.data(using: .utf8),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                onMessage(dict)
+            }
+        }
     }
 
-    @ViewBuilder
-    private var songsListView: some View {
-        List(songs, id: \.id) { item in
-            Button {
-                audio.playFromFolder(drive: drive, folderPath: item.folder, entries: songs, startEntry: item)
-                audio.showExpandedSheet = true
-            } label: {
-                HStack {
-                    Image(systemName: "music.note")
-                        .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading) {
-                        Text((item.name as NSString).deletingPathExtension)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                        Text(item.folder)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
+    func makeCoordinator() -> Coordinator { Coordinator(onMessage: onMessage) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.userContentController.add(context.coordinator, name: "musicBridge")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
+        let bg = UIColor(red: 5.0 / 255.0, green: 5.0 / 255.0, blue: 7.0 / 255.0, alpha: 1.0)
+        wv.isOpaque = false
+        wv.backgroundColor = bg
+        wv.scrollView.backgroundColor = bg
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        context.coordinator.loadedURL = address
+        context.coordinator.lastSafeTop = safeTop
+        context.coordinator.lastSafeBottom = safeBottom
+        context.coordinator.lastTheme = theme
+        wv.load(URLRequest(url: address))
+        return wv
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.onMessage = onMessage
+        if context.coordinator.loadedURL != address {
+            context.coordinator.loadedURL = address
+            context.coordinator.lastSafeTop = safeTop
+            context.coordinator.lastSafeBottom = safeBottom
+            context.coordinator.lastTheme = theme
+            context.coordinator.lastStateJSON = ""
+            uiView.load(URLRequest(url: address))
+            return
         }
+        if context.coordinator.lastSafeTop != safeTop || context.coordinator.lastSafeBottom != safeBottom {
+            context.coordinator.lastSafeTop = safeTop
+            context.coordinator.lastSafeBottom = safeBottom
+            uiView.evaluateJavaScript("window.__glassMusicSetSafeArea && window.__glassMusicSetSafeArea(\(safeTop), \(safeBottom))", completionHandler: nil)
+        }
+        if context.coordinator.lastTheme != theme {
+            context.coordinator.lastTheme = theme
+            uiView.evaluateJavaScript("window.__glassMusicSetTheme && window.__glassMusicSetTheme('\(theme)')", completionHandler: nil)
+        }
+        if !playbackStateJSON.isEmpty && context.coordinator.lastStateJSON != playbackStateJSON {
+            context.coordinator.lastStateJSON = playbackStateJSON
+            uiView.evaluateJavaScript("window.__glassMusicPlaybackState && window.__glassMusicPlaybackState(\(playbackStateJSON))", completionHandler: nil)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "musicBridge")
     }
 }
 

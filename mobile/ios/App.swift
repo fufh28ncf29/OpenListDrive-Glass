@@ -332,7 +332,9 @@ private struct RootShellView: View {
                         .padding(.vertical, 9)
                         .liquidGlassCapsule(interactive: false)
                 }
-                MobileLiquidGlassMiniPlayer()
+                if selectedTab != .music {
+                    MobileLiquidGlassMiniPlayer()
+                }
             }
             .padding(.bottom, 62)
         }
@@ -372,7 +374,7 @@ private struct RootShellView: View {
         case .cinema:
             MobileCinemaCenterView(drive: drive)
         case .music:
-            MobileMusicCenterView(drive: drive)
+            MobileMusicCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
         case .books:
             MobileBooksCenterView(drive: drive)
         case .devices:

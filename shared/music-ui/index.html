@@ -1,0 +1,2184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>OpenList Drive Glass × MeloX — 音乐中心</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+  }
+
+  body[data-theme="dark"] {
+    --m-bg: #050507;
+    --m-bg-layer: radial-gradient(960px 560px at 14% -10%, rgba(250, 45, 72, 0.16), transparent 60%),
+                  radial-gradient(840px 540px at 90% 0%, rgba(99, 102, 241, 0.14), transparent 58%),
+                  #050507;
+    --m-card: rgba(26, 26, 32, 0.78);
+    --m-glass: rgba(24, 24, 30, 0.68);
+    --m-glass-dock: rgba(28, 28, 36, 0.78);
+    --m-glass-strong: rgba(26, 26, 34, 0.94);
+    --m-pill: rgba(255, 255, 255, 0.085);
+    --m-pill-hover: rgba(255, 255, 255, 0.15);
+    --m-border: rgba(255, 255, 255, 0.11);
+    --m-border-spec: rgba(255, 255, 255, 0.22);
+    --m-text: #f7f7fa;
+    --m-muted: rgba(235, 235, 245, 0.58);
+    --m-divider: rgba(255, 255, 255, 0.075);
+    --m-accent: #fa2d48;
+    --m-accent-soft: rgba(250, 45, 72, 0.22);
+    --m-shadow: 0 18px 46px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  }
+
+  body[data-theme="light"] {
+    --m-bg: #f5f5f7;
+    --m-bg-layer: radial-gradient(960px 560px at 14% -10%, rgba(250, 45, 72, 0.10), transparent 60%),
+                  radial-gradient(840px 540px at 90% 0%, rgba(56, 189, 248, 0.10), transparent 58%),
+                  #f5f5f7;
+    --m-card: rgba(255, 255, 255, 0.86);
+    --m-glass: rgba(255, 255, 255, 0.76);
+    --m-glass-dock: rgba(255, 255, 255, 0.82);
+    --m-glass-strong: rgba(255, 255, 255, 0.96);
+    --m-pill: rgba(15, 23, 42, 0.06);
+    --m-pill-hover: rgba(15, 23, 42, 0.11);
+    --m-border: rgba(15, 23, 42, 0.09);
+    --m-border-spec: rgba(255, 255, 255, 0.95);
+    --m-text: #111116;
+    --m-muted: rgba(17, 17, 22, 0.55);
+    --m-divider: rgba(15, 23, 42, 0.08);
+    --m-accent: #fa2d48;
+    --m-accent-soft: rgba(250, 45, 72, 0.14);
+    --m-shadow: 0 14px 36px rgba(15, 23, 42, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+
+  body {
+    background: var(--m-bg-layer);
+    color: var(--m-text);
+    transition: background 0.26s ease, color 0.2s ease;
+  }
+
+  .app-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-top: var(--safe-top);
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
+
+  .lg-card {
+    background: var(--m-card);
+    border: 1px solid var(--m-border);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+  }
+  .lg-dock {
+    background: var(--m-glass-dock);
+    border: 1px solid var(--m-border-spec);
+    box-shadow: var(--m-shadow);
+    backdrop-filter: blur(34px) saturate(210%);
+    -webkit-backdrop-filter: blur(34px) saturate(210%);
+  }
+  .lg-strong {
+    background: var(--m-glass-strong);
+    border: 1px solid var(--m-border-spec);
+    box-shadow: var(--m-shadow);
+    backdrop-filter: blur(36px) saturate(210%);
+    -webkit-backdrop-filter: blur(36px) saturate(210%);
+  }
+
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--m-border);
+    background: var(--m-pill);
+    color: var(--m-text);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, transform 0.1s ease;
+  }
+  .pill-btn:hover { background: var(--m-pill-hover); }
+  .pill-btn:active { transform: scale(0.96); }
+  .pill-btn.accent {
+    background: var(--m-accent);
+    color: #fff;
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .pill-btn.active {
+    background: var(--m-accent);
+    color: #fff;
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .pill-btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+
+  .no-sb { scrollbar-width: none; -ms-overflow-style: none; }
+  .no-sb::-webkit-scrollbar { display: none; }
+
+  /* Top Context Header */
+  .top-bar {
+    flex-shrink: 0;
+    padding: 10px 16px 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    z-index: 20;
+  }
+  .brand-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 800;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, #fa2d48, #fb6b54);
+    box-shadow: 0 4px 14px rgba(250, 45, 72, 0.42);
+  }
+  .brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .badge-coral {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--m-accent-soft);
+    color: var(--m-accent);
+    font-variant-numeric: tabular-nums;
+  }
+  .top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  /* Main Scroll Stage */
+  .main-scroller {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 16px calc(164px + var(--safe-bottom));
+  }
+  .page-inner {
+    max-width: 1080px;
+    margin: 0 auto;
+  }
+
+  /* Hero Featured Card */
+  .hero-banner {
+    position: relative;
+    border-radius: 24px;
+    overflow: hidden;
+    padding: 22px 22px;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    background: linear-gradient(125deg, rgba(250,45,72,0.28), rgba(139,92,246,0.24) 55%, rgba(14,165,233,0.20));
+    border: 1px solid var(--m-border-spec);
+  }
+  .hero-left { min-width: 0; flex: 1; }
+  .hero-art {
+    width: 108px;
+    height: 108px;
+    border-radius: 18px;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.45);
+    border: 1px solid rgba(255,255,255,0.22);
+    background: #14141b;
+  }
+  .hero-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* Section Headings & Grids */
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 16px 0 10px;
+  }
+  .sec-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .sec-sub { font-size: 12px; color: var(--m-muted); }
+
+  .h-rail {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 12px;
+  }
+  .album-card {
+    border-radius: 18px;
+    padding: 10px;
+    cursor: pointer;
+    text-align: left;
+    color: var(--m-text);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: transform 0.16s ease;
+    width: 100%;
+  }
+  .h-rail .album-card { width: 152px; flex-shrink: 0; }
+  .album-card:hover { transform: translateY(-2px); }
+  .album-art {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+    background: rgba(255,255,255,0.06);
+  }
+  .album-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .lossless-chip {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 9px;
+    font-weight: 800;
+    background: rgba(250, 204, 21, 0.90);
+    color: #181003;
+  }
+
+  /* Track Rows */
+  .track-list {
+    border-radius: 20px;
+    overflow: hidden;
+  }
+  .track-row {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--m-divider);
+    cursor: pointer;
+    transition: background 0.14s ease;
+  }
+  .track-row:last-child { border-bottom: 0; }
+  .track-row:hover { background: var(--m-pill); }
+  .track-row.playing { background: var(--m-accent-soft); }
+  .track-art {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    overflow: hidden;
+    flex-shrink: 0;
+    position: relative;
+    background: rgba(255,255,255,0.08);
+  }
+  .track-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .track-meta { flex: 1; min-width: 0; }
+  .track-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track-row.playing .track-title { color: var(--m-accent); }
+  .track-sub { font-size: 11.5px; color: var(--m-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .fmt-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--m-pill);
+    color: var(--m-muted);
+    flex-shrink: 0;
+  }
+  .fmt-tag.lossless { background: rgba(234, 179, 8, 0.18); color: #facc15; }
+  .row-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 0;
+    background: transparent;
+    color: var(--m-muted);
+    font-size: 15px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .row-icon-btn:hover { background: var(--m-pill-hover); color: var(--m-text); }
+  .row-icon-btn.fav { color: var(--m-accent); }
+
+  /* Segmented Sub-Tabs inside Library */
+  .sub-seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--m-pill);
+    border: 1px solid var(--m-border);
+    gap: 2px;
+    overflow-x: auto;
+    max-width: 100%;
+    margin-bottom: 12px;
+  }
+  .sub-seg .pill-btn { border: 0; padding: 5px 12px; }
+
+  /* Animated 4-bar Equalizer */
+  @keyframes eqBounce {
+    0%, 100% { transform: scaleY(0.28); }
+    50% { transform: scaleY(1); }
+  }
+  .eq-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; color: var(--m-accent); }
+  .eq-bar { width: 2.5px; height: 14px; border-radius: 2px; background: currentColor; transform-origin: bottom; animation: eqBounce 0.72s ease-in-out infinite; }
+  .eq-bar:nth-child(2) { animation-delay: 0.18s; animation-duration: 0.60s; }
+  .eq-bar:nth-child(3) { animation-delay: 0.34s; animation-duration: 0.84s; }
+  .eq-bar:nth-child(4) { animation-delay: 0.12s; animation-duration: 0.68s; }
+  .eq-paused .eq-bar { animation: none; transform: scaleY(0.30); }
+
+  /* Signature MeloX Bottom Floating Mini-Player + Liquid Glass Pill Dock */
+  .bottom-chrome {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(10px + var(--safe-bottom));
+    z-index: 35;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    pointer-events: none;
+  }
+  .mini-player {
+    pointer-events: auto;
+    width: min(640px, 100%);
+    border-radius: 18px;
+    padding: 7px 11px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+  }
+  .mini-prog-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2.5px;
+    background: rgba(255,255,255,0.10);
+  }
+  .mini-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--m-accent);
+    transition: width 0.15s linear;
+  }
+  .mini-art {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: #14141c;
+  }
+  .mini-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mini-ctrl {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 0;
+    background: transparent;
+    color: var(--m-text);
+    font-size: 16px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mini-ctrl:hover { background: var(--m-pill-hover); }
+
+  .dock-row {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dock-pill {
+    border-radius: 999px;
+    padding: 4px 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .dock-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 15px;
+    border-radius: 999px;
+    border: 0;
+    background: transparent;
+    color: var(--m-text);
+    opacity: 0.74;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dock-item:hover { opacity: 1; }
+  .dock-item.active {
+    opacity: 1;
+    color: #ff4760;
+    background: radial-gradient(circle at 50% 42%, rgba(250,45,72,0.34), rgba(250,45,72,0.14) 70%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.28), 0 4px 16px rgba(250,45,72,0.22);
+  }
+  .dock-search-orb {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 1px solid var(--m-border-spec);
+    color: var(--m-text);
+    font-size: 17px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* === FULL-SCREEN BETTERLYRICS × APPLE MUSIC IMMERSIVE PLAYER ===
+     CRITICAL: Top header is PINNED (`flex-shrink: 0; z-index: 25`), outer container NEVER scrolls,
+     and lyrics scroll strictly inside `.lyrics-scroll` via `box.scrollTo` so Close button is NEVER clipped! */
+  .fs-player {
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #090910;
+    color: #ffffff;
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+  }
+  @keyframes meshDrift {
+    0% { transform: translate3d(-4%, -3%, 0) scale(1.08) rotate(0deg); }
+    50% { transform: translate3d(5%, 4%, 0) scale(1.16) rotate(8deg); }
+    100% { transform: translate3d(-4%, -3%, 0) scale(1.08) rotate(0deg); }
+  }
+  .fs-ambient {
+    position: absolute;
+    inset: -12%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(60% 55% at 22% 24%, rgba(250, 45, 72, 0.44), transparent 68%),
+      radial-gradient(56% 52% at 78% 28%, rgba(99, 102, 241, 0.42), transparent 68%),
+      radial-gradient(62% 58% at 54% 82%, rgba(14, 165, 233, 0.34), transparent 70%),
+      #090a12;
+    filter: blur(48px) saturate(165%);
+    animation: meshDrift 18s ease-in-out infinite;
+  }
+  .fs-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: rgba(6, 7, 13, 0.44);
+  }
+  .fs-header {
+    position: relative;
+    z-index: 25;
+    flex-shrink: 0;
+    padding: 12px 18px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .fs-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(255,255,255,0.12);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .fs-pill:hover { background: rgba(255,255,255,0.22); }
+  .fs-pill.close:hover { background: rgba(239,68,68,0.85); border-color: transparent; }
+
+  .fs-mobile-tabs {
+    position: relative;
+    z-index: 20;
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    padding-bottom: 6px;
+  }
+  .fs-body {
+    position: relative;
+    z-index: 10;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 6px 22px 16px;
+    gap: 18px;
+  }
+  .fs-left {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    min-height: 0;
+    flex: 1;
+  }
+  .fs-art-frame {
+    width: min(296px, 36vh, 72vw);
+    height: min(296px, 36vh, 72vw);
+    border-radius: 22px;
+    overflow: hidden;
+    box-shadow: 0 28px 72px rgba(0,0,0,0.62);
+    border: 1px solid rgba(255,255,255,0.20);
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    flex-shrink: 0;
+  }
+  .fs-art-frame.paused { transform: scale(0.92); }
+  .fs-art-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .fs-meta-box {
+    width: min(360px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  input[type="range"].fs-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.24);
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"].fs-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+  }
+  .fs-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .fs-ctrl-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 0;
+    background: rgba(255,255,255,0.08);
+    color: #fff;
+    font-size: 18px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .fs-ctrl-btn:hover { background: rgba(255,255,255,0.18); }
+  .fs-ctrl-btn.active { color: #ff4760; background: rgba(250,45,72,0.24); }
+  .fs-play-btn {
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    border: 0;
+    background: #ffffff;
+    color: #0b0b12;
+    font-size: 24px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .fs-right {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .lyrics-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    flex-shrink: 0;
+    font-size: 12px;
+    color: rgba(255,255,255,0.68);
+  }
+  .lyrics-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 30% 6px 45%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .lyric-line {
+    padding: 11px 10px;
+    border-radius: 16px;
+    cursor: pointer;
+    transform-origin: left center;
+    transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, filter 0.36s ease, background 0.18s ease;
+  }
+  .lyric-line:hover { background: rgba(255,255,255,0.07); opacity: 0.96 !important; filter: blur(0px) !important; }
+  .lyric-line.past { opacity: 0.30; transform: scale(0.97); }
+  .lyric-line.near { opacity: 0.48; transform: scale(0.985); }
+  .lyric-line.far  { opacity: 0.24; transform: scale(0.96); }
+  .blur-enabled .lyric-line.past { filter: blur(1.4px); }
+  .blur-enabled .lyric-line.near { filter: blur(1.0px); }
+  .blur-enabled .lyric-line.far  { filter: blur(2.2px); }
+  .lyric-line.active { opacity: 1 !important; filter: blur(0px) !important; transform: scale(1.03); }
+  .lyric-main { font-size: 24px; font-weight: 800; line-height: 1.38; letter-spacing: -0.015em; }
+  .lyric-trans { font-size: 14px; font-weight: 500; color: rgba(255,255,255,0.72); margin-top: 4px; }
+  .k-word {
+    display: inline-block;
+    white-space: pre-wrap;
+    background-image: linear-gradient(90deg, #ffffff var(--p, 0%), rgba(255,255,255,0.36) var(--p, 0%));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .k-word.glowing {
+    transform: translateY(-1px);
+    filter: drop-shadow(0 0 10px rgba(255,255,255,0.45));
+  }
+
+  /* Split Two-Column Desktop / Unfolded iPhone Duo / iPad mini 8 Landscape (>= 720px) */
+  @media (min-width: 720px) {
+    .fs-mobile-tabs { display: none; }
+    .fs-body { flex-direction: row; padding: 10px 36px 24px; gap: 36px; align-items: stretch; }
+    .fs-left { flex: 0 0 380px; }
+    .fs-right { display: flex !important; }
+    .fs-left.mobile-hidden, .fs-right.mobile-hidden { display: flex !important; }
+  }
+  @media (max-width: 719px) {
+    .fs-left.mobile-hidden, .fs-right.mobile-hidden { display: none !important; }
+    .lyric-main { font-size: 21px; }
+  }
+
+  /* Modals & DSP Drawer */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 75;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    background: rgba(4, 5, 10, 0.72);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .modal-card {
+    width: 100%;
+    max-width: 600px;
+    max-height: 86vh;
+    border-radius: 24px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-head {
+    padding: 15px 18px;
+    border-bottom: 1px solid var(--m-divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .modal-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 18px;
+  }
+  .modal-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--m-divider);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .text-input {
+    width: 100%;
+    padding: 9px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--m-border);
+    background: var(--m-pill);
+    color: var(--m-text);
+    font-size: 13px;
+    outline: none;
+  }
+  .text-input:focus { border-color: var(--m-accent); }
+  .eq-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .eq-band-box {
+    border-radius: 12px;
+    padding: 8px 6px;
+    background: var(--m-pill);
+    text-align: center;
+    font-size: 11px;
+  }
+  .dir-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--m-divider);
+  }
+  .dir-row:last-child { border-bottom: 0; }
+  .empty-card {
+    max-width: 460px;
+    margin: 44px auto 0;
+    border-radius: 26px;
+    padding: 32px 24px;
+    text-align: center;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(136px + var(--safe-bottom));
+    transform: translate(-50%, 10px);
+    z-index: 95;
+    border-radius: 999px;
+    padding: 9px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    max-width: 90vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hidden { display: none !important; }
+
+  /* 4-Device Touch & Narrow Foldable Optimization */
+  @media (pointer: coarse) {
+    .pill-btn { min-height: 36px; padding: 7px 13px; }
+    .row-icon-btn { width: 40px; height: 40px; }
+    .fs-pill { height: 42px; padding: 0 15px; }
+    .fs-ctrl-btn { width: 48px; height: 48px; }
+    .dock-item { padding: 7px 14px; }
+  }
+  @media (max-width: 500px) {
+    .top-bar { padding: 8px 12px 4px; }
+    .main-scroller { padding: 4px 12px calc(158px + var(--safe-bottom)); }
+    .compact-label { display: none; }
+    .hero-banner { padding: 16px; gap: 12px; }
+    .hero-art { width: 82px; height: 82px; }
+    .card-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .dock-item { padding: 6px 11px; }
+  }
+</style>
+</head>
+<body data-theme="dark">
+<div class="app-shell">
+
+  <!-- TOP COMPACT CONTEXT BAR -->
+  <header class="top-bar">
+    <div class="brand-wrap">
+      <div class="brand-logo">♫</div>
+      <span class="brand-title">音乐中心</span>
+      <span id="trackCountPill" class="badge-coral">0 首</span>
+      <span id="losslessCountPill" class="fmt-tag lossless hidden">0 无损</span>
+    </div>
+    <div class="top-actions">
+      <button data-action="open-dsp" class="pill-btn" title="MeloX v0.8.1 AutoMix / ReplayGain / 10段EQ">
+        <span style="width:7px;height:7px;border-radius:50%;background:#34d399;display:inline-block;"></span>
+        <span>AutoMix</span>
+      </button>
+      <button data-action="open-netease-modal" class="pill-btn" title="导入网易云歌单匹配云盘曲库">
+        <span>☁</span><span class="compact-label"> 网易云歌单</span>
+      </button>
+      <button data-action="open-folders-modal" class="pill-btn">
+        <span>📁</span><span class="compact-label"> 曲库目录</span>
+        <span id="scopeCountPill" class="badge-coral" style="padding:0 6px;">0</span>
+      </button>
+      <button data-action="rescan-all" id="rescanBtn" class="pill-btn">↻<span class="compact-label"> 扫描</span></button>
+      <button data-action="toggle-theme" id="themeBtn" class="pill-btn" title="切换深浅色液态玻璃">☀️</button>
+    </div>
+  </header>
+
+  <!-- MAIN SCROLLABLE VIEWPORT -->
+  <main id="mainScroller" class="main-scroller no-sb">
+    <div id="pageContainer" class="page-inner"></div>
+  </main>
+
+  <!-- SIGNATURE MELOX FLOATING MINI-PLAYER + BOTTOM LIQUID GLASS DOCK -->
+  <div class="bottom-chrome">
+    <div id="miniPlayer" data-action="open-fs-player" class="mini-player lg-dock hidden">
+      <div class="mini-art"><img id="miniArt" alt="" /></div>
+      <div style="flex:1;min-width:0;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span id="miniEq" class="eq-bars eq-paused"><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span></span>
+          <div id="miniTitle" style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未在播放</div>
+        </div>
+        <div id="miniSub" style="font-size:11px;color:var(--m-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">点击展开沉浸歌词播放器</div>
+      </div>
+      <button data-action="ctrl-toggle" id="miniPlayBtn" class="mini-ctrl" title="播放/暂停">▶</button>
+      <button data-action="ctrl-next" class="mini-ctrl" title="下一首">⏭</button>
+      <div class="mini-prog-track"><div id="miniProgFill" class="mini-prog-fill"></div></div>
+    </div>
+
+    <div class="dock-row">
+      <nav class="dock-pill lg-dock" id="bottomDock">
+        <button data-action="switch-tab" data-tab="home" class="dock-item active">
+          <span style="font-size:16px;">⌂</span><span>首页</span>
+        </button>
+        <button data-action="switch-tab" data-tab="library" class="dock-item">
+          <span style="font-size:16px;">♫</span><span>音乐库</span>
+        </button>
+        <button data-action="switch-tab" data-tab="playlists" class="dock-item">
+          <span style="font-size:16px;">☰</span><span>歌单</span>
+        </button>
+        <button data-action="open-dsp" class="dock-item">
+          <span style="font-size:16px;">⚙</span><span>音效</span>
+        </button>
+      </nav>
+      <button data-action="open-search" class="dock-search-orb lg-dock" title="搜索歌曲/歌手/专辑">🔍</button>
+    </div>
+  </div>
+
+  <!-- FULL-SCREEN APPLE MUSIC × BETTERLYRICS IMMERSIVE PLAYER -->
+  <div id="fsPlayer" class="fs-player hidden">
+    <div id="fsAmbient" class="fs-ambient"></div>
+    <div class="fs-scrim"></div>
+
+    <!-- PINNED TOP HEADER — GUARANTEED ALWAYS VISIBLE ON EVERY VIEWPORT! -->
+    <div id="fsHeader" class="fs-header" style="touch-action:none;">
+      <button data-action="close-fs-player" class="fs-pill">⌄ 收起</button>
+      <div style="text-align:center;min-width:0;flex:1;">
+        <div id="fsTopContext" style="font-size:11px;color:rgba(255,255,255,0.68);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">OpenList Drive · MeloX 无损直连</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button data-action="open-dsp" class="fs-pill" title="AutoMix & EQ">EQ</button>
+        <button data-action="close-fs-player" class="fs-pill close" title="关闭全屏播放器 (Esc)">✕</button>
+      </div>
+    </div>
+
+    <!-- Compact Mobile Switch (Cover vs Lyrics on < 720px) -->
+    <div class="fs-mobile-tabs">
+      <button data-action="fs-pane" data-pane="cover" id="fsPaneCoverBtn" class="pill-btn active" style="padding:4px 14px;">封面</button>
+      <button data-action="fs-pane" data-pane="lyrics" id="fsPaneLyricsBtn" class="pill-btn" style="padding:4px 14px;background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2);">逐字歌词</button>
+    </div>
+
+    <div class="fs-body">
+      <div id="fsLeft" class="fs-left">
+        <div id="fsArtFrame" class="fs-art-frame paused">
+          <img id="fsArt" alt="" />
+        </div>
+        <div class="fs-meta-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div style="min-width:0;flex:1;">
+              <div id="fsTitle" style="font-size:19px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未选择歌曲</div>
+              <div id="fsArtist" style="font-size:13px;color:rgba(255,255,255,0.72);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">—</div>
+            </div>
+            <button data-action="fs-fav" id="fsFavBtn" class="fs-ctrl-btn" title="喜欢">♡</button>
+            <button data-action="fs-download" class="fs-ctrl-btn" title="下载原文件">⬇</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span id="fsFmtBadge" class="fmt-tag lossless">FLAC 无损</span>
+            <span id="fsDspBadge" class="fmt-tag" style="background:rgba(16,185,129,0.22);color:#6ee7b7;">AutoMix · -14 LUFS</span>
+          </div>
+
+          <div>
+            <input id="fsSeekSlider" type="range" min="0" max="100" value="0" step="0.2" class="fs-range" />
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,0.62);font-variant-numeric:tabular-nums;margin-top:4px;">
+              <span id="fsTimeCur">00:00</span>
+              <span id="fsTimeDur">00:00</span>
+            </div>
+          </div>
+
+          <div class="fs-controls">
+            <button data-action="ctrl-shuffle" id="fsShuffleBtn" class="fs-ctrl-btn" title="随机播放">🔀</button>
+            <button data-action="ctrl-prev" class="fs-ctrl-btn" title="上一首">⏮</button>
+            <button data-action="ctrl-toggle" id="fsPlayBtn" class="fs-play-btn" title="播放/暂停">▶</button>
+            <button data-action="ctrl-next" class="fs-ctrl-btn" title="下一首">⏭</button>
+            <button data-action="ctrl-repeat" id="fsRepeatBtn" class="fs-ctrl-btn" title="循环模式">🔁</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:13px;opacity:0.7;">🔈</span>
+            <input id="fsVolSlider" type="range" min="0" max="1" step="0.02" value="0.9" class="fs-range" />
+            <span style="font-size:13px;opacity:0.7;">🔊</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="fsRight" class="fs-right mobile-hidden">
+        <div class="lyrics-header">
+          <span id="lrcSourceBadge">歌词来源：自动匹配</span>
+          <div style="display:flex;gap:6px;">
+            <button data-action="toggle-trans" id="lrcTransBtn" class="pill-btn" style="padding:3px 10px;background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.2);">译</button>
+            <button data-action="refetch-lyrics" class="pill-btn" style="padding:3px 10px;background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.2);">↻ 重搜</button>
+          </div>
+        </div>
+        <div id="lyricsScroll" class="lyrics-scroll no-sb blur-enabled"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SEARCH MODAL -->
+  <div id="searchModal" class="modal-backdrop hidden">
+    <div class="modal-card lg-strong">
+      <div class="modal-head">
+        <input id="searchInput" type="text" class="text-input" placeholder="搜索歌曲名、歌手、专辑或目录…" />
+        <button data-action="close-search" class="pill-btn" style="padding:5px 10px;">✕</button>
+      </div>
+      <div id="searchResults" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- OPENLIST MUSIC DIRECTORY MANAGER MODAL -->
+  <div id="foldersModal" class="modal-backdrop hidden">
+    <div class="modal-card lg-strong">
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:15px;">管理音乐曲库目录</strong>
+          <div style="font-size:11px;color:var(--m-muted);margin-top:2px;">仅扫描你选择的 OpenList 音乐文件夹，支持同目录 .lrc 歌词与封面</div>
+        </div>
+        <button data-action="close-folders-modal" class="pill-btn" style="padding:4px 9px;">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:11px;font-weight:700;color:var(--m-muted);margin-bottom:8px;">已添加的音乐目录</div>
+        <div id="activeScopesList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;">
+          <span style="font-size:11px;font-weight:700;color:var(--m-muted);">浏览 OpenList 云盘目录</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button data-action="picker-up" id="pickerUpBtn" class="pill-btn" style="padding:3px 9px;font-size:11px;">↑ 上一级</button>
+            <span id="pickerPathBadge" style="font-size:11px;font-family:monospace;color:var(--m-accent);">/</span>
+          </div>
+        </div>
+        <div id="remoteTreeList" style="border-radius:14px;border:1px solid var(--m-border);background:var(--m-pill);overflow:hidden;"></div>
+      </div>
+      <div class="modal-foot">
+        <button data-action="picker-add-current" id="pickerAddCurrentBtn" class="pill-btn accent">+ 添加当前目录并扫描</button>
+        <button data-action="close-folders-modal" class="pill-btn">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MELOX v0.8.1 AUTOMIX / REPLAYGAIN / 10-BAND EQ / LYRICS SETTINGS MODAL -->
+  <div id="dspModal" class="modal-backdrop hidden">
+    <div class="modal-card lg-strong">
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:15px;">🎛 MeloX 音频引擎与歌词设置</strong>
+          <div style="font-size:11px;color:var(--m-muted);margin-top:2px;">AutoMix 智能混音 · ReplayGain 响度均衡 · 10 段 EQ · 网易云 YRC / LRCLIB</div>
+        </div>
+        <button data-action="close-dsp" class="pill-btn" style="padding:4px 9px;">✕</button>
+      </div>
+      <div id="dspBody" class="modal-body"></div>
+      <div class="modal-foot">
+        <button data-action="save-dsp" class="pill-btn accent">保存并同步四端</button>
+        <button data-action="close-dsp" class="pill-btn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NETEASE PLAYLIST IMPORT / CREATE PLAYLIST MODAL -->
+  <div id="neteaseModal" class="modal-backdrop hidden">
+    <div class="modal-card lg-strong">
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:15px;">☁ 导入网易云歌单 / 新建歌单</strong>
+          <div style="font-size:11px;color:var(--m-muted);margin-top:2px;">自动拉取公开网易云歌单曲目，并与你 OpenList 云盘无损曲库匹配</div>
+        </div>
+        <button data-action="close-netease-modal" class="pill-btn" style="padding:4px 9px;">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">方式一：粘贴网易云歌单链接或数字 ID</div>
+          <div style="display:flex;gap:8px;">
+            <input id="neteaseInput" type="text" class="text-input" placeholder="例如 https://music.163.com/#/playlist?id=12345678 或纯数字 ID" />
+            <button data-action="run-netease-import" id="neteaseImportBtn" class="pill-btn accent">导入匹配</button>
+          </div>
+        </div>
+        <div style="border-top:1px solid var(--m-divider);padding-top:14px;">
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">方式二：新建本地/云端自建歌单</div>
+          <div style="display:flex;gap:8px;">
+            <input id="newPlaylistName" type="text" class="text-input" placeholder="输入新歌单名称（例如：通勤 Hi-Res 精选）" />
+            <button data-action="create-playlist" class="pill-btn">新建</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast lg-strong"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  const API_KEY = hashParams.get('key') || '';
+  const SITE_ID = hashParams.get('site_id') || 'local-openlist';
+  const PLATFORM = (hashParams.get('platform') || 'windows').toLowerCase();
+  const SAFE_TOP = parseInt(hashParams.get('safe_top') || '0', 10) || 0;
+  const SAFE_BOTTOM = parseInt(hashParams.get('safe_bottom') || '0', 10) || 0;
+  if (SAFE_TOP > 0) document.documentElement.style.setProperty('--safe-top', SAFE_TOP + 'px');
+  if (SAFE_BOTTOM > 0) document.documentElement.style.setProperty('--safe-bottom', SAFE_BOTTOM + 'px');
+
+  const initialTheme = hashParams.get('theme') || localStorage.getItem('glass_music_theme') || 'dark';
+  document.body.setAttribute('data-theme', initialTheme);
+
+  const $ = id => document.getElementById(id);
+  const EQ_LABELS = ['31Hz', '62Hz', '125Hz', '250Hz', '500Hz', '1kHz', '2kHz', '4kHz', '8kHz', '16kHz'];
+  const EQ_PRESETS = {
+    flat:      { name: '平直原音', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    spatial:   { name: 'Apple 空间', bands: [1.5, 1, 0, -0.5, 0, 1, 2, 2.5, 2, 1.5] },
+    vocal:     { name: '人声清澈', bands: [-1.5, -1, 0, 1.5, 2.5, 3, 2, 1, 0, -0.5] },
+    bass:      { name: '低频澎湃', bands: [4.5, 4, 3, 1.5, 0, 0, 0.5, 1, 1, 0.5] },
+    acg:       { name: 'ACG / HOYO-MiX', bands: [2, 1.5, 0, -0.5, 0.5, 1.5, 2.5, 3, 2.5, 1.5] },
+    classical: { name: '古典现场', bands: [1, 0.5, 0, 0, 0, 0.5, 1, 1.5, 2, 2] }
+  };
+
+  const state = {
+    theme: initialTheme,
+    tab: 'home',          // home | library | playlists
+    libSub: 'songs',      // songs | albums | artists | folders | recent
+    drill: null,          // { kind, title, subtitle, coverPath, tracks }
+    scopes: [],
+    tracks: [],
+    albums: [],
+    artists: [],
+    folders: [],
+    playlists: [],
+    recent: [],
+    melox: {
+      automix_enabled: true,
+      automix_crossfade_sec: 6,
+      automix_intro_guard: true,
+      automix_beat_sync: true,
+      replaygain_enabled: true,
+      replaygain_target_lufs: -14,
+      replaygain_preamp_db: 0,
+      eq_enabled: false,
+      eq_preset: 'flat',
+      eq_bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      lyrics_auto_fetch: true,
+      lyrics_prefer_yrc: true,
+      lyrics_show_translation: true,
+      lyrics_blur_inactive: true
+    },
+    playback: {
+      path: '',
+      isPlaying: false,
+      positionMs: 0,
+      durationMs: 0,
+      lastTickAt: 0,
+      shuffle: false,
+      repeat: 'all',
+      volume: 0.9
+    },
+    lyrics: {
+      forPath: '',
+      source: '',
+      hasKaraoke: false,
+      lines: [],
+      activeIdx: -1,
+      userScrollingUntil: 0
+    },
+    fsOpen: false,
+    fsPane: 'cover',
+    pickerDir: '/',
+    pickerDirs: [],
+    pickerLoading: false,
+    pickerError: '',
+    syncing: false
+  };
+
+  const trackByPath = new Map();
+
+  function postBridge(payload) {
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(payload);
+        return true;
+      }
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musicBridge) {
+        window.webkit.messageHandlers.musicBridge.postMessage(payload);
+        return true;
+      }
+      if (window.AndroidMusicBridge && window.AndroidMusicBridge.postMessage) {
+        window.AndroidMusicBridge.postMessage(JSON.stringify(payload));
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  async function apiFetch(urlPath, opts = {}) {
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    if (API_KEY) headers['Authorization'] = 'Bearer ' + API_KEY;
+    const resp = await fetch(urlPath, Object.assign({}, opts, { headers }));
+    if (!resp.ok) {
+      const msg = await resp.text().catch(() => '');
+      throw new Error(msg || ('HTTP ' + resp.status));
+    }
+    return resp.json();
+  }
+
+  function coverUrlFor(remotePath, title) {
+    if (!remotePath) return '';
+    return `/v1/music/cover?site_id=${encodeURIComponent(SITE_ID)}&path=${encodeURIComponent(remotePath)}&title=${encodeURIComponent(title || '')}&k=${encodeURIComponent(API_KEY)}`;
+  }
+
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fmtTime(sec) {
+    if (!sec || sec < 0 || !isFinite(sec)) return '00:00';
+    const s = Math.floor(sec);
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+  }
+
+  function fmtBytes(b) {
+    if (!b || b <= 0) return '';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(0) + ' KB';
+    return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.style.opacity = '1';
+    t.style.transform = 'translate(-50%, 0)';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      t.style.opacity = '0';
+      t.style.transform = 'translate(-50%, 10px)';
+    }, 2400);
+  }
+
+  async function loadFeed() {
+    try {
+      const data = await apiFetch(`/v1/music/feed?site_id=${encodeURIComponent(SITE_ID)}`);
+      state.scopes = data.scopes || [];
+      state.tracks = data.tracks || [];
+      state.albums = data.albums || [];
+      state.artists = data.artists || [];
+      state.folders = data.folders || [];
+      state.playlists = data.playlists || [];
+      state.recent = data.recent || [];
+      if (data.melox_config) state.melox = Object.assign({}, state.melox, data.melox_config);
+
+      trackByPath.clear();
+      for (const tr of state.tracks) trackByPath.set(tr.remote_path, tr);
+
+      $('trackCountPill').textContent = `${state.tracks.length} 首`;
+      $('scopeCountPill').textContent = String(state.scopes.length);
+      const ll = data.lossless_count || 0;
+      $('losslessCountPill').textContent = `${ll} 无损`;
+      $('losslessCountPill').classList.toggle('hidden', ll <= 0);
+      renderPage();
+      syncNowPlayingUI();
+    } catch (err) {
+      $('pageContainer').innerHTML = `
+        <div class="empty-card lg-card">
+          <div style="font-size:34px;">⚠️</div>
+          <h2 style="margin:10px 0 8px;">未能加载音乐中心</h2>
+          <p style="font-size:13px;color:var(--m-muted);">${escHtml(err.message)}</p>
+          <button data-action="reload-feed" class="pill-btn accent">重新加载</button>
+        </div>`;
+    }
+  }
+
+  function renderTrackRows(list, queueKey) {
+    if (!list.length) {
+      return `<div style="padding:28px;text-align:center;font-size:13px;color:var(--m-muted);">暂无曲目</div>`;
+    }
+    return `<div class="track-list lg-card">${list.map((tr, i) => {
+      const isCur = state.playback.path && state.playback.path.toLowerCase() === tr.remote_path.toLowerCase();
+      return `
+        <div class="track-row ${isCur ? 'playing' : ''}" data-action="play-track" data-path="${escHtml(tr.remote_path)}" data-qkey="${escHtml(queueKey || 'all')}">
+          <div class="track-art"><img src="${coverUrlFor(tr.remote_path, tr.title)}" loading="lazy" decoding="async" alt="" /></div>
+          <div class="track-meta">
+            <div class="track-title">${isCur ? `<span class="eq-bars ${state.playback.isPlaying ? '' : 'eq-paused'}" style="margin-right:6px;vertical-align:middle;"><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span></span>` : ''}${escHtml(tr.title)}</div>
+            <div class="track-sub">${escHtml(tr.artist)} · ${escHtml(tr.album)}${tr.size ? ' · ' + fmtBytes(tr.size) : ''}</div>
+          </div>
+          <span class="fmt-tag ${tr.is_lossless ? 'lossless' : ''}">${escHtml(tr.format_badge)}</span>
+          <button data-action="toggle-fav" data-path="${escHtml(tr.remote_path)}" class="row-icon-btn ${tr.is_favorite ? 'fav' : ''}" title="喜欢">${tr.is_favorite ? '♥' : '♡'}</button>
+        </div>`;
+    }).join('')}</div>`;
+  }
+
+  const queueRegistry = new Map();
+
+  function renderEmptyOnboarding() {
+    return `
+      <div class="empty-card lg-card">
+        <div style="font-size:44px;">🎵</div>
+        <h2 style="margin:10px 0 8px;font-size:19px;">欢迎使用 OpenList Drive × MeloX 音乐中心</h2>
+        <p style="font-size:13px;color:var(--m-muted);line-height:1.6;margin:0 0 20px;">
+          按需选择你在 OpenList 挂载的无损 FLAC / ALAC / MP3 曲库目录，绝不自动扫全盘。<br/>
+          内置纯 Go 封面与标签解析、网易云 YRC 逐字双语歌词、AutoMix 智能混音与网易云歌单匹配。
+        </p>
+        <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+          <button data-action="open-folders-modal" class="pill-btn accent" style="padding:9px 18px;font-size:13px;">📁 添加第一个音乐目录</button>
+          <button data-action="open-dsp" class="pill-btn" style="padding:9px 16px;font-size:13px;">🎛 配置 MeloX 音效</button>
+        </div>
+      </div>`;
+  }
+
+  function renderPage() {
+    document.querySelectorAll('#bottomDock [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
+    $('themeBtn').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+    queueRegistry.clear();
+    queueRegistry.set('all', state.tracks);
+
+    if (state.scopes.length === 0) {
+      $('pageContainer').innerHTML = renderEmptyOnboarding();
+      return;
+    }
+
+    if (state.drill) {
+      const d = state.drill;
+      queueRegistry.set('drill', d.tracks);
+      $('pageContainer').innerHTML = `
+        <div style="margin-bottom:12px;">
+          <button data-action="close-drill" class="pill-btn">‹ 返回</button>
+        </div>
+        <div class="hero-banner">
+          <div class="hero-art"><img src="${coverUrlFor(d.coverPath, d.title)}" alt="" /></div>
+          <div class="hero-left">
+            <div style="font-size:11px;font-weight:700;opacity:0.78;margin-bottom:4px;">${escHtml(d.kind)}</div>
+            <div style="font-size:22px;font-weight:800;line-height:1.2;">${escHtml(d.title)}</div>
+            <div style="font-size:12px;color:var(--m-muted);margin-top:6px;">${escHtml(d.subtitle)}</div>
+            <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">
+              <button data-action="play-queue-key" data-qkey="drill" data-shuffle="0" class="pill-btn accent">▶ 全部播放</button>
+              <button data-action="play-queue-key" data-qkey="drill" data-shuffle="1" class="pill-btn">🔀 随机连播</button>
+            </div>
+          </div>
+        </div>
+        ${renderTrackRows(d.tracks, 'drill')}`;
+      return;
+    }
+
+    if (state.tab === 'home') {
+      const featured = state.recent[0] || state.tracks[0];
+      const recentList = state.recent.length ? state.recent.slice(0, 12) : state.tracks.slice(0, 12);
+      queueRegistry.set('recent', recentList);
+      const topAlbums = state.albums.slice(0, 10);
+
+      $('pageContainer').innerHTML = `
+        ${featured ? `
+          <div class="hero-banner">
+            <div class="hero-left">
+              <div style="font-size:11px;font-weight:700;opacity:0.80;margin-bottom:4px;">MELOX HI-RES · ${state.melox.automix_enabled ? 'AUTOMIX 已就绪' : '原音直通'}</div>
+              <div style="font-size:21px;font-weight:800;line-height:1.25;">${escHtml(featured.title)}</div>
+              <div style="font-size:13px;color:var(--m-muted);margin-top:4px;">${escHtml(featured.artist)} · ${escHtml(featured.album)}</div>
+              <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">
+                <button data-action="play-track" data-path="${escHtml(featured.remote_path)}" data-qkey="all" class="pill-btn accent">▶ 立即聆听</button>
+                <button data-action="play-queue-key" data-qkey="all" data-shuffle="1" class="pill-btn">🔀 随机漫游曲库</button>
+              </div>
+            </div>
+            <div class="hero-art"><img src="${coverUrlFor(featured.remote_path, featured.title)}" alt="" /></div>
+          </div>` : ''}
+
+        ${topAlbums.length ? `
+          <div class="sec-head">
+            <span class="sec-title">💿 精选专辑</span>
+            <button data-action="go-albums" class="pill-btn" style="padding:3px 10px;">查看全部 (${state.albums.length})</button>
+          </div>
+          <div class="h-rail no-sb">
+            ${topAlbums.map((al, idx) => `
+              <button data-action="open-album" data-idx="${idx}" class="album-card lg-card">
+                <div class="album-art">
+                  <img src="${coverUrlFor(al.cover_path, al.name)}" loading="lazy" alt="" />
+                  ${al.is_lossless ? `<span class="lossless-chip">无损</span>` : ''}
+                </div>
+                <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(al.name)}</div>
+                <div style="font-size:11px;color:var(--m-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(al.artist)} · ${al.track_count} 首</div>
+              </button>`).join('')}
+          </div>` : ''}
+
+        <div class="sec-head">
+          <span class="sec-title">${state.recent.length ? '🕒 最近播放' : '✨ 曲库速览'}</span>
+          <span class="sec-sub">点击曲目直接呼起原生无损播放</span>
+        </div>
+        ${renderTrackRows(recentList, 'recent')}`;
+      return;
+    }
+
+    if (state.tab === 'playlists') {
+      $('pageContainer').innerHTML = `
+        <div class="sec-head" style="margin-top:4px;">
+          <div>
+            <div class="sec-title">☰ 我的歌单</div>
+            <div class="sec-sub">支持收藏红心、自建歌单及网易云歌单一键导入匹配</div>
+          </div>
+          <button data-action="open-netease-modal" class="pill-btn accent">+ 导入 / 新建歌单</button>
+        </div>
+        <div class="card-grid">
+          ${state.playlists.map((pl, idx) => `
+            <div class="album-card lg-card" data-action="open-playlist" data-idx="${idx}">
+              <div class="album-art">
+                ${pl.cover_path ? `<img src="${coverUrlFor(pl.cover_path, pl.name)}" loading="lazy" alt="" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:38px;background:linear-gradient(135deg,#fa2d48,#8b5cf6);">${pl.playlist_id === 'builtin_favorites' ? '♥' : '♫'}</div>`}
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <div style="min-width:0;">
+                  <div style="font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(pl.name)}</div>
+                  <div style="font-size:11px;color:var(--m-muted);">${pl.track_count} 首歌曲</div>
+                </div>
+                ${pl.playlist_id !== 'builtin_favorites' ? `<button data-action="delete-playlist" data-pid="${escHtml(pl.playlist_id)}" class="row-icon-btn" title="删除歌单">🗑</button>` : ''}
+              </div>
+            </div>`).join('')}
+        </div>`;
+      return;
+    }
+
+    // Library Tab (Songs / Albums / Artists / Folders / Recent)
+    const subNav = `
+      <div class="sub-seg no-sb">
+        <button data-action="set-lib-sub" data-sub="songs" class="pill-btn ${state.libSub === 'songs' ? 'active' : ''}">歌曲 (${state.tracks.length})</button>
+        <button data-action="set-lib-sub" data-sub="albums" class="pill-btn ${state.libSub === 'albums' ? 'active' : ''}">专辑 (${state.albums.length})</button>
+        <button data-action="set-lib-sub" data-sub="artists" class="pill-btn ${state.libSub === 'artists' ? 'active' : ''}">歌手 (${state.artists.length})</button>
+        <button data-action="set-lib-sub" data-sub="folders" class="pill-btn ${state.libSub === 'folders' ? 'active' : ''}">文件夹 (${state.folders.length})</button>
+        <button data-action="set-lib-sub" data-sub="recent" class="pill-btn ${state.libSub === 'recent' ? 'active' : ''}">最近播放 (${state.recent.length})</button>
+      </div>`;
+
+    let bodyHtml = '';
+    if (state.libSub === 'songs') {
+      bodyHtml = renderTrackRows(state.tracks.slice(0, 500), 'all');
+    } else if (state.libSub === 'recent') {
+      queueRegistry.set('recent', state.recent);
+      bodyHtml = renderTrackRows(state.recent, 'recent');
+    } else if (state.libSub === 'albums') {
+      bodyHtml = `<div class="card-grid">${state.albums.map((al, idx) => `
+        <button data-action="open-album" data-idx="${idx}" class="album-card lg-card">
+          <div class="album-art">
+            <img src="${coverUrlFor(al.cover_path, al.name)}" loading="lazy" alt="" />
+            ${al.is_lossless ? `<span class="lossless-chip">无损</span>` : ''}
+          </div>
+          <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(al.name)}</div>
+          <div style="font-size:11px;color:var(--m-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(al.artist)} · ${al.track_count} 首</div>
+        </button>`).join('')}</div>`;
+    } else if (state.libSub === 'artists') {
+      bodyHtml = `<div class="track-list lg-card">${state.artists.map((ar, idx) => `
+        <div class="track-row" data-action="open-artist" data-idx="${idx}">
+          <div class="track-art" style="border-radius:50%;"><img src="${coverUrlFor(ar.cover_path, ar.name)}" loading="lazy" alt="" /></div>
+          <div class="track-meta">
+            <div class="track-title">${escHtml(ar.name)}</div>
+            <div class="track-sub">${ar.track_count} 首歌曲 · ${ar.album_count} 张专辑</div>
+          </div>
+          <span style="color:var(--m-muted);font-size:16px;">›</span>
+        </div>`).join('')}</div>`;
+    } else if (state.libSub === 'folders') {
+      bodyHtml = `<div class="track-list lg-card">${state.folders.map((fo, idx) => `
+        <div class="track-row" data-action="open-folder" data-idx="${idx}">
+          <div class="track-art"><img src="${coverUrlFor(fo.cover_path, fo.name)}" loading="lazy" alt="" /></div>
+          <div class="track-meta">
+            <div class="track-title">📁 ${escHtml(fo.name)}</div>
+            <div class="track-sub">${escHtml(fo.path)} · ${fo.track_count} 首</div>
+          </div>
+          <span style="color:var(--m-muted);font-size:16px;">›</span>
+        </div>`).join('')}</div>`;
+    }
+    $('pageContainer').innerHTML = subNav + bodyHtml;
+  }
+
+  function playTrackWithQueue(remotePath, queueKey, shuffle = false) {
+    const list = queueRegistry.get(queueKey) || state.tracks;
+    if (!list.length) return;
+    const target = list.find(t => t.remote_path === remotePath) || list[0];
+    if (!target) return;
+
+    // Limit bridge payload queue size to 250 surrounding tracks for instant serialization on huge 5000+ libraries
+    let qSlice = list;
+    if (list.length > 250) {
+      const idx = Math.max(0, list.findIndex(t => t.remote_path === target.remote_path));
+      const start = Math.max(0, idx - 60);
+      qSlice = list.slice(start, start + 250);
+    }
+
+    state.playback.path = target.remote_path;
+    state.playback.isPlaying = true;
+    state.playback.positionMs = 0;
+    state.playback.lastTickAt = performance.now();
+
+    postBridge({
+      type: 'play_queue',
+      start_path: target.remote_path,
+      shuffle: !!shuffle,
+      tracks: qSlice.map(t => ({
+        remote_path: t.remote_path,
+        name: t.name,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        size: t.size || 0,
+        sign: t.sign || ''
+      }))
+    });
+
+    apiFetch('/v1/music/played', {
+      method: 'POST',
+      body: JSON.stringify({ site_id: SITE_ID, remote_path: target.remote_path, position_sec: 0, duration_sec: 0 })
+    }).catch(() => {});
+
+    syncNowPlayingUI();
+    loadLyricsForTrack(target, false);
+    renderPage();
+  }
+
+  function syncNowPlayingUI() {
+    const tr = trackByPath.get(state.playback.path);
+    const has = !!state.playback.path;
+    $('miniPlayer').classList.toggle('hidden', !has);
+    if (!has) return;
+
+    const title = tr ? tr.title : (state.playback.path.split('/').pop() || '正在播放');
+    const artist = tr ? tr.artist : '';
+    const album = tr ? tr.album : '';
+    const cov = coverUrlFor(state.playback.path, title);
+
+    $('miniTitle').textContent = title;
+    $('miniSub').textContent = artist ? `${artist}${album ? ' · ' + album : ''}` : '原生无损引擎播放中';
+    if ($('miniArt').dataset.src !== cov) {
+      $('miniArt').dataset.src = cov;
+      $('miniArt').src = cov;
+    }
+    $('miniPlayBtn').textContent = state.playback.isPlaying ? '⏸' : '▶';
+    $('miniEq').classList.toggle('eq-paused', !state.playback.isPlaying);
+
+    $('fsTitle').textContent = title;
+    $('fsArtist').textContent = artist ? `${artist}${album ? ' — ' + album : ''}` : 'OpenList 云端音频';
+    if ($('fsArt').dataset.src !== cov) {
+      $('fsArt').dataset.src = cov;
+      $('fsArt').src = cov;
+    }
+    $('fsArtFrame').classList.toggle('paused', !state.playback.isPlaying);
+    $('fsPlayBtn').textContent = state.playback.isPlaying ? '⏸' : '▶';
+    $('fsFmtBadge').textContent = tr ? tr.format_badge : 'AUDIO';
+    $('fsFmtBadge').classList.toggle('lossless', !!(tr && tr.is_lossless));
+    $('fsDspBadge').textContent = `${state.melox.automix_enabled ? 'AutoMix ' + state.melox.automix_crossfade_sec + 's' : '直通'} · ${state.melox.replaygain_enabled ? state.melox.replaygain_target_lufs + ' LUFS' : '原响度'}${state.melox.eq_enabled ? ' · EQ' : ''}`;
+    $('fsFavBtn').textContent = tr && tr.is_favorite ? '♥' : '♡';
+    $('fsFavBtn').style.color = tr && tr.is_favorite ? '#fa2d48' : '#ffffff';
+    $('fsShuffleBtn').classList.toggle('active', !!state.playback.shuffle);
+    $('fsRepeatBtn').textContent = state.playback.repeat === 'one' ? '🔂' : '🔁';
+    $('fsRepeatBtn').classList.toggle('active', state.playback.repeat !== 'off');
+    $('fsVolSlider').value = String(state.playback.volume);
+
+    if (state.lyrics.forPath !== state.playback.path) {
+      loadLyricsForTrack(tr || { remote_path: state.playback.path, title, artist }, false);
+    }
+  }
+
+  async function loadLyricsForTrack(tr, force) {
+    if (!tr || !tr.remote_path) return;
+    state.lyrics.forPath = tr.remote_path;
+    state.lyrics.lines = [];
+    state.lyrics.activeIdx = -1;
+    $('lyricsScroll').innerHTML = `<div style="text-align:center;opacity:0.65;padding-top:40px;font-size:14px;">正在匹配同目录歌词与网易云 YRC / LRCLIB…</div>`;
+
+    try {
+      const qs = new URLSearchParams({
+        site_id: SITE_ID,
+        path: tr.remote_path,
+        artist: tr.artist || '',
+        title: tr.title || ''
+      });
+      if (force) qs.set('force', '1');
+      const res = await apiFetch('/v1/music/lyrics/resolve?' + qs.toString());
+      if (state.lyrics.forPath !== tr.remote_path) return;
+      state.lyrics.source = res.source || 'none';
+      state.lyrics.hasKaraoke = !!res.has_karaoke;
+      state.lyrics.lines = res.lines || [];
+      const srcLabel = {
+        sibling_lrc: '同目录本地歌词',
+        netease_yrc: '网易云逐字卡拉OK',
+        netease: '网易云双语歌词',
+        qqmusic: 'QQ 音乐双语歌词',
+        lrclib: 'LRCLIB 同步歌词',
+        disabled: '在线歌词已关闭'
+      }[state.lyrics.source] || '暂无同步歌词';
+      $('lrcSourceBadge').textContent = `源：${srcLabel}`;
+      renderLyricsDOM();
+    } catch (_) {
+      $('lrcSourceBadge').textContent = '源：暂无同步歌词';
+      $('lyricsScroll').innerHTML = `<div style="text-align:center;opacity:0.58;padding-top:40px;">暂无同步歌词，享受纯音乐氛围</div>`;
+    }
+  }
+
+  function renderLyricsDOM() {
+    const box = $('lyricsScroll');
+    box.classList.toggle('blur-enabled', !!state.melox.lyrics_blur_inactive);
+    if (!state.lyrics.lines.length) {
+      box.innerHTML = `<div style="text-align:center;opacity:0.58;padding-top:40px;font-size:15px;">暂无同步歌词</div>`;
+      return;
+    }
+    box.innerHTML = state.lyrics.lines.map((ln, idx) => {
+      const wordsHtml = (ln.syllables && ln.syllables.length)
+        ? ln.syllables.map((sy, wi) => `<span class="k-word" data-li="${idx}" data-wi="${wi}" style="--p:0%">${escHtml(sy.text)}</span>`).join('')
+        : escHtml(ln.text);
+      const transHtml = (state.melox.lyrics_show_translation && ln.translation)
+        ? `<div class="lyric-trans">${escHtml(ln.translation)}</div>`
+        : '';
+      return `<div class="lyric-line far" data-action="seek-lyric" data-ms="${ln.time_ms}" data-idx="${idx}"><div class="lyric-main">${wordsHtml}</div>${transHtml}</div>`;
+    }).join('');
+    state.lyrics.activeIdx = -1;
+    updateLyricsVisuals(currentInterpolatedMs(), true);
+  }
+
+  function currentInterpolatedMs() {
+    if (!state.playback.isPlaying || !state.playback.lastTickAt) return state.playback.positionMs;
+    const elapsed = performance.now() - state.playback.lastTickAt;
+    const est = state.playback.positionMs + Math.max(0, Math.min(elapsed, 1500));
+    return state.playback.durationMs > 0 ? Math.min(state.playback.durationMs, est) : est;
+  }
+
+  function updateLyricsVisuals(posMs, forceCenter) {
+    const lines = state.lyrics.lines;
+    if (!lines.length) return;
+    let active = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].time_ms <= posMs + 80) active = i;
+      else break;
+    }
+    const box = $('lyricsScroll');
+    if (active !== state.lyrics.activeIdx || forceCenter) {
+      state.lyrics.activeIdx = active;
+      const nodes = box.querySelectorAll('.lyric-line');
+      nodes.forEach((el, i) => {
+        el.classList.remove('past', 'near', 'far', 'active');
+        if (i === active) el.classList.add('active');
+        else if (i < active) el.classList.add('past');
+        else if (Math.abs(i - active) <= 2) el.classList.add('near');
+        else el.classList.add('far');
+      });
+      // Internal container scrollTo ONLY — never scrolls outer fixed viewport!
+      if (active >= 0 && nodes[active] && performance.now() > state.lyrics.userScrollingUntil) {
+        const targetEl = nodes[active];
+        const targetTop = targetEl.offsetTop - box.clientHeight * 0.36 + targetEl.clientHeight * 0.5;
+        box.scrollTo({ top: Math.max(0, targetTop), behavior: forceCenter ? 'auto' : 'smooth' });
+      }
+    }
+
+    // 60fps Word-by-Word Karaoke Fill for active line
+    if (active >= 0 && lines[active].syllables && lines[active].syllables.length) {
+      const syls = lines[active].syllables;
+      const activeNode = box.querySelector(`.lyric-line[data-idx="${active}"]`);
+      if (activeNode) {
+        const spans = activeNode.querySelectorAll('.k-word');
+        for (let w = 0; w < syls.length && w < spans.length; w++) {
+          const sy = syls[w];
+          const dur = Math.max(40, (sy.end_ms || sy.start_ms + 300) - sy.start_ms);
+          const pct = Math.max(0, Math.min(100, ((posMs - sy.start_ms) / dur) * 100));
+          spans[w].style.setProperty('--p', pct.toFixed(1) + '%');
+          spans[w].classList.toggle('glowing', pct > 2 && pct < 98);
+        }
+      }
+    }
+  }
+
+  let seekingSlider = false;
+  function rafClock() {
+    if (state.playback.path) {
+      const posMs = currentInterpolatedMs();
+      const durMs = Math.max(0, state.playback.durationMs);
+      const pct = durMs > 0 ? Math.min(100, (posMs / durMs) * 100) : 0;
+      $('miniProgFill').style.width = pct.toFixed(2) + '%';
+
+      if (state.fsOpen) {
+        $('fsTimeCur').textContent = fmtTime(posMs / 1000);
+        $('fsTimeDur').textContent = fmtTime(durMs / 1000);
+        if (!seekingSlider && durMs > 500) {
+          $('fsSeekSlider').max = String(durMs / 1000);
+          $('fsSeekSlider').value = String(posMs / 1000);
+        }
+        updateLyricsVisuals(posMs, false);
+      }
+    }
+    requestAnimationFrame(rafClock);
+  }
+  requestAnimationFrame(rafClock);
+
+  // Manual scroll pause auto-scroll for 4s
+  $('lyricsScroll').addEventListener('wheel', () => { state.lyrics.userScrollingUntil = performance.now() + 4000; }, { passive: true });
+  $('lyricsScroll').addEventListener('touchstart', () => { state.lyrics.userScrollingUntil = performance.now() + 4000; }, { passive: true });
+
+  // Swipe-down on full-screen header to smoothly minimize on touchscreens (iPhone Duo / iPad mini 8 / ROG Flow Z13)
+  let fsSwipeStartY = null;
+  $('fsHeader').addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    fsSwipeStartY = e.clientY;
+  });
+  $('fsHeader').addEventListener('pointerup', e => {
+    if (fsSwipeStartY !== null && (e.clientY - fsSwipeStartY) > 62) {
+      state.fsOpen = false;
+      $('fsPlayer').classList.add('hidden');
+    }
+    fsSwipeStartY = null;
+  });
+  $('fsHeader').addEventListener('pointercancel', () => { fsSwipeStartY = null; });
+
+  $('fsSeekSlider').addEventListener('input', () => { seekingSlider = true; $('fsTimeCur').textContent = fmtTime(parseFloat($('fsSeekSlider').value)); });
+  $('fsSeekSlider').addEventListener('change', () => {
+    seekingSlider = false;
+    const sec = parseFloat($('fsSeekSlider').value) || 0;
+    state.playback.positionMs = sec * 1000;
+    state.playback.lastTickAt = performance.now();
+    postBridge({ type: 'seek', position_sec: sec });
+  });
+  $('fsVolSlider').addEventListener('input', () => {
+    const v = parseFloat($('fsVolSlider').value);
+    state.playback.volume = isNaN(v) ? 0.9 : v;
+    postBridge({ type: 'set_volume', volume: state.playback.volume });
+  });
+
+  // Render MeloX DSP Modal
+  function renderDspModal() {
+    const c = state.melox;
+    $('dspBody').innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="lg-card" style="border-radius:16px;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong>🔀 AutoMix 智能混音（MeloX v0.8.1）</strong>
+            <button data-action="dsp-toggle" data-field="automix_enabled" class="pill-btn ${c.automix_enabled ? 'active' : ''}">${c.automix_enabled ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="margin-top:10px;display:flex;align-items:center;gap:10px;font-size:12px;">
+            <span style="color:var(--m-muted);">淡入淡出时长</span>
+            <input id="dspCrossfade" type="range" min="1" max="12" step="0.5" value="${c.automix_crossfade_sec}" style="flex:1;" />
+            <span id="dspCrossfadeVal" style="font-variant-numeric:tabular-nums;min-width:34px;">${c.automix_crossfade_sec}s</span>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button data-action="dsp-toggle" data-field="automix_intro_guard" class="pill-btn ${c.automix_intro_guard ? 'active' : ''}">前奏保护</button>
+            <button data-action="dsp-toggle" data-field="automix_beat_sync" class="pill-btn ${c.automix_beat_sync ? 'active' : ''}">节拍对齐</button>
+          </div>
+        </div>
+
+        <div class="lg-card" style="border-radius:16px;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong>📊 ReplayGain 响度均衡</strong>
+            <button data-action="dsp-toggle" data-field="replaygain_enabled" class="pill-btn ${c.replaygain_enabled ? 'active' : ''}">${c.replaygain_enabled ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
+            ${[-14, -16, -18].map(l => `<button data-action="dsp-lufs" data-val="${l}" class="pill-btn ${c.replaygain_target_lufs === l ? 'active' : ''}">${l} LUFS</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="lg-card" style="border-radius:16px;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong>🎚 10 段参量均衡器 (EQ)</strong>
+            <button data-action="dsp-toggle" data-field="eq_enabled" class="pill-btn ${c.eq_enabled ? 'active' : ''}">${c.eq_enabled ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
+            ${Object.entries(EQ_PRESETS).map(([k, p]) => `<button data-action="dsp-eq-preset" data-preset="${k}" class="pill-btn ${c.eq_preset === k ? 'active' : ''}">${p.name}</button>`).join('')}
+          </div>
+          <div class="eq-grid">
+            ${EQ_LABELS.map((lbl, idx) => {
+              const v = (c.eq_bands && c.eq_bands[idx]) || 0;
+              return `<div class="eq-band-box">
+                <div style="color:var(--m-muted);font-size:10px;">${lbl}</div>
+                <input data-eq-idx="${idx}" type="range" min="-8" max="8" step="0.5" value="${v}" style="width:100%;margin:4px 0;" />
+                <div id="eqVal_${idx}" style="font-weight:700;font-variant-numeric:tabular-nums;">${v > 0 ? '+' + v : v} dB</div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="lg-card" style="border-radius:16px;padding:13px 14px;">
+          <strong style="display:block;margin-bottom:8px;">✨ 歌词与视觉引擎</strong>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button data-action="dsp-toggle" data-field="lyrics_auto_fetch" class="pill-btn ${c.lyrics_auto_fetch ? 'active' : ''}">自动补齐在线歌词</button>
+            <button data-action="dsp-toggle" data-field="lyrics_prefer_yrc" class="pill-btn ${c.lyrics_prefer_yrc ? 'active' : ''}">优先网易云 YRC 逐字</button>
+            <button data-action="dsp-toggle" data-field="lyrics_show_translation" class="pill-btn ${c.lyrics_show_translation ? 'active' : ''}">显示双语翻译</button>
+            <button data-action="dsp-toggle" data-field="lyrics_blur_inactive" class="pill-btn ${c.lyrics_blur_inactive ? 'active' : ''}">歌词景深虚化</button>
+          </div>
+        </div>
+      </div>`;
+
+    const cf = $('dspCrossfade');
+    if (cf) cf.addEventListener('input', () => {
+      state.melox.automix_crossfade_sec = parseFloat(cf.value) || 6;
+      $('dspCrossfadeVal').textContent = state.melox.automix_crossfade_sec + 's';
+    });
+    $('dspBody').querySelectorAll('input[data-eq-idx]').forEach(el => {
+      el.addEventListener('input', () => {
+        const i = parseInt(el.dataset.eqIdx, 10);
+        const val = parseFloat(el.value) || 0;
+        state.melox.eq_bands[i] = val;
+        state.melox.eq_preset = 'custom';
+        $('eqVal_' + i).textContent = (val > 0 ? '+' + val : val) + ' dB';
+      });
+    });
+  }
+
+  // OpenList Music Folder Picker
+  async function loadPickerDir(dir) {
+    state.pickerDir = dir || '/';
+    state.pickerLoading = true;
+    state.pickerError = '';
+    renderFoldersModal();
+    try {
+      const res = await apiFetch('/v1/music/openlist/ls', {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, dir_path: state.pickerDir })
+      });
+      state.pickerDir = res.dir_path || state.pickerDir;
+      state.pickerDirs = res.dirs || [];
+    } catch (err) {
+      state.pickerError = err.message;
+      state.pickerDirs = [];
+    } finally {
+      state.pickerLoading = false;
+      renderFoldersModal();
+    }
+  }
+
+  function renderFoldersModal() {
+    $('pickerPathBadge').textContent = state.pickerDir;
+    $('pickerUpBtn').disabled = state.pickerDir === '/' || state.pickerLoading;
+    $('pickerAddCurrentBtn').disabled = state.syncing;
+
+    $('activeScopesList').innerHTML = state.scopes.length
+      ? state.scopes.map(sc => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:14px;background:var(--m-pill);border:1px solid var(--m-border);">
+            <div style="min-width:0;">
+              <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📁 ${escHtml(sc.label || sc.root_path)}</div>
+              <div style="font-size:11px;font-family:monospace;color:var(--m-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(sc.root_path)}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button data-action="sync-one-scope" data-path="${escHtml(sc.root_path)}" class="pill-btn" style="padding:4px 10px;font-size:11px;">↻ 扫描</button>
+              <button data-action="remove-scope" data-sid="${escHtml(sc.scope_id)}" data-path="${escHtml(sc.root_path)}" class="pill-btn" style="padding:4px 10px;font-size:11px;">移除</button>
+            </div>
+          </div>`).join('')
+      : `<div style="font-size:12px;color:var(--m-muted);text-align:center;padding:10px;">尚未添加曲库目录，请在下方浏览选择</div>`;
+
+    if (state.pickerLoading) {
+      $('remoteTreeList').innerHTML = `<div style="padding:18px;text-align:center;font-size:12px;color:var(--m-muted);">正在读取 OpenList 目录…</div>`;
+    } else if (state.pickerError) {
+      $('remoteTreeList').innerHTML = `<div style="padding:16px;text-align:center;font-size:12px;color:#fb7185;">读取失败：${escHtml(state.pickerError)}</div>`;
+    } else if (!state.pickerDirs.length) {
+      $('remoteTreeList').innerHTML = `<div style="padding:16px;text-align:center;font-size:12px;color:var(--m-muted);">此目录下没有子文件夹，可直接点击右下角「添加当前目录并扫描」</div>`;
+    } else {
+      $('remoteTreeList').innerHTML = state.pickerDirs.map(d => {
+        const added = state.scopes.some(s => s.root_path.toLowerCase() === d.path.toLowerCase());
+        return `
+          <div class="dir-row">
+            <button data-action="picker-enter" data-path="${escHtml(d.path)}" style="flex:1;min-width:0;text-align:left;background:transparent;border:0;color:var(--m-text);cursor:pointer;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📂 ${escHtml(d.name)}</button>
+            <button data-action="picker-add-path" data-path="${escHtml(d.path)}" data-label="${escHtml(d.name)}" class="pill-btn" style="padding:4px 10px;font-size:11px;" ${added ? 'disabled' : ''}>${added ? '已添加 ✓' : '+ 添加'}</button>
+          </div>`;
+      }).join('');
+    }
+  }
+
+  async function syncScopePath(rootPath, label) {
+    if (state.syncing) return;
+    state.syncing = true;
+    $('rescanBtn').innerHTML = '⏳<span class="compact-label"> 扫描中…</span>';
+    showToast(`正在扫描音乐目录 ${rootPath}…`);
+    try {
+      const res = await apiFetch('/v1/music/sync-scope', {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, root_path: rootPath, label: label || '' })
+      });
+      showToast(`✅ 扫描完成：${res.scanned_dirs || 0} 个目录 · 发现 ${res.discovered || 0} 首曲目`);
+      await loadFeed();
+      if (!$('foldersModal').classList.contains('hidden')) renderFoldersModal();
+    } catch (err) {
+      showToast('扫描失败：' + err.message);
+    } finally {
+      state.syncing = false;
+      $('rescanBtn').innerHTML = '↻<span class="compact-label"> 扫描</span>';
+    }
+  }
+
+  function renderSearchResults() {
+    const q = ($('searchInput').value || '').trim().toLowerCase();
+    const hits = q
+      ? state.tracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album + ' ' + t.name + ' ' + t.dir_path).toLowerCase().includes(q)).slice(0, 80)
+      : state.tracks.slice(0, 30);
+    queueRegistry.set('search', hits);
+    $('searchResults').innerHTML = renderTrackRows(hits, 'search');
+  }
+
+  $('searchInput').addEventListener('input', renderSearchResults);
+
+  // Unified Click Delegation (STRICTLY ZERO stopPropagation!)
+  document.addEventListener('click', async e => {
+    if (e.target === $('foldersModal')) { $('foldersModal').classList.add('hidden'); return; }
+    if (e.target === $('dspModal')) { $('dspModal').classList.add('hidden'); return; }
+    if (e.target === $('neteaseModal')) { $('neteaseModal').classList.add('hidden'); return; }
+    if (e.target === $('searchModal')) { $('searchModal').classList.add('hidden'); return; }
+
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+
+    if (action === 'switch-tab') {
+      state.tab = btn.dataset.tab;
+      state.drill = null;
+      $('mainScroller').scrollTop = 0;
+      renderPage();
+    } else if (action === 'set-lib-sub') {
+      state.libSub = btn.dataset.sub;
+      $('mainScroller').scrollTop = 0;
+      renderPage();
+    } else if (action === 'go-albums') {
+      state.tab = 'library';
+      state.libSub = 'albums';
+      state.drill = null;
+      renderPage();
+    } else if (action === 'close-drill') {
+      state.drill = null;
+      renderPage();
+    } else if (action === 'open-album') {
+      const al = state.albums[parseInt(btn.dataset.idx, 10) || 0];
+      if (al) {
+        const list = (al.track_paths || []).map(p => trackByPath.get(p)).filter(Boolean);
+        state.drill = { kind: '专辑', title: al.name, subtitle: `${al.artist} · ${list.length} 首歌曲`, coverPath: al.cover_path, tracks: list };
+        $('mainScroller').scrollTop = 0;
+        renderPage();
+      }
+    } else if (action === 'open-artist') {
+      const ar = state.artists[parseInt(btn.dataset.idx, 10) || 0];
+      if (ar) {
+        const list = (ar.track_paths || []).map(p => trackByPath.get(p)).filter(Boolean);
+        state.drill = { kind: '歌手', title: ar.name, subtitle: `${ar.album_count} 张专辑 · ${list.length} 首歌曲`, coverPath: ar.cover_path, tracks: list };
+        $('mainScroller').scrollTop = 0;
+        renderPage();
+      }
+    } else if (action === 'open-folder') {
+      const fo = state.folders[parseInt(btn.dataset.idx, 10) || 0];
+      if (fo) {
+        const list = (fo.track_paths || []).map(p => trackByPath.get(p)).filter(Boolean);
+        state.drill = { kind: '目录', title: fo.name, subtitle: `${fo.path} · ${list.length} 首歌曲`, coverPath: fo.cover_path, tracks: list };
+        $('mainScroller').scrollTop = 0;
+        renderPage();
+      }
+    } else if (action === 'open-playlist') {
+      const pl = state.playlists[parseInt(btn.dataset.idx, 10) || 0];
+      if (pl) {
+        const list = (pl.track_paths || []).map(p => trackByPath.get(p)).filter(Boolean);
+        state.drill = { kind: '歌单', title: pl.name, subtitle: `${list.length} 首歌曲`, coverPath: pl.cover_path || (list[0] ? list[0].remote_path : ''), tracks: list };
+        $('mainScroller').scrollTop = 0;
+        renderPage();
+      }
+    } else if (action === 'delete-playlist') {
+      const pid = btn.dataset.pid;
+      await apiFetch(`/v1/music/playlists?playlist_id=${encodeURIComponent(pid)}`, { method: 'DELETE' });
+      showToast('已删除歌单');
+      await loadFeed();
+    } else if (action === 'play-track') {
+      playTrackWithQueue(btn.dataset.path, btn.dataset.qkey || 'all', false);
+      if (!$('searchModal').classList.contains('hidden')) $('searchModal').classList.add('hidden');
+    } else if (action === 'play-queue-key') {
+      const qk = btn.dataset.qkey || 'all';
+      const list = queueRegistry.get(qk) || state.tracks;
+      if (list.length) {
+        const shuffle = btn.dataset.shuffle === '1';
+        const first = shuffle ? list[Math.floor(Math.random() * list.length)] : list[0];
+        playTrackWithQueue(first.remote_path, qk, shuffle);
+      }
+    } else if (action === 'toggle-fav') {
+      const p = btn.dataset.path;
+      const tr = trackByPath.get(p);
+      if (tr) {
+        tr.is_favorite = !tr.is_favorite;
+        btn.textContent = tr.is_favorite ? '♥' : '♡';
+        btn.classList.toggle('fav', tr.is_favorite);
+        if (state.playback.path === p) syncNowPlayingUI();
+        apiFetch('/v1/music/favorite', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, remote_path: p, favorited: tr.is_favorite }) }).catch(() => {});
+      }
+    } else if (action === 'open-fs-player') {
+      if (!state.playback.path) return;
+      state.fsOpen = true;
+      $('fsPlayer').classList.remove('hidden');
+      syncNowPlayingUI();
+      setTimeout(() => updateLyricsVisuals(currentInterpolatedMs(), true), 60);
+    } else if (action === 'close-fs-player') {
+      state.fsOpen = false;
+      $('fsPlayer').classList.add('hidden');
+    } else if (action === 'fs-pane') {
+      state.fsPane = btn.dataset.pane;
+      const isLrc = state.fsPane === 'lyrics';
+      $('fsLeft').classList.toggle('mobile-hidden', isLrc);
+      $('fsRight').classList.toggle('mobile-hidden', !isLrc);
+      $('fsPaneCoverBtn').classList.toggle('active', !isLrc);
+      $('fsPaneLyricsBtn').classList.toggle('active', isLrc);
+      if (isLrc) setTimeout(() => updateLyricsVisuals(currentInterpolatedMs(), true), 50);
+    } else if (action === 'ctrl-toggle') {
+      postBridge({ type: 'toggle_play' });
+    } else if (action === 'ctrl-next') {
+      postBridge({ type: 'next' });
+    } else if (action === 'ctrl-prev') {
+      postBridge({ type: 'prev' });
+    } else if (action === 'ctrl-shuffle') {
+      postBridge({ type: 'toggle_shuffle' });
+    } else if (action === 'ctrl-repeat') {
+      postBridge({ type: 'cycle_repeat' });
+    } else if (action === 'fs-fav') {
+      const tr = trackByPath.get(state.playback.path);
+      if (tr) {
+        tr.is_favorite = !tr.is_favorite;
+        syncNowPlayingUI();
+        apiFetch('/v1/music/favorite', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, remote_path: tr.remote_path, favorited: tr.is_favorite }) }).catch(() => {});
+      }
+    } else if (action === 'fs-download') {
+      const tr = trackByPath.get(state.playback.path);
+      if (tr) {
+        postBridge({ type: 'download', remote_path: tr.remote_path, name: tr.name, sign: tr.sign || '', size: tr.size || 0 });
+        showToast(`⬇ 已加入下载队列：${tr.name}`);
+      }
+    } else if (action === 'seek-lyric') {
+      const ms = parseInt(btn.dataset.ms, 10) || 0;
+      state.lyrics.userScrollingUntil = 0;
+      state.playback.positionMs = ms;
+      state.playback.lastTickAt = performance.now();
+      postBridge({ type: 'seek', position_sec: ms / 1000 });
+      updateLyricsVisuals(ms, true);
+    } else if (action === 'toggle-trans') {
+      state.melox.lyrics_show_translation = !state.melox.lyrics_show_translation;
+      renderLyricsDOM();
+      apiFetch('/v1/music/melox-config', { method: 'POST', body: JSON.stringify(state.melox) }).catch(() => {});
+    } else if (action === 'refetch-lyrics') {
+      const tr = trackByPath.get(state.playback.path);
+      if (tr) loadLyricsForTrack(tr, true);
+    } else if (action === 'toggle-theme') {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.body.setAttribute('data-theme', state.theme);
+      localStorage.setItem('glass_music_theme', state.theme);
+      renderPage();
+    } else if (action === 'reload-feed') {
+      await loadFeed();
+    } else if (action === 'open-search') {
+      $('searchModal').classList.remove('hidden');
+      renderSearchResults();
+      setTimeout(() => $('searchInput').focus(), 40);
+    } else if (action === 'close-search') {
+      $('searchModal').classList.add('hidden');
+    } else if (action === 'open-folders-modal') {
+      $('foldersModal').classList.remove('hidden');
+      await loadPickerDir(state.pickerDir);
+    } else if (action === 'close-folders-modal') {
+      $('foldersModal').classList.add('hidden');
+    } else if (action === 'picker-enter') {
+      await loadPickerDir(btn.dataset.path);
+    } else if (action === 'picker-up') {
+      const parts = state.pickerDir.split('/').filter(Boolean);
+      parts.pop();
+      await loadPickerDir('/' + parts.join('/'));
+    } else if (action === 'picker-add-path') {
+      await syncScopePath(btn.dataset.path, btn.dataset.label);
+    } else if (action === 'picker-add-current') {
+      await syncScopePath(state.pickerDir, '');
+    } else if (action === 'sync-one-scope') {
+      await syncScopePath(btn.dataset.path, '');
+    } else if (action === 'remove-scope') {
+      const sid = btn.dataset.sid;
+      const rp = btn.dataset.path;
+      await apiFetch('/v1/music/sync-scope', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, scope_id: sid, delete: true }) });
+      postBridge({ type: 'scope_deleted', scope_id: sid, root_path: rp });
+      showToast('已移除音乐目录');
+      await loadFeed();
+      renderFoldersModal();
+    } else if (action === 'rescan-all') {
+      if (!state.scopes.length) {
+        $('foldersModal').classList.remove('hidden');
+        await loadPickerDir('/');
+        return;
+      }
+      for (const sc of state.scopes) await syncScopePath(sc.root_path, sc.label);
+    } else if (action === 'open-dsp') {
+      $('dspModal').classList.remove('hidden');
+      renderDspModal();
+    } else if (action === 'close-dsp') {
+      $('dspModal').classList.add('hidden');
+    } else if (action === 'dsp-toggle') {
+      const f = btn.dataset.field;
+      state.melox[f] = !state.melox[f];
+      renderDspModal();
+    } else if (action === 'dsp-lufs') {
+      state.melox.replaygain_target_lufs = parseFloat(btn.dataset.val) || -14;
+      renderDspModal();
+    } else if (action === 'dsp-eq-preset') {
+      const k = btn.dataset.preset;
+      if (EQ_PRESETS[k]) {
+        state.melox.eq_preset = k;
+        state.melox.eq_bands = EQ_PRESETS[k].bands.slice();
+        state.melox.eq_enabled = k !== 'flat';
+        renderDspModal();
+      }
+    } else if (action === 'save-dsp') {
+      await apiFetch('/v1/music/melox-config', { method: 'POST', body: JSON.stringify(state.melox) });
+      postBridge({ type: 'apply_melox_audio', config: state.melox });
+      $('dspModal').classList.add('hidden');
+      syncNowPlayingUI();
+      renderLyricsDOM();
+      showToast('✅ MeloX 音频与歌词设置已保存');
+    } else if (action === 'open-netease-modal') {
+      $('neteaseModal').classList.remove('hidden');
+    } else if (action === 'close-netease-modal') {
+      $('neteaseModal').classList.add('hidden');
+    } else if (action === 'run-netease-import') {
+      const raw = ($('neteaseInput').value || '').trim();
+      if (!raw) { showToast('请输入网易云歌单链接或 ID'); return; }
+      $('neteaseImportBtn').disabled = true;
+      $('neteaseImportBtn').textContent = '匹配中…';
+      try {
+        const res = await apiFetch('/v1/music/playlists/import-netease', {
+          method: 'POST',
+          body: JSON.stringify({ site_id: SITE_ID, input: raw })
+        });
+        showToast(`✅ 导入「${res.playlist_name}」：云盘匹配 ${res.matched_count} / ${res.remote_total} 首`);
+        $('neteaseModal').classList.add('hidden');
+        $('neteaseInput').value = '';
+        state.tab = 'playlists';
+        await loadFeed();
+      } catch (err) {
+        showToast('导入失败：' + err.message);
+      } finally {
+        $('neteaseImportBtn').disabled = false;
+        $('neteaseImportBtn').textContent = '导入匹配';
+      }
+    } else if (action === 'create-playlist') {
+      const name = ($('newPlaylistName').value || '').trim();
+      if (!name) { showToast('请输入歌单名称'); return; }
+      const tracks = state.playback.path ? [state.playback.path] : [];
+      await apiFetch('/v1/music/playlists', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, name, track_paths: tracks }) });
+      $('newPlaylistName').value = '';
+      $('neteaseModal').classList.add('hidden');
+      state.tab = 'playlists';
+      showToast(`✅ 已创建歌单「${name}」`);
+      await loadFeed();
+    }
+  });
+
+  // Desktop keyboard shortcuts (ROG Flow Z13 / Touch MacBook Pro)
+  window.addEventListener('keydown', e => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+      if (e.key === 'Escape') { $('searchModal').classList.add('hidden'); }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (state.fsOpen) { state.fsOpen = false; $('fsPlayer').classList.add('hidden'); }
+      else {
+        $('foldersModal').classList.add('hidden');
+        $('dspModal').classList.add('hidden');
+        $('neteaseModal').classList.add('hidden');
+        $('searchModal').classList.add('hidden');
+      }
+    } else if (e.code === 'Space' && state.playback.path) {
+      e.preventDefault();
+      postBridge({ type: 'toggle_play' });
+    } else if (e.key === 'ArrowRight' && state.fsOpen) {
+      postBridge({ type: 'seek', position_sec: (currentInterpolatedMs() / 1000) + 5 });
+    } else if (e.key === 'ArrowLeft' && state.fsOpen) {
+      postBridge({ type: 'seek', position_sec: Math.max(0, (currentInterpolatedMs() / 1000) - 5) });
+    }
+  });
+
+  // Real-Time Native Audio Telemetry & Lifecycle Hooks (called by Windows/macOS/iOS/Android hosts!)
+  window.__glassMusicPlaybackState = (st) => {
+    if (!st) return;
+    const prevPath = state.playback.path;
+    const prevPlaying = state.playback.isPlaying;
+    state.playback.path = st.path || '';
+    state.playback.isPlaying = !!st.is_playing;
+    state.playback.positionMs = Number(st.position_ms) || 0;
+    state.playback.durationMs = Number(st.duration_ms) || 0;
+    state.playback.lastTickAt = performance.now();
+    if (typeof st.shuffle === 'boolean') state.playback.shuffle = st.shuffle;
+    if (typeof st.repeat === 'string') state.playback.repeat = st.repeat;
+    if (typeof st.volume === 'number' && !isNaN(st.volume)) state.playback.volume = st.volume;
+    syncNowPlayingUI();
+    if (prevPath !== state.playback.path || prevPlaying !== state.playback.isPlaying) {
+      renderPage();
+    }
+  };
+  window.__glassMusicRefresh = () => { loadFeed(); };
+  window.__glassMusicSetSafeArea = (top, bottom) => {
+    if (typeof top === 'number' && top >= 0) document.documentElement.style.setProperty('--safe-top', top + 'px');
+    if (typeof bottom === 'number' && bottom >= 0) document.documentElement.style.setProperty('--safe-bottom', bottom + 'px');
+  };
+  window.__glassMusicSetTheme = (t) => {
+    if (t !== 'dark' && t !== 'light') return;
+    state.theme = t;
+    document.body.setAttribute('data-theme', t);
+    $('themeBtn').textContent = t === 'dark' ? '☀️' : '🌙';
+  };
+
+  loadFeed();
+})();
+</script>
+</body>
+</html>

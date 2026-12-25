@@ -590,418 +590,317 @@ struct MacMusicCenterView: View {
     @Bindable var coordinator: AppCoordinator
     private let store = MacCentersStore.shared
     private let audio = AudioPlaybackController.shared
-    @State private var songs: [RemoteFileItem] = []
-    @State private var tab = 1
-    @State private var search = ""
-    @State private var showAllIndexed = false
-    @State private var showAddScope = false
-    @State private var newMusicPath = "/Music"
-    @State private var isIndexing = false
-    private let audioExts: Set<String> = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "alac"]
+    @Environment(\.colorScheme) private var colorScheme
 
-    private var siteIDStr: String { coordinator.selectedSite?.id.uuidString ?? "" }
-    private var musicScopes: [MacLibraryScope] {
-        store.scopes.filter { $0.siteID == siteIDStr && $0.kind == "music" }
-    }
-
-    private var filtered: [RemoteFileItem] {
-        search.isEmpty ? songs : songs.filter { $0.name.localizedCaseInsensitiveContains(search) }
-    }
-
-    private var groupedAlbums: [(String, [RemoteFileItem])] {
-        Dictionary(grouping: filtered) { item in
-            let folder = ((item.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-            return folder.isEmpty || folder == "/" ? "未分类专辑" : folder
-        }.sorted { $0.value.count > $1.value.count }
-    }
-
-    private var groupedArtists: [(String, [RemoteFileItem])] {
-        Dictionary(grouping: filtered) { item in
-            let stem = (item.name as NSString).deletingPathExtension
-            if let r = stem.range(of: " - ") {
-                let a = String(stem[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-                if !a.isEmpty { return a }
-            }
-            return "未知歌手"
-        }.sorted { $0.value.count > $1.value.count }
-    }
+    @State private var hubURL: URL?
+    @State private var statusMessage = "正在启动 MeloX 统一音乐引擎…"
+    @State private var bootFailed = false
+    @State private var playbackStateJSON = ""
 
     var body: some View {
-        VStack(spacing: 12) {
-            headerBar
-            if !musicScopes.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(musicScopes) { sc in
-                            HStack(spacing: 5) {
-                                Image(systemName: "folder.fill").font(.caption2).foregroundStyle(Color.accentColor)
-                                Text(sc.rootPath).font(.caption).lineLimit(1)
-                                Button {
-                                    store.scopes.removeAll { $0.id == sc.id }
-                                    store.save()
-                                    store.syncScopeToEngine(sc, deleted: true)
-                                    Task { await loadSongs() }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill").font(.caption2).foregroundStyle(.secondary)
-                                }.buttonStyle(.plain)
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(.ultraThinMaterial, in: Capsule())
-                        }
-                    }
-                }
-            }
-            if tab == 0 {
-                immersiveStage
-            } else if musicScopes.isEmpty && !showAllIndexed {
-                VStack(spacing: 12) {
-                    Image(systemName: "music.note.list").font(.system(size: 40)).foregroundStyle(.secondary)
-                    Text("尚未添加音乐目录").font(.headline)
-                    Text("为避免打开时全盘扫描导致卡顿，请先添加音乐目录（如 /Music），或手动开启右上角「全盘索引」。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 10) {
-                        Button("+ 添加音乐目录") { showAddScope = true }.buttonStyle(.borderedProminent)
-                        Button("临时显示全盘已索引音乐") { showAllIndexed = true; Task { await loadSongs() } }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(36)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            } else if tab == 2 {
-                albumsGridView
-            } else if tab == 3 {
-                artistsListView
-            } else {
-                songsListView
-            }
-        }
-        .padding(20)
-        .padding(.bottom, 86)
-        .task {
-            await loadSongs()
-        }
-        .sheet(isPresented: $showAddScope) {
-            VStack(spacing: 14) {
-                Text("添加音乐目录").font(.headline)
-                Text("仅索引并展示所选目录，不会全盘扫描其他网盘内容。").font(.caption).foregroundStyle(.secondary)
-                TextField("云盘目录路径（如 /Music 或 /无损音乐）", text: $newMusicPath).textFieldStyle(.roundedBorder)
-                HStack {
-                    Spacer()
-                    Button("取消") { showAddScope = false }
-                    Button("添加并索引") {
-                        let clean = newMusicPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let path = clean.isEmpty ? "/" : (clean.hasPrefix("/") ? clean : "/" + clean)
-                        let sc = MacLibraryScope(siteID: siteIDStr, rootPath: path, kind: "music", writebackNfo: false)
-                        store.scopes.append(sc); store.save(); store.syncScopeToEngine(sc); showAddScope = false
-                        Task {
-                            isIndexing = true
-                            if let site = coordinator.selectedSite, let client = coordinator.client(for: site.id), let db = coordinator.database {
-                                await store.ensureScopeIndexed(siteID: site.id, client: client, db: db, rootPath: path)
-                            }
-                            isIndexing = false
-                            await loadSongs()
-                        }
-                    }.buttonStyle(.borderedProminent)
-                }
-            }.padding(20).frame(width: 440)
-        }
-    }
-
-    @ViewBuilder
-    private var headerBar: some View {
-        HStack {
-            Image(systemName: "music.note.list")
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
-            Text("音乐中心")
-                .font(.title2.weight(.bold))
-            Text("\(songs.count) 首歌曲")
-                .font(.caption)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .liquidGlassCapsule(interactive: false)
-            if isIndexing { ProgressView().controlSize(.small) }
-            Spacer()
-            Toggle("全盘索引", isOn: $showAllIndexed)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .onChange(of: showAllIndexed) { _, _ in Task { await loadSongs() } }
-            Button("+ 添加目录") { showAddScope = true }.buttonStyle(.borderedProminent)
-            Toggle("自动歌词", isOn: Binding(
-                get: { audio.lrclibAutoFetchEnabled },
-                set: { audio.lrclibAutoFetchEnabled = $0 }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            Picker("", selection: $tab) {
-                Text("✨ 歌词").tag(0)
-                Text("全部").tag(1)
-                Text("💿 专辑").tag(2)
-                Text("🎤 歌手").tag(3)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 280)
-            TextField("搜索歌曲…", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 150)
-        }
-    }
-
-    @ViewBuilder
-    private var albumsGridView: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 14)], spacing: 14) {
-                ForEach(groupedAlbums, id: \.0) { albumName, tracks in
-                    Button {
-                        if let first = tracks.first {
-                            audio.playFromFolder(coordinator: coordinator, items: tracks, startItem: first)
-                            tab = 0
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(LinearGradient(colors: [.indigo.opacity(0.65), .purple.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .aspectRatio(1, contentMode: .fit)
-                                .overlay(Image(systemName: "opticaldisc.fill").font(.system(size: 42)).foregroundStyle(.white.opacity(0.85)))
-                            Text(albumName).font(.callout.weight(.semibold)).lineLimit(1)
-                            Text("\(tracks.count) 首歌曲").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        .padding(10)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }.buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var artistsListView: some View {
-        List(groupedArtists, id: \.0) { artistName, tracks in
-            HStack {
-                Image(systemName: "person.crop.circle.fill").font(.title3).foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(artistName).font(.callout.weight(.semibold))
-                    Text("\(tracks.count) 首歌曲 · 点击立即连播").font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "play.fill").foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if let first = tracks.first {
-                    audio.playFromFolder(coordinator: coordinator, items: tracks, startItem: first)
-                    tab = 0
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var immersiveStage: some View {
-        let seed = audio.currentEntry?.title ?? "OpenList"
-        let palettes: [[Color]] = [
-            [Color(red: 0.12, green: 0.21, blue: 0.38), Color(red: 0.30, green: 0.16, blue: 0.42), Color(red: 0.06, green: 0.08, blue: 0.13)],
-            [Color(red: 0.30, green: 0.12, blue: 0.28), Color(red: 0.50, green: 0.20, blue: 0.38), Color(red: 0.08, green: 0.06, blue: 0.10)],
-            [Color(red: 0.10, green: 0.28, blue: 0.24), Color(red: 0.16, green: 0.42, blue: 0.38), Color(red: 0.05, green: 0.09, blue: 0.10)]
-        ]
-        let pal = palettes[abs(seed.hashValue) % palettes.count]
-
         ZStack {
-            LinearGradient(colors: pal, startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [pal[1].opacity(0.65), .clear], center: .topTrailing, startRadius: 30, endRadius: 480)
-            RadialGradient(colors: [pal[0].opacity(0.55), .clear], center: .bottomLeading, startRadius: 20, endRadius: 420)
-            Color.black.opacity(0.24)
+            Color(nsColor: colorScheme == .light
+                ? NSColor(red: 0.961, green: 0.961, blue: 0.969, alpha: 1)
+                : NSColor(red: 0.020, green: 0.020, blue: 0.027, alpha: 1))
+                .ignoresSafeArea()
 
-            HStack(spacing: 36) {
-                VStack(spacing: 16) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(LinearGradient(colors: Array(pal.prefix(2)), startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 268, height: 268)
-                            .shadow(color: .black.opacity(0.45), radius: 26, x: 0, y: 14)
-                        Image(systemName: "opticaldisc.fill")
-                            .font(.system(size: 86))
-                            .foregroundStyle(.white.opacity(0.86))
-                    }
-                    .scaleEffect(audio.isPlaying ? 1.0 : 0.90)
-                    .animation(.spring(response: 0.42, dampingFraction: 0.72), value: audio.isPlaying)
-
-                    VStack(spacing: 4) {
-                        Text(audio.currentEntry?.title ?? "从「全部」点选一首歌开始播放")
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                        Text(audio.lyricSourceLabel.isEmpty ? "支持同目录 .lrc + LRCLIB / 网易云双语同步" : audio.lyricSourceLabel)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.68))
-                    }
-
-                    // Live Progress Scrubber
-                    VStack(spacing: 4) {
-                        Slider(
-                            value: Binding(get: { audio.currentTime }, set: { audio.seek(to: $0) }),
-                            in: 0...max(audio.duration, 1)
-                        )
-                        .tint(.white)
-                        HStack {
-                            Text(macClock(audio.currentTime))
-                            Spacer()
-                            Text(macClock(audio.duration))
-                        }
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.68))
-                    }
-
-                    // Full 5-Button Apple Music / OuterTune Transport Row
-                    HStack(spacing: 18) {
-                        Button { audio.toggleShuffle() } label: {
-                            Image(systemName: "shuffle")
-                                .font(.body)
-                                .foregroundStyle(audio.isShuffle ? Color(red: 0.48, green: 0.75, blue: 1.0) : .white.opacity(0.65))
-                        }
-                        Button { audio.previous() } label: {
-                            Image(systemName: "backward.fill").font(.title3).foregroundStyle(.white)
-                        }
-                        Button { audio.togglePlayPause() } label: {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: audio.isPlaying ? 18 : 28, style: .continuous)
-                                    .fill(.white)
-                                    .frame(width: 56, height: 56)
-                                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.title2.weight(.bold))
-                                    .foregroundStyle(Color.black.opacity(0.9))
-                            }
-                            .animation(.easeInOut(duration: 0.2), value: audio.isPlaying)
-                        }
-                        Button { audio.next(userInitiated: true) } label: {
-                            Image(systemName: "forward.fill").font(.title3).foregroundStyle(.white)
-                        }
-                        Button { audio.cycleRepeat() } label: {
-                            Image(systemName: audio.repeatMode == .one ? "repeat.1" : "repeat")
-                                .font(.body)
-                                .foregroundStyle(audio.repeatMode == .off ? .white.opacity(0.65) : Color(red: 0.48, green: 0.75, blue: 1.0))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-                .frame(width: 316)
-
-                lyricsScrollView
-            }
-            .padding(28)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
-    }
-
-    private func macClock(_ secs: Double) -> String {
-        guard secs.isFinite && secs >= 0 else { return "0:00" }
-        let s = Int(secs)
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-
-    @ViewBuilder
-    private var lyricsScrollView: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
-                    Spacer().frame(height: 80)
-                    if audio.lyrics.isEmpty {
-                        Text("暂无同步歌词（播放歌曲后自动读取同目录 .lrc 或请求 LRCLIB）")
-                            .font(.title3)
-                            .foregroundStyle(.white.opacity(0.55))
-                            .padding(.top, 40)
+            if let hubURL {
+                MacMusicHubWebView(
+                    address: hubURL,
+                    theme: colorScheme == .light ? "light" : "dark",
+                    playbackStateJSON: playbackStateJSON,
+                    onMessage: { payload in handleMusicBridgeMessage(payload) }
+                )
+            } else {
+                VStack(spacing: 14) {
+                    if !bootFailed {
+                        ProgressView()
                     } else {
-                        ForEach(Array(audio.lyrics.enumerated()), id: \.offset) { idx, line in
-                            lyricRowButton(index: idx, line: line)
-                                .id(idx)
-                        }
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 38))
+                            .foregroundStyle(.secondary)
                     }
-                    Spacer().frame(height: 120)
-                }
-                .padding(.horizontal, 16)
-            }
-            .onChange(of: audio.activeLyricIndex) { _, newIdx in
-                if newIdx >= 0 && newIdx < audio.lyrics.count {
-                    withAnimation(.easeInOut(duration: 0.34)) {
-                        proxy.scrollTo(newIdx, anchor: .center)
-                    }
-                }
-            }
-        }
-    }
-
-    private func lyricRowButton(index idx: Int, line: SharedCoreBridge.LyricLine) -> some View {
-        let isActive = idx == audio.activeLyricIndex
-        return Button {
-            audio.seek(to: Double(line.timeMs) / 1000.0)
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(line.text)
-                    .font(.system(size: isActive ? 28 : 21, weight: isActive ? .bold : .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(isActive ? 1.0 : 0.38))
-                if let tr = line.translation, !tr.isEmpty {
-                    Text(tr)
-                        .font(.system(size: isActive ? 17 : 14, weight: .regular))
-                        .foregroundStyle(Color(red: 0.76, green: 0.88, blue: 1.0).opacity(isActive ? 0.92 : 0.34))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .scaleEffect(isActive ? 1.02 : 0.98, anchor: .leading)
-            .animation(.easeOut(duration: 0.25), value: isActive)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private var songsListView: some View {
-        List(filtered) { item in
-            HStack {
-                Image(systemName: "music.note")
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text((item.name as NSString).deletingPathExtension)
-                        .font(.callout.weight(.medium))
-                    Text((item.path as NSString).deletingLastPathComponent)
-                        .font(.caption2)
+                    Text(statusMessage)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if bootFailed {
+                        Button("重新连接音乐中心") {
+                            Task { await bootstrapAndLoad() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 }
-                Spacer()
-                Text(Formatters.byteCount(item.size))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                audio.playFromFolder(coordinator: coordinator, items: filtered, startItem: item)
-                tab = 0
+                .padding(28)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .task(id: coordinator.selectedSiteID) {
+            await bootstrapAndLoad()
+        }
+        .task {
+            while !Task.isCancelled {
+                playbackStateJSON = makePlaybackStateJSON()
+                try? await Task.sleep(nanoseconds: audio.isPlaying ? 160_000_000 : 450_000_000)
+            }
+        }
     }
 
-    private func loadSongs() async {
-        guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
-        let scopes = musicScopes
-        if scopes.isEmpty && !showAllIndexed {
-            songs = []
+    private func makePlaybackStateJSON() -> String {
+        let rep: String = switch audio.repeatMode {
+        case .one: "one"
+        case .all: "all"
+        case .off: "off"
+        }
+        let dict: [String: Any] = [
+            "path": audio.currentEntry?.item.path ?? "",
+            "is_playing": audio.isPlaying,
+            "position_ms": Int64(max(0, audio.currentTime * 1000)),
+            "duration_ms": Int64(max(0, audio.duration * 1000)),
+            "shuffle": audio.isShuffle,
+            "repeat": rep,
+            "volume": Double(audio.volume)
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else { return "{}" }
+        return str
+    }
+
+    private func bootstrapAndLoad() async {
+        bootFailed = false
+        hubURL = nil
+        statusMessage = "正在启动 MeloX 统一音乐引擎…"
+
+        guard let site = coordinator.selectedSite,
+              let client = coordinator.client(for: site.id) else {
+            bootFailed = true
+            statusMessage = "请先在左侧连接一个 OpenList 站点"
             return
         }
-        let roots = showAllIndexed ? ["/"] : scopes.map(\.rootPath)
-        var collected: [RemoteFileItem] = []
-        var seen = Set<String>()
-        for root in roots {
-            if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: root, extensions: audioExts) {
-                for h in hits where seen.insert(h.path).inserted { collected.append(h) }
+
+        let engine = GlassEngineClient.shared
+        var port = await engine.port
+        var token = await engine.token
+        if port <= 0 {
+            let root = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory)
+                .appendingPathComponent("OpenListDriveGlass", isDirectory: true)
+            _ = await engine.ensureStarted(dataDirectory: root)
+            for _ in 0..<15 {
+                port = await engine.port
+                token = await engine.token
+                if port > 0 && !token.isEmpty { break }
+                try? await Task.sleep(nanoseconds: 200_000_000)
             }
         }
-        songs = collected.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        if !audio.hasActiveTrack && !songs.isEmpty && tab == 0 { tab = 1 }
+        guard port > 0, !token.isEmpty else {
+            bootFailed = true
+            statusMessage = "未能启动本机统一引擎（glass-engine），请点击重试"
+            return
+        }
+
+        let siteIDStr = site.id.uuidString
+        let olToken = await client.currentToken() ?? ""
+        let musicScopes = store.scopes.filter { $0.siteID == siteIDStr && $0.kind == "music" }
+
+        let scopePayloads: [[String: Any]] = musicScopes.map { sc in
+            [
+                "scope_id": sc.id,
+                "site_id": siteIDStr,
+                "root_path": sc.rootPath,
+                "kind": "music",
+                "label": (sc.rootPath as NSString).lastPathComponent
+            ]
+        }
+
+        var indexedFiles: [[String: Any]] = []
+        if let db = coordinator.database, !musicScopes.isEmpty {
+            let exts: Set<String> = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac", "lrc", "ttml", "yrc", "jpg", "jpeg", "png", "webp"]
+            var seen = Set<String>()
+            for sc in musicScopes {
+                if let hits = try? await db.queryIndexedFilesByExtensions(siteID: site.id, parentPath: sc.rootPath, extensions: exts) {
+                    for h in hits where seen.insert(h.path).inserted {
+                        indexedFiles.append([
+                            "site_id": siteIDStr,
+                            "dir_path": h.parentPath,
+                            "remote_path": h.path,
+                            "name": h.name,
+                            "is_dir": h.isDir,
+                            "size": h.size,
+                            "modified": h.modified?.timeIntervalSince1970 ?? 0,
+                            "sign": h.sign,
+                            "thumb": h.thumb,
+                            "file_type": h.fileType,
+                            "provider": h.provider ?? "",
+                            "can_write": h.canWrite
+                        ])
+                    }
+                }
+            }
+        }
+
+        let body: [String: Any] = [
+            "site_id": siteIDStr,
+            "openlist_url": client.baseURL.absoluteString,
+            "openlist_token": olToken,
+            "scopes": scopePayloads,
+            "files": indexedFiles
+        ]
+
+        if let bootURL = URL(string: "http://127.0.0.1:\(port)/v1/music/bootstrap"),
+           let data = try? JSONSerialization.data(withJSONObject: body) {
+            var req = URLRequest(url: bootURL)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 30
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.httpBody = data
+            _ = try? await URLSession.shared.data(for: req)
+        }
+
+        let key = SHA256.hash(data: Data(("glass-music:" + token).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let encodedSite = siteIDStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? siteIDStr
+        let theme = colorScheme == .light ? "light" : "dark"
+        hubURL = URL(string: "http://127.0.0.1:\(port)/v1/music-ui#key=\(key)&site_id=\(encodedSite)&platform=macos&theme=\(theme)")
+    }
+
+    private func handleMusicBridgeMessage(_ payload: [String: Any]) {
+        guard let msgType = payload["type"] as? String else { return }
+        switch msgType {
+        case "play_queue":
+            let startPath = payload["start_path"] as? String ?? ""
+            let wantShuffle = (payload["shuffle"] as? Bool) ?? false
+            var items: [RemoteFileItem] = []
+            if let arr = payload["tracks"] as? [[String: Any]] {
+                for row in arr {
+                    guard let rp = row["remote_path"] as? String, !rp.isEmpty else { continue }
+                    let nm = (row["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (rp as NSString).lastPathComponent
+                    let sg = row["sign"] as? String ?? ""
+                    let sz = (row["size"] as? NSNumber)?.int64Value ?? 0
+                    items.append(RemoteFileItem(name: nm, path: rp, size: sz, isDir: false, modified: nil, created: nil, sign: sg, fileType: 3))
+                }
+            }
+            guard let start = items.first(where: { $0.path.caseInsensitiveCompare(startPath) == .orderedSame }) ?? items.first else { return }
+            if wantShuffle && !audio.isShuffle { audio.toggleShuffle() }
+            audio.playFromFolder(coordinator: coordinator, items: items, startItem: start)
+            playbackStateJSON = makePlaybackStateJSON()
+        case "toggle_play":
+            audio.togglePlayPause()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "next":
+            audio.next(userInitiated: true)
+            playbackStateJSON = makePlaybackStateJSON()
+        case "prev":
+            audio.previous()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "seek":
+            if let sec = (payload["position_sec"] as? NSNumber)?.doubleValue {
+                audio.seek(to: sec)
+                playbackStateJSON = makePlaybackStateJSON()
+            }
+        case "set_volume":
+            if let v = (payload["volume"] as? NSNumber)?.doubleValue {
+                audio.setVolume(v)
+                playbackStateJSON = makePlaybackStateJSON()
+            }
+        case "toggle_shuffle":
+            audio.toggleShuffle()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "cycle_repeat":
+            audio.cycleRepeat()
+            playbackStateJSON = makePlaybackStateJSON()
+        case "apply_melox_audio":
+            if let cfg = payload["config"] as? [String: Any], let autoFetch = cfg["lyrics_auto_fetch"] as? Bool {
+                audio.lrclibAutoFetchEnabled = autoFetch
+            }
+        case "download":
+            guard let rp = payload["remote_path"] as? String, !rp.isEmpty else { return }
+            let nm = (payload["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (rp as NSString).lastPathComponent
+            let sg = payload["sign"] as? String ?? ""
+            let sz = (payload["size"] as? NSNumber)?.int64Value ?? 0
+            let item = RemoteFileItem(name: nm, path: rp, size: sz, isDir: false, modified: nil, created: nil, sign: sg, fileType: 3)
+            Task { await coordinator.downloadItemsBatch([item]) }
+        case "scope_deleted":
+            if let rp = payload["root_path"] as? String, !rp.isEmpty {
+                store.scopes.removeAll { $0.kind == "music" && $0.rootPath.caseInsensitiveCompare(rp) == .orderedSame }
+                store.save()
+            }
+        default:
+            break
+        }
+    }
+}
+
+private struct MacMusicHubWebView: NSViewRepresentable {
+    let address: URL
+    let theme: String
+    let playbackStateJSON: String
+    let onMessage: @MainActor ([String: Any]) -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var loadedURL: URL?
+        var lastTheme: String = ""
+        var lastStateJSON: String = ""
+        var onMessage: @MainActor ([String: Any]) -> Void
+
+        init(onMessage: @escaping @MainActor ([String: Any]) -> Void) {
+            self.onMessage = onMessage
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if !lastStateJSON.isEmpty {
+                webView.evaluateJavaScript("window.__glassMusicPlaybackState && window.__glassMusicPlaybackState(\(lastStateJSON))", completionHandler: nil)
+            }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "musicBridge" else { return }
+            if let dict = message.body as? [String: Any] {
+                onMessage(dict)
+            } else if let str = message.body as? String,
+                      let data = str.data(using: .utf8),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                onMessage(dict)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onMessage: onMessage) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(context.coordinator, name: "musicBridge")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
+        wv.setValue(false, forKey: "drawsBackground")
+        context.coordinator.loadedURL = address
+        context.coordinator.lastTheme = theme
+        wv.load(URLRequest(url: address))
+        return wv
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        context.coordinator.onMessage = onMessage
+        if context.coordinator.loadedURL != address {
+            context.coordinator.loadedURL = address
+            context.coordinator.lastTheme = theme
+            context.coordinator.lastStateJSON = ""
+            nsView.load(URLRequest(url: address))
+            return
+        }
+        if context.coordinator.lastTheme != theme {
+            context.coordinator.lastTheme = theme
+            nsView.evaluateJavaScript("window.__glassMusicSetTheme && window.__glassMusicSetTheme('\(theme)')", completionHandler: nil)
+        }
+        if !playbackStateJSON.isEmpty && context.coordinator.lastStateJSON != playbackStateJSON {
+            context.coordinator.lastStateJSON = playbackStateJSON
+            nsView.evaluateJavaScript("window.__glassMusicPlaybackState && window.__glassMusicPlaybackState(\(playbackStateJSON))", completionHandler: nil)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: "musicBridge")
     }
 }
 

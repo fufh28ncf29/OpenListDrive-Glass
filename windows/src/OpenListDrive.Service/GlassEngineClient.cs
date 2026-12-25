@@ -606,6 +606,22 @@ public sealed class GlassEngineClient : IDisposable
         }
     }
 
+    public async Task<bool> BootstrapMusicAsync(object payload, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct).ConfigureAwait(false)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/music/bootstrap", payload);
+            using var resp = await _longHttp.SendAsync(req, ct).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Warn("GlassEngine", $"BootstrapMusicAsync failed: {ex.Message}");
+            return false;
+        }
+    }
+
     public async Task PostVideoProgressAsync(string siteId, string remotePath, double positionSec, double durationSec, CancellationToken ct = default)
     {
         if (!IsRunning) return;

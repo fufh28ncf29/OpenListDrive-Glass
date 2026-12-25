@@ -133,13 +133,13 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			}
 			s.logDiag(lvl, "HTTP", r.Method+" "+r.URL.Path+" status="+strconv.Itoa(cw.status)+" ms="+strconv.FormatInt(time.Since(start).Milliseconds(), 10))
 		}()
-		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" || r.URL.Path == "/v1/music-ui" || r.URL.Path == "/v1/music/cover" {
 			next.ServeHTTP(cw, r)
 			return
 		}
 		if s.Token != "" {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if got != s.Token && !s.authorizedBooks(r.URL.Path, got) && !s.authorizedCinema(r.URL.Path, got) && !s.authorizedPhotos(r.URL.Path, got) {
+			if got != s.Token && !s.authorizedBooks(r.URL.Path, got) && !s.authorizedCinema(r.URL.Path, got) && !s.authorizedPhotos(r.URL.Path, got) && !s.authorizedMusic(r.URL.Path, got) {
 				cw.WriteHeader(http.StatusUnauthorized)
 				_ = json.NewEncoder(cw).Encode(map[string]string{"error": "unauthorized"})
 				return
@@ -166,6 +166,7 @@ func (s *Server) registerRoutes() {
 	s.registerBooks()
 	s.registerPhotos()
 	s.registerPhotosHub()
+	s.registerMusicHub()
 	s.registerRenamer()
 	s.registerNeoPlayer()
 	s.registerCinemaHub()

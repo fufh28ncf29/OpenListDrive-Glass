@@ -85,6 +85,7 @@ public sealed partial class MainWindow : Window
             OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Info("Navigation", $"Navigate -> {tag} ({pageType.Name})");
             ContentFrame.Navigate(pageType);
         }
+        RefreshAudioMiniPlayer();
 
         // Keep sidebar selection highlight in sync when navigated programmatically
         if (tag != "settings")
@@ -258,7 +259,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_immersiveReaderActive)
+        if (_immersiveReaderActive || ContentFrame.Content is MusicPage)
         {
             AudioMiniPlayerBar.Visibility = Visibility.Collapsed;
             AudioQueueDrawer.Visibility = Visibility.Collapsed;

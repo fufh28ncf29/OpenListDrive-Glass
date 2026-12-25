@@ -394,7 +394,9 @@ private fun HomeScaffold(
             modifier = Modifier.weight(1f),
             bottomBar = {
                 Column {
-                    AndroidLiquidGlassMiniPlayer(controller = audioController)
+                    if (tab != 3) {
+                        AndroidLiquidGlassMiniPlayer(controller = audioController)
+                    }
                     if (!isWideScreen) {
                         GlassPillNavigationBar(
                             tabs = navTabs,

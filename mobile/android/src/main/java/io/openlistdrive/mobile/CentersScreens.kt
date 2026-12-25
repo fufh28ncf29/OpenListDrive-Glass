@@ -629,181 +629,264 @@ internal fun AndroidCinemaScreen(drive: Drive) {
     }
 }
 
-// MARK: - 2. Android Music Center (Explicit Scopes via FolderPicker + Media3 Foreground Session + LRCLIB/NetEase)
+// MARK: - 2. Android Unified MeloX × Apple Music Liquid Glass Hub + Native Media3 ExoPlayer Bridge
+
+private class AndroidMusicJsBridge(
+    private val onPlayQueue: (tracks: List<Entry>, startPath: String, shuffle: Boolean) -> Unit,
+    private val onTogglePlay: () -> Unit,
+    private val onNext: () -> Unit,
+    private val onPrev: () -> Unit,
+    private val onSeek: (sec: Double) -> Unit,
+    private val onVolume: (vol: Float) -> Unit,
+    private val onToggleShuffle: () -> Unit,
+    private val onCycleRepeat: () -> Unit,
+    private val onDownload: (path: String, name: String, sign: String, size: Long) -> Unit,
+    private val onApplyConfig: (lyricsAutoFetch: Boolean) -> Unit,
+    private val onScopeDeleted: (rootPath: String) -> Unit
+) {
+    @JavascriptInterface
+    fun postMessage(rawJson: String) {
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val main = Handler(Looper.getMainLooper())
+            when (obj.optString("type")) {
+                "play_queue" -> {
+                    val startPath = obj.optString("start_path").trim()
+                    val shuffle = obj.optBoolean("shuffle", false)
+                    val arr = obj.optJSONArray("tracks")
+                    val list = buildList {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val row = arr.optJSONObject(i) ?: continue
+                                val rp = row.optString("remote_path").trim()
+                                if (rp.isNotEmpty()) {
+                                    add(Entry(path = rp, dir = false, size = row.optLong("size", 0L), sign = row.optString("sign"), modified = "", thumb = ""))
+                                }
+                            }
+                        }
+                    }
+                    if (list.isNotEmpty()) {
+                        main.post { onPlayQueue(list, startPath, shuffle) }
+                    }
+                }
+                "toggle_play" -> main.post { onTogglePlay() }
+                "next" -> main.post { onNext() }
+                "prev" -> main.post { onPrev() }
+                "seek" -> {
+                    val sec = obj.optDouble("position_sec", 0.0)
+                    main.post { onSeek(sec) }
+                }
+                "set_volume" -> {
+                    val v = obj.optDouble("volume", 0.9).toFloat()
+                    main.post { onVolume(v) }
+                }
+                "toggle_shuffle" -> main.post { onToggleShuffle() }
+                "cycle_repeat" -> main.post { onCycleRepeat() }
+                "apply_melox_audio" -> {
+                    val cfg = obj.optJSONObject("config")
+                    if (cfg != null && cfg.has("lyrics_auto_fetch")) {
+                        val on = cfg.optBoolean("lyrics_auto_fetch", true)
+                        main.post { onApplyConfig(on) }
+                    }
+                }
+                "download" -> {
+                    val path = obj.optString("remote_path").trim()
+                    if (path.isNotEmpty()) {
+                        val name = obj.optString("name").ifBlank { path.substringAfterLast('/') }
+                        val sign = obj.optString("sign")
+                        val size = obj.optLong("size", 0L)
+                        main.post { onDownload(path, name, sign, size) }
+                    }
+                }
+                "scope_deleted" -> {
+                    val rp = obj.optString("root_path").trim()
+                    if (rp.isNotEmpty()) main.post { onScopeDeleted(rp) }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun AndroidMusicScreen(drive: Drive, audioController: AndroidAudioController) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val prefs = remember { ctx.getSharedPreferences("android_music_v2", Context.MODE_PRIVATE) }
     val scopeKey = "scopes_${drive.siteId}"
-    var scopes by remember(drive.siteId) { mutableStateOf(loadScopes(prefs, scopeKey)) }
-    var browseRootTemp by remember(drive.siteId) { mutableStateOf(false) }
-    var showFolderPicker by remember { mutableStateOf(false) }
-    var songs by remember { mutableStateOf<List<Entry>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var tab by remember { mutableIntStateOf(0) }
+    val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val themeStr = if (darkTheme) "dark" else "light"
 
-    LaunchedEffect(drive.siteId, scopes, browseRootTemp) {
-        val roots = if (scopes.isNotEmpty()) scopes.map { it.rootPath } else if (browseRootTemp) listOf("/") else emptyList()
-        if (roots.isEmpty()) {
-            songs = emptyList()
+    var hubUrl by remember(drive.siteId) { mutableStateOf<String?>(null) }
+    var bootFailed by remember(drive.siteId) { mutableStateOf(false) }
+    var statusMessage by remember(drive.siteId) { mutableStateOf("正在启动 MeloX 统一音乐引擎…") }
+    var retryTick by remember(drive.siteId) { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun pushPlaybackState(wv: WebView?) {
+        wv ?: return
+        val curPath = audioController.queueState.currentEntry?.ref?.normalizedPath ?: ""
+        val rep = when (audioController.queueState.repeatMode) {
+            io.openlistdrive.shared.RepeatMode.ONE -> "one"
+            io.openlistdrive.shared.RepeatMode.ALL -> "all"
+            else -> "off"
+        }
+        val stateJson = JSONObject()
+            .put("path", curPath)
+            .put("is_playing", audioController.isPlaying)
+            .put("position_ms", audioController.positionMs)
+            .put("duration_ms", audioController.durationMs)
+            .put("shuffle", audioController.queueState.shuffleEnabled)
+            .put("repeat", rep)
+            .put("volume", audioController.volume.toDouble())
+            .toString()
+        wv.evaluateJavascript("window.__glassMusicPlaybackState && window.__glassMusicPlaybackState($stateJson)", null)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                webViewRef?.evaluateJavascript("window.__glassMusicRefresh && window.__glassMusicRefresh()", null)
+                pushPlaybackState(webViewRef)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(drive.siteId, retryTick) {
+        bootFailed = false
+        hubUrl = null
+        statusMessage = "正在启动 MeloX 统一音乐引擎…"
+
+        val engine = AndroidGlassEngineClient
+        var tries = 0
+        while ((engine.port <= 0 || engine.token.isBlank()) && tries < 24) {
+            delay(150)
+            tries++
+        }
+        if (engine.port <= 0 || engine.token.isBlank()) {
+            bootFailed = true
+            statusMessage = "本机统一引擎尚未就绪，请点击重试"
             return@LaunchedEffect
         }
-        loading = true
-        songs = scanEntriesByExts(drive, roots, AUDIO_EXTS)
-        loading = false
+
+        withContext(Dispatchers.IO) {
+            val existing = loadScopes(prefs, scopeKey)
+            val scopeArr = JSONArray()
+            existing.forEach { sc ->
+                scopeArr.put(
+                    JSONObject()
+                        .put("site_id", drive.siteId)
+                        .put("root_path", sc.rootPath)
+                        .put("kind", "music")
+                        .put("label", sc.rootPath.substringAfterLast('/').ifEmpty { "云端曲库" })
+                )
+            }
+            val payload = JSONObject()
+                .put("site_id", drive.siteId)
+                .put("openlist_url", drive.base)
+                .put("openlist_token", drive.token)
+                .put("scopes", scopeArr)
+            engine.bootstrapMusic(payload.toString())
+        }
+
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(("glass-music:" + engine.token).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val encodedSite = URLEncoder.encode(drive.siteId, "UTF-8")
+        hubUrl = "http://127.0.0.1:${engine.port}/v1/music-ui#key=$key&site_id=$encodedSite&platform=android&safe_bottom=12&theme=$themeStr"
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("音乐中心 (${songs.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("按目录加载 · Media3 后台播放 · 网易云逐字/LRCLIB 歌词", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { showFolderPicker = true }) { Icon(Icons.Default.CreateNewFolder, "添加音乐目录") }
-            Switch(checked = audioController.lrclibEnabled, onCheckedChange = { audioController.lrclibEnabled = it })
-        }
+    LaunchedEffect(themeStr) {
+        webViewRef?.evaluateJavascript("window.__glassMusicSetTheme && window.__glassMusicSetTheme('$themeStr')", null)
+    }
 
-        if (scopes.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                scopes.forEach { sc ->
-                    InputChip(
-                        selected = true,
-                        onClick = {},
-                        label = { Text(sc.rootPath.substringAfterLast('/').ifEmpty { "/" }) },
-                        trailingIcon = {
-                            Icon(Icons.Default.Close, "移除", modifier = Modifier.size(16.dp).clickable {
-                                scopes = scopes.filterNot { it == sc }
-                                saveScopes(prefs, scopeKey, scopes)
-                            })
-                        }
-                    )
-                }
-            }
+    LaunchedEffect(webViewRef, audioController.isPlaying, audioController.queueState.currentEntryId) {
+        while (true) {
+            pushPlaybackState(webViewRef)
+            delay(if (audioController.isPlaying) 180L else 550L)
         }
+    }
 
-        val groupedAlbums = remember(songs) {
-            songs.groupBy { it.path.substringBeforeLast('/', "/").substringAfterLast('/').ifBlank { "未分类专辑" } }
-                .entries.sortedByDescending { it.value.size }
-        }
-        val groupedArtists = remember(songs) {
-            songs.groupBy {
-                val base = it.name.substringBeforeLast('.')
-                if (base.contains(" - ")) base.substringBefore(" - ").trim().ifBlank { "未知歌手" } else "未知歌手"
-            }.entries.sortedByDescending { it.value.size }
-        }
-
-        TabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("歌曲", maxLines = 1) })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("💿 专辑", maxLines = 1) })
-            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("🎤 歌手", maxLines = 1) })
-            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("✨ 歌词", maxLines = 1) })
-        }
-
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-        if (tab == 3) {
-            OuterTuneEmbeddedMusicStage(
-                controller = audioController,
-                modifier = Modifier.weight(1f).padding(bottom = 86.dp)
-            )
-        } else if (scopes.isEmpty() && !browseRootTemp) {
-            EmptyScopesCard(
-                icon = Icons.Default.MusicNote,
-                title = "请添加音乐目录",
-                subtitle = "已停止默认扫全盘，请选择你的无损/音乐文件夹（如 /Music）。",
-                onAddFolder = { showFolderPicker = true },
-                onBrowseRootTemp = { browseRootTemp = true }
-            )
-        } else if (tab == 1) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 148.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 96.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(groupedAlbums, key = { it.key }) { (albumName, tracks) ->
-                    ElevatedCard(
-                        onClick = {
-                            val first = tracks.first()
-                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first, openImmersive = true)
-                        },
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(Brush.linearGradient(listOf(Color(0xFF283A5E), Color(0xFF5A2B68)))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Album, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(44.dp))
+    Box(Modifier.fillMaxSize().background(Color(0xFF050507))) {
+        val url = hubUrl
+        if (url != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                factory = { context ->
+                    WebView(context).apply {
+                        setBackgroundColor(android.graphics.Color.parseColor("#050507"))
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                pushPlaybackState(view)
                             }
-                            Text(albumName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${tracks.size} 首歌曲", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        addJavascriptInterface(
+                            AndroidMusicJsBridge(
+                                onPlayQueue = { tracks, startPath, shuffle ->
+                                    val target = tracks.firstOrNull { it.path.equals(startPath, ignoreCase = true) } ?: tracks.first()
+                                    if (shuffle && !audioController.queueState.shuffleEnabled) audioController.toggleShuffle()
+                                    audioController.playFromFolder(
+                                        drive = drive,
+                                        folderPath = target.path.substringBeforeLast('/', "/"),
+                                        entries = tracks,
+                                        startEntry = target,
+                                        openImmersive = false
+                                    )
+                                    pushPlaybackState(webViewRef)
+                                },
+                                onTogglePlay = { audioController.togglePlayPause(); pushPlaybackState(webViewRef) },
+                                onNext = { audioController.next(userInitiated = true); pushPlaybackState(webViewRef) },
+                                onPrev = { audioController.previous(); pushPlaybackState(webViewRef) },
+                                onSeek = { sec -> audioController.seekTo((sec * 1000.0).toLong()); pushPlaybackState(webViewRef) },
+                                onVolume = { v -> audioController.setVolume(v); pushPlaybackState(webViewRef) },
+                                onToggleShuffle = { audioController.toggleShuffle(); pushPlaybackState(webViewRef) },
+                                onCycleRepeat = { audioController.cycleRepeat(); pushPlaybackState(webViewRef) },
+                                onDownload = { path, name, sign, size ->
+                                    val entry = Entry(path = path, dir = false, size = size, sign = sign, modified = "", thumb = "")
+                                    scope.launch {
+                                        runCatching { drive.downloadToFile(entry) {} }
+                                            .onSuccess { f -> android.widget.Toast.makeText(ctx, "已下载：${f.name}", android.widget.Toast.LENGTH_SHORT).show() }
+                                            .onFailure { err -> android.widget.Toast.makeText(ctx, "下载失败：${err.message ?: name}", android.widget.Toast.LENGTH_SHORT).show() }
+                                    }
+                                },
+                                onApplyConfig = { on -> audioController.lrclibEnabled = on },
+                                onScopeDeleted = { rp ->
+                                    val next = loadScopes(prefs, scopeKey).filterNot { it.rootPath.equals(rp, ignoreCase = true) }
+                                    saveScopes(prefs, scopeKey, next)
+                                }
+                            ),
+                            "AndroidMusicBridge"
+                        )
+                        loadUrl(url)
+                        webViewRef = this
                     }
+                },
+                update = { wv ->
+                    if (wv.url != url) wv.loadUrl(url)
                 }
-            }
-        } else if (tab == 2) {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(groupedArtists, key = { it.key }) { (artistName, tracks) ->
-                    ElevatedCard(
-                        onClick = {
-                            val first = tracks.first()
-                            audioController.playFromFolder(drive, first.path.substringBeforeLast('/', "/"), tracks, first, openImmersive = true)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(artistName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${tracks.size} 首歌曲 · 点击立即连播", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Icon(Icons.Default.PlayArrow, null)
-                        }
-                    }
-                }
-            }
+            )
         } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(songs, key = { it.path }) { item ->
-                    ElevatedCard(
-                        onClick = {
-                            val folder = item.path.substringBeforeLast('/', "/")
-                            audioController.playFromFolder(drive, folder, songs, item, openImmersive = true)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name.substringBeforeLast('.'), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(item.path.substringBeforeLast('/', "/"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            }
-                        }
-                    }
+            Column(
+                Modifier.align(Alignment.Center).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!bootFailed) {
+                    CircularProgressIndicator(color = Color(0xFFFA2D48))
+                } else {
+                    Icon(Icons.Default.MusicNote, null, tint = Color(0xFFFA2D48), modifier = Modifier.size(44.dp))
+                }
+                Text(statusMessage, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                if (bootFailed) {
+                    Button(onClick = { retryTick++ }) { Text("重新连接音乐中心") }
                 }
             }
         }
-    }
-
-    if (showFolderPicker) {
-        FolderPickerDialog(
-            drive = drive,
-            title = "选择要加入音乐中心的目录",
-            onDismiss = { showFolderPicker = false },
-            onSelect = { path ->
-                val next = scopes.filterNot { it.rootPath == path } + AndroidCenterScope(path, "music")
-                scopes = next
-                saveScopes(prefs, scopeKey, next)
-                browseRootTemp = false
-                showFolderPicker = false
-            }
-        )
     }
 }
 

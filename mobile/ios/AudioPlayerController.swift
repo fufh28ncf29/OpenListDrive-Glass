@@ -27,6 +27,7 @@ final class MobileAudioPlayerController: ObservableObject {
     @Published private(set) var repeatMode: MobileAudioRepeatMode = .all
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
+    @Published private(set) var volume: Float = 0.9
     @Published private(set) var lyrics: [SharedCoreBridge.LyricLine] = []
     @Published private(set) var activeLyricIndex: Int = -1
     @Published var lrclibAutoFetchEnabled: Bool = true
@@ -157,6 +158,12 @@ final class MobileAudioPlayerController: ObservableObject {
         else { shuffleOrder = [] }
     }
 
+    func setVolume(_ value: Double) {
+        let clamped = Float(max(0.0, min(1.0, value)))
+        volume = clamped
+        player?.volume = clamped
+    }
+
     func cycleRepeat() {
         switch repeatMode {
         case .off: repeatMode = .all
@@ -198,6 +205,7 @@ final class MobileAudioPlayerController: ObservableObject {
         let asset = AVURLAsset(url: streamURL, options: options)
         let playerItem = AVPlayerItem(asset: asset)
         let p = AVPlayer(playerItem: playerItem)
+        p.volume = volume
         player = p
         attachObservers(to: p, item: playerItem, expectedGeneration: expectedGeneration)
         p.play()

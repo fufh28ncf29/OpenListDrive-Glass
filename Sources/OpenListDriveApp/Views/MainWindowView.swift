@@ -36,7 +36,9 @@ struct MainWindowView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
 
-                        LiquidGlassAudioMiniPlayer()
+                        if coordinator.selectedSection != .music {
+                            LiquidGlassAudioMiniPlayer()
+                        }
                     }
                     .padding(.bottom, AudioPlaybackController.shared.hasActiveTrack ? 4 : 18)
                 }

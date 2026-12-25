@@ -53,6 +53,8 @@ internal class AndroidAudioController(private val appContext: Context) {
         private set
     var durationMs by mutableLongStateOf(0L)
         private set
+    var volume by mutableStateOf(0.9f)
+        private set
     var lyrics by mutableStateOf<List<LrcLine>>(emptyList())
         private set
     var activeLyricIndex by mutableIntStateOf(-1)
@@ -154,6 +156,12 @@ internal class AndroidAudioController(private val appContext: Context) {
         activeLyricIndex = LrcParser.activeLineIndex(lyrics, clamped)
     }
 
+    fun setVolume(v: Float) {
+        val clamped = v.coerceIn(0f, 1f)
+        volume = clamped
+        player?.volume = clamped
+    }
+
     fun toggleShuffle() {
         queueState = AudioQueueReducer.toggleShuffle(queueState, System.currentTimeMillis())
     }
@@ -228,6 +236,7 @@ internal class AndroidAudioController(private val appContext: Context) {
             )
             .build()
         exo.setMediaItem(mediaItem)
+        exo.volume = volume
         exo.prepare()
         exo.play()
         isPlaying = true

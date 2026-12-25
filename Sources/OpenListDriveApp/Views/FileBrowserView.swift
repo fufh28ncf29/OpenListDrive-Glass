@@ -674,55 +674,90 @@ struct FileBrowserView: View {
 
     // MARK: - Grid & List Content
 
+    private var currentDirScrollKey: String {
+        "\(coordinator.selectedSite?.id.uuidString ?? "none")|\(OpenListPath.normalize(coordinator.currentPath))|\(viewMode.rawValue)"
+    }
+
     private var gridContent: some View {
         let activeClient = coordinator.selectedSite.flatMap { coordinator.client(for: $0.id) }
         let siteID = coordinator.selectedSite?.id
         let analysis = mediaSidecarAnalysis
         let allowVideoFrames = coordinator.settings.enableVideoFrameThumbnails
         let canWriteDir = coordinator.canModifyCurrentDirectory
+        let dirKey = currentDirScrollKey
+        let normalizedDir = OpenListPath.normalize(coordinator.currentPath)
         let nfoStems = Set(coordinator.directoryItems.compactMap { entry -> String? in
             guard !entry.isDir else { return nil }
             let ext = (entry.name as NSString).pathExtension.lowercased()
             return ext == "nfo" ? (entry.name as NSString).deletingPathExtension.lowercased() : nil
         })
-        return ScrollView {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 206, maximum: 268), spacing: 16)],
-                spacing: 20
-            ) {
-                ForEach(sortedItems) { item in
-                    let stem = (item.name as NSString).deletingPathExtension.lowercased()
-                    FileGridItemCard(
-                        item: item,
-                        overridePoster: analysis.poster(forVideoPath: item.path),
-                        hasSiblingNfo: analysis.nfo(forVideoPath: item.path) != nil || nfoStems.contains(stem),
-                        canWriteDirectory: canWriteDir,
-                        isSelected: coordinator.selectedItemPaths.contains(item.path),
-                        isFavorite: coordinator.favorites.contains(item.path),
-                        client: activeClient,
-                        database: coordinator.database,
-                        siteID: siteID,
-                        allowVideoFrameFallback: allowVideoFrames,
-                        onSelect: {
-                            if NSEvent.modifierFlags.contains(.command) {
-                                if coordinator.selectedItemPaths.contains(item.path) {
-                                    coordinator.selectedItemPaths.remove(item.path)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 206, maximum: 268), spacing: 16)],
+                    spacing: 20
+                ) {
+                    ForEach(sortedItems) { item in
+                        let stem = (item.name as NSString).deletingPathExtension.lowercased()
+                        FileGridItemCard(
+                            item: item,
+                            overridePoster: analysis.poster(forVideoPath: item.path),
+                            hasSiblingNfo: analysis.nfo(forVideoPath: item.path) != nil || nfoStems.contains(stem),
+                            canWriteDirectory: canWriteDir,
+                            isSelected: coordinator.selectedItemPaths.contains(item.path),
+                            isFavorite: coordinator.favorites.contains(item.path),
+                            client: activeClient,
+                            database: coordinator.database,
+                            siteID: siteID,
+                            allowVideoFrameFallback: allowVideoFrames,
+                            onSelect: {
+                                if NSEvent.modifierFlags.contains(.command) {
+                                    if coordinator.selectedItemPaths.contains(item.path) {
+                                        coordinator.selectedItemPaths.remove(item.path)
+                                    } else {
+                                        coordinator.selectedItemPaths.insert(item.path)
+                                    }
                                 } else {
-                                    coordinator.selectedItemPaths.insert(item.path)
+                                    coordinator.selectedItemPaths = [item.path]
                                 }
-                            } else {
-                                coordinator.selectedItemPaths = [item.path]
-                            }
-                            coordinator.inspectedItem = item
-                        },
-                        onOpen: { openItem(item) }
+                                coordinator.inspectedItem = item
+                            },
+                            onOpen: { openItem(item) }
+                        )
+                        .id(item.path)
+                        .contextMenu { itemContextMenu(item) }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, selectedItems.count > 1 ? 82 : 24)
+                .background(
+                    DirectoryScrollPositionBridge(
+                        dirKey: dirKey,
+                        itemCount: sortedItems.count,
+                        savedOffsetY: coordinator.directoryScrollOffsetsY[dirKey],
+                        onOffsetChange: { key, y in
+                            coordinator.directoryScrollOffsetsY[key] = y
+                        }
                     )
-                    .contextMenu { itemContextMenu(item) }
+                )
+            }
+            .onChange(of: sortedItems.count) { _, count in
+                guard count > 0, coordinator.directoryScrollOffsetsY[dirKey] == nil,
+                      let child = coordinator.directoryLastOpenedChild[normalizedDir],
+                      sortedItems.contains(where: { $0.path == child }) else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    proxy.scrollTo(child, anchor: .center)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, selectedItems.count > 1 ? 82 : 24)
+            .onAppear {
+                guard !sortedItems.isEmpty, coordinator.directoryScrollOffsetsY[dirKey] == nil,
+                      let child = coordinator.directoryLastOpenedChild[normalizedDir],
+                      sortedItems.contains(where: { $0.path == child }) else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    proxy.scrollTo(child, anchor: .center)
+                }
+            }
         }
     }
 
@@ -731,6 +766,7 @@ struct FileBrowserView: View {
         let siteID = coordinator.selectedSite?.id
         let analysis = mediaSidecarAnalysis
         let allowVideoFrames = coordinator.settings.enableVideoFrameThumbnails
+        let dirKey = currentDirScrollKey
         return Table(sortedItems, selection: $coordinator.selectedItemPaths) {
             TableColumn("名称") { item in
                 HStack(spacing: 12) {
@@ -779,6 +815,16 @@ struct FileBrowserView: View {
             }
             .width(148)
         }
+        .background(
+            DirectoryScrollPositionBridge(
+                dirKey: dirKey,
+                itemCount: sortedItems.count,
+                savedOffsetY: coordinator.directoryScrollOffsetsY[dirKey],
+                onOffsetChange: { key, y in
+                    coordinator.directoryScrollOffsetsY[key] = y
+                }
+            )
+        )
         .onChange(of: coordinator.selectedItemPaths) { _, paths in
             if let first = paths.first {
                 coordinator.inspectedItem = sortedItems.first { $0.path == first }
@@ -858,6 +904,8 @@ struct FileBrowserView: View {
 
     private func openItem(_ item: RemoteFileItem) {
         if item.isDir {
+            let parentKey = OpenListPath.normalize(coordinator.currentPath)
+            coordinator.directoryLastOpenedChild[parentKey] = item.path
             Task { await coordinator.loadDirectory(path: item.path, recordHistory: true, refresh: false) }
         } else if SharedCoreBridge.isAudioFileName(item.name) && coordinator.selectedSite?.isWebDAV != true {
             AudioPlaybackController.shared.playFromFolder(coordinator: coordinator, items: sortedItems, startItem: item)
@@ -1351,5 +1399,146 @@ private struct FileGridItemCard: View {
         .onHover { isHovered = $0 }
         .onTapGesture(count: 2) { onOpen() }
         .onTapGesture { onSelect() }
+    }
+}
+
+/// AppKit bridge that preserves and restores exact vertical scroll position per (site, directory, viewMode)
+/// across both SwiftUI `ScrollView` (Grid mode) and SwiftUI `Table` (List mode) when navigating into subfolders
+/// and returning to the parent directory.
+private struct DirectoryScrollPositionBridge: NSViewRepresentable {
+    let dirKey: String
+    let itemCount: Int
+    let savedOffsetY: CGFloat?
+    let onOffsetChange: (String, CGFloat) -> Void
+
+    final class Coordinator: NSObject {
+        var dirKey: String = ""
+        var itemCount: Int = 0
+        var onOffsetChange: (String, CGFloat) -> Void
+        weak var observedClipView: NSClipView?
+        weak var scrollView: NSScrollView?
+        var isRestoring = false
+        var lastRestoredKey: String?
+        var lastItemCount: Int = 0
+        private var observer: NSObjectProtocol?
+
+        init(onOffsetChange: @escaping (String, CGFloat) -> Void) {
+            self.onOffsetChange = onOffsetChange
+        }
+
+        deinit {
+            detach()
+        }
+
+        func detach() {
+            if let obs = observer {
+                NotificationCenter.default.removeObserver(obs)
+                observer = nil
+            }
+            observedClipView = nil
+            scrollView = nil
+        }
+
+        func attachIfNeeded(from anchorView: NSView) {
+            guard let sv = findScrollView(from: anchorView) else { return }
+            let clip = sv.contentView
+            if observedClipView === clip { return }
+            detach()
+            scrollView = sv
+            observedClipView = clip
+            clip.postsBoundsChangedNotifications = true
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clip,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self, !self.isRestoring, self.itemCount > 0,
+                      let cv = self.observedClipView else { return }
+                let y = max(0, cv.bounds.origin.y)
+                self.onOffsetChange(self.dirKey, y)
+            }
+        }
+
+        func restoreOffset(_ targetY: CGFloat, forKey key: String) {
+            guard let sv = scrollView else { return }
+            isRestoring = true
+            let applyOnce = { [weak self, weak sv] in
+                guard let self, let sv, self.dirKey == key else { return }
+                let clip = sv.contentView
+                let docH = sv.documentView?.frame.height ?? 0
+                let clipH = clip.bounds.height
+                let maxY = max(0, docH - clipH)
+                let clamped = maxY > 0 ? min(max(0, targetY), maxY) : max(0, targetY)
+                if abs(clip.bounds.origin.y - clamped) > 1 {
+                    clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clamped))
+                    sv.reflectScrolledClipView(clip)
+                }
+            }
+            // Apply across two layout ticks so LazyVGrid / NSTableView finishes measuring documentView height.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: applyOnce)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+                applyOnce()
+                self?.isRestoring = false
+            }
+        }
+
+        private func findScrollView(from view: NSView) -> NSScrollView? {
+            if let sv = view.enclosingScrollView { return sv }
+            var cur: NSView? = view.superview
+            var depth = 0
+            while let parent = cur, depth < 6 {
+                if let sv = parent as? NSScrollView { return sv }
+                if let sv = firstDescendantScrollView(in: parent, maxDepth: 4) { return sv }
+                cur = parent.superview
+                depth += 1
+            }
+            return nil
+        }
+
+        private func firstDescendantScrollView(in root: NSView, maxDepth: Int) -> NSScrollView? {
+            guard maxDepth > 0 else { return nil }
+            for sub in root.subviews {
+                if let sv = sub as? NSScrollView { return sv }
+                if let nested = firstDescendantScrollView(in: sub, maxDepth: maxDepth - 1) { return nested }
+            }
+            return nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onOffsetChange: onOffsetChange)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView(frame: .zero)
+        v.isHidden = true
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let c = context.coordinator
+        c.onOffsetChange = onOffsetChange
+        let keyChanged = c.dirKey != dirKey
+        let populatedNow = c.lastItemCount == 0 && itemCount > 0
+        c.dirKey = dirKey
+        c.itemCount = itemCount
+        c.lastItemCount = itemCount
+
+        DispatchQueue.main.async {
+            c.attachIfNeeded(from: nsView)
+            if (keyChanged || populatedNow || c.lastRestoredKey != dirKey),
+               itemCount > 0,
+               let savedY = savedOffsetY,
+               savedY > 1 {
+                c.lastRestoredKey = dirKey
+                c.restoreOffset(savedY, forKey: dirKey)
+            } else if keyChanged {
+                c.lastRestoredKey = nil
+            }
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.detach()
     }
 }

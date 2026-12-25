@@ -73,6 +73,8 @@ public final class AppCoordinator {
     public var isSearching: Bool = false
     public var selectedItemPaths: Set<String> = []
     public var inspectedItem: RemoteFileItem?
+    public var directoryScrollOffsetsY: [String: CGFloat] = [:]
+    public var directoryLastOpenedChild: [String: String] = [:]
 
     // Local Directory Index state (instant subfolder switching & offline search)
     public var localIndexDirectoryCount: Int = 0

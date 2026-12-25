@@ -124,4 +124,25 @@ public actor GlassEngineClient {
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(LyricsResultDTO.self, from: data)
     }
+
+    public func exportConfigBundleData() async -> Data? {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/config/export") else { return nil }
+        var req = URLRequest(url: url)
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
+    public func importConfigBundleData(_ body: Data) async -> Bool {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/config/import") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = body
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return true
+    }
 }

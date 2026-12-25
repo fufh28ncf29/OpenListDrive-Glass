@@ -52,6 +52,20 @@ final class MacCentersStore {
     var scraperConfig = MacScraperConfig()
     var statusText: String = ""
 
+    // Global full-window immersive book reader state (rendered above NavigationSplitView in MainWindowView!)
+    var activeBookItem: RemoteFileItem?
+    var activeBookLocalURL: URL?
+    var activeBookPdfData: Data?
+    var activeBookTitle: String = ""
+    var isImmersiveBookOpen: Bool { activeBookLocalURL != nil || activeBookPdfData != nil }
+
+    func closeActiveBook() {
+        activeBookItem = nil
+        activeBookLocalURL = nil
+        activeBookPdfData = nil
+        activeBookTitle = ""
+    }
+
     private let scopesKey = "openlist.glass.mac.scopes.v1"
     private let enrichKey = "openlist.glass.mac.enrichment.v1"
     private let bookProgKey = "openlist.glass.mac.bookprog.v1"
@@ -1523,7 +1537,8 @@ private struct MacFoliateBookWebView: NSViewRepresentable {
         comps?.queryItems = [
             URLQueryItem(name: "url", value: "glass-reader://app/book"),
             URLQueryItem(name: "name", value: fileName),
-            URLQueryItem(name: "cfi", value: savedCfi)
+            URLQueryItem(name: "cfi", value: savedCfi),
+            URLQueryItem(name: "showBack", value: "1")
         ]
         if let finalURL = comps?.url {
             wv.load(URLRequest(url: finalURL))
@@ -1556,11 +1571,6 @@ struct MacBooksCenterView: View {
     @State private var showAddScope = false
     @State private var newBookPath = "/Books"
     @State private var isIndexing = false
-    @State private var readerTitle = ""
-    @State private var activeBookItem: RemoteFileItem?
-    @State private var activeBookLocalURL: URL?
-    @State private var readerPdfData: Data?
-    @State private var readerImmersive = false
     @State private var isLoadingBook = false
     @State private var loadingStatus = ""
     private let bookExts: Set<String> = ["epub", "mobi", "azw3", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr"]
@@ -1582,15 +1592,8 @@ struct MacBooksCenterView: View {
         return nil
     }
 
-    private var isReaderOpen: Bool { activeBookLocalURL != nil || readerPdfData != nil }
-
     var body: some View {
-        ZStack {
-            shelfScrollView
-            if isReaderOpen {
-                nativeReaderOverlay
-            }
-        }
+        shelfScrollView
         .task {
             await loadBooks()
         }
@@ -1719,57 +1722,6 @@ struct MacBooksCenterView: View {
         }.buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private var nativeReaderOverlay: some View {
-        ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                if !readerImmersive {
-                    HStack(spacing: 10) {
-                        Button("← 返回书架") {
-                            closeReader()
-                        }.buttonStyle(.borderedProminent)
-                        Button("沉浸全屏") { readerImmersive = true }.buttonStyle(.bordered)
-                        Text(readerTitle).font(.headline).lineLimit(1)
-                        Spacer()
-                    }.padding(12).background(.ultraThinMaterial)
-                }
-
-                if let localURL = activeBookLocalURL, let item = activeBookItem, let readerDir = bundledReaderDir {
-                    MacFoliateBookWebView(
-                        readerDir: readerDir,
-                        bookLocalURL: localURL,
-                        fileName: item.name,
-                        savedCfi: store.bookCfi[item.path] ?? "",
-                        onProgress: { cfi, frac, _ in
-                            Task { @MainActor in
-                                store.bookProgress[item.path] = frac
-                                if !cfi.isEmpty { store.bookCfi[item.path] = cfi }
-                                store.save()
-                            }
-                        },
-                        onClose: { closeReader() }
-                    )
-                    .id(item.path)
-                } else if let data = readerPdfData {
-                    NativeMacPDFView(data: data)
-                }
-            }
-            if readerImmersive {
-                Button("← 退出沉浸") { readerImmersive = false }
-                    .buttonStyle(.bordered)
-                    .padding(12)
-            }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private func closeReader() {
-        readerImmersive = false
-        activeBookLocalURL = nil
-        activeBookItem = nil
-        readerPdfData = nil
-    }
-
     private func loadBooks() async {
         guard let site = coordinator.selectedSite, let db = coordinator.database else { return }
         let scopes = bookScopes
@@ -1842,20 +1794,150 @@ struct MacBooksCenterView: View {
 
             if ext == "pdf" {
                 if let data = try? Data(contentsOf: cachedURL), !data.isEmpty {
-                    readerTitle = title
-                    activeBookLocalURL = nil
-                    activeBookItem = item
-                    readerPdfData = data
+                    store.activeBookTitle = title
+                    store.activeBookLocalURL = nil
+                    store.activeBookItem = item
+                    store.activeBookPdfData = data
                 }
             } else if bundledReaderDir != nil {
-                readerTitle = title
-                readerPdfData = nil
-                activeBookItem = item
-                activeBookLocalURL = cachedURL
+                store.activeBookTitle = title
+                store.activeBookPdfData = nil
+                store.activeBookItem = item
+                store.activeBookLocalURL = cachedURL
             } else {
                 NSWorkspace.shared.open(cachedURL)
             }
         }
+    }
+}
+
+/// Full-window edge-to-edge immersive reader overlay mounted above NavigationSplitView in MainWindowView.
+/// ZERO persistent OpenList top exit bar: click center of any EPUB/TXT/MOBI page to toggle the reader's auto-hiding "← 返回书架" bar!
+struct MacGlobalImmersiveBookReaderOverlay: View {
+    private let store = MacCentersStore.shared
+
+    private var bundledReaderDir: URL? {
+        if let res = Bundle.main.resourceURL?.appendingPathComponent("BookReader"),
+           FileManager.default.fileExists(atPath: res.appendingPathComponent("glass-reader.html").path) {
+            return res
+        }
+        return nil
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let localURL = store.activeBookLocalURL, let item = store.activeBookItem, let readerDir = bundledReaderDir {
+                MacFoliateBookWebView(
+                    readerDir: readerDir,
+                    bookLocalURL: localURL,
+                    fileName: item.name,
+                    savedCfi: store.bookCfi[item.path] ?? "",
+                    onProgress: { cfi, frac, _ in
+                        Task { @MainActor in
+                            store.bookProgress[item.path] = frac
+                            if !cfi.isEmpty { store.bookCfi[item.path] = cfi }
+                            store.save()
+                        }
+                    },
+                    onClose: { store.closeActiveBook() }
+                )
+                .id(item.path)
+                .ignoresSafeArea(.all)
+            } else if let data = store.activeBookPdfData {
+                NativeMacPDFView(data: data)
+                    .ignoresSafeArea(.all)
+                Button {
+                    store.closeActiveBook()
+                } label: {
+                    Label("返回书架", systemImage: "chevron.left")
+                        .font(.callout.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 14)
+                .padding(.leading, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .background(MacImmersiveWindowBridge())
+        .onKeyPress(.escape) {
+            store.closeActiveBook()
+            return .handled
+        }
+    }
+}
+
+/// AppKit window bridge that hides macOS NSToolbar / titlebar / traffic-light buttons and enters native full-screen
+/// while reading a book, restoring exact previous window chrome & full-screen state when exiting.
+private struct MacImmersiveWindowBridge: NSViewRepresentable {
+    final class Coordinator {
+        weak var window: NSWindow?
+        var prevToolbarVisible = true
+        var prevTitleVisibility: NSWindow.TitleVisibility = .visible
+        var prevTitlebarTransparent = false
+        var enteredFullScreen = false
+        var applied = false
+
+        func apply(to win: NSWindow) {
+            guard !applied else { return }
+            applied = true
+            window = win
+            prevToolbarVisible = win.toolbar?.isVisible ?? true
+            prevTitleVisibility = win.titleVisibility
+            prevTitlebarTransparent = win.titlebarAppearsTransparent
+
+            win.toolbar?.isVisible = false
+            win.titleVisibility = .hidden
+            win.titlebarAppearsTransparent = true
+            for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                win.standardWindowButton(btn)?.isHidden = true
+            }
+            if !win.styleMask.contains(.fullScreen) {
+                enteredFullScreen = true
+                win.toggleFullScreen(nil)
+            }
+        }
+
+        func restore() {
+            guard applied, let win = window else { return }
+            applied = false
+            win.toolbar?.isVisible = prevToolbarVisible
+            win.titleVisibility = prevTitleVisibility
+            win.titlebarAppearsTransparent = prevTitlebarTransparent
+            for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                win.standardWindowButton(btn)?.isHidden = false
+            }
+            if enteredFullScreen && win.styleMask.contains(.fullScreen) {
+                win.toggleFullScreen(nil)
+            }
+            enteredFullScreen = false
+            window = nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView(frame: .zero)
+        DispatchQueue.main.async {
+            if let win = v.window ?? NSApp.keyWindow ?? NSApp.mainWindow {
+                context.coordinator.apply(to: win)
+            }
+        }
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if !context.coordinator.applied, let win = nsView.window ?? NSApp.keyWindow ?? NSApp.mainWindow {
+            context.coordinator.apply(to: win)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.restore()
     }
 }
 

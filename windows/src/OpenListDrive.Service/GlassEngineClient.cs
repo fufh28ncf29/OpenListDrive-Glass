@@ -535,6 +535,34 @@ public sealed class GlassEngineClient : IDisposable
         return outList;
     }
 
+    public async Task<string?> ExportConfigBundleJsonAsync(CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return null;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, "/v1/config/export");
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            return await resp.Content.ReadAsStringAsync(ct);
+        }
+        catch { return null; }
+    }
+
+    public async Task<bool> ImportConfigBundleJsonAsync(string jsonBody, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct)) return false;
+        try
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/v1/config/import");
+            if (!string.IsNullOrEmpty(Token))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
     public void Stop()
     {
         _stopping = true;

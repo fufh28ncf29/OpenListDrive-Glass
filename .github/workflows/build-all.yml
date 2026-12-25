@@ -273,11 +273,19 @@ jobs:
       - name: Publish Self-Contained App & Build Setup.exe + Portable ZIP
         shell: pwsh
         run: .\scripts\build-windows.ps1 -Arch x64 -Configuration Release -Version 1.0.0 -SkipTests
-      - uses: actions/upload-artifact@v7
+      - name: Upload Windows x64 Setup Installer (.exe)
+        uses: actions/upload-artifact@v7
         with:
-          name: OpenListDrive-Glass-win-x64-b${{ github.run_number }}
+          name: OpenListDrive-Glass-win-x64-setup-b${{ github.run_number }}
           path: |
             dist/win-x64/OpenListDrive-*-win-x64-Setup.exe
+            dist/win-x64/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Upload Windows x64 Portable (.zip)
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenListDrive-Glass-win-x64-portable-b${{ github.run_number }}
+          path: |
             dist/win-x64/OpenListDrive-*-win-x64-Portable.zip
             dist/win-x64/SHA256SUMS.txt
           if-no-files-found: error
@@ -323,7 +331,7 @@ jobs:
         run: .\scripts\build-windows.ps1 -Arch arm64 -Configuration Release -Version 1.0.0 -SkipTests -SkipInstaller
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenListDrive-Glass-win-arm64-b${{ github.run_number }}
+          name: OpenListDrive-Glass-win-arm64-portable-b${{ github.run_number }}
           path: |
             dist/win-arm64/OpenListDrive-*-win-arm64-Portable.zip
             dist/win-arm64/SHA256SUMS.txt
@@ -376,6 +384,7 @@ jobs:
         run: bash mobile/android/build.sh
       - name: Sign stable Android build
         env:
+          OPENLIST_PERSONAL_ANDROID_KEYSTORE: ${{ secrets.OPENLIST_PERSONAL_ANDROID_KEYSTORE }}
           OPENLIST_ANDROID_SIGNING: ${{ secrets.OPENLIST_ANDROID_SIGNING }}
         run: bash mobile/android/sign.sh
       - uses: actions/upload-artifact@v7

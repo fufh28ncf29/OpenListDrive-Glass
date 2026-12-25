@@ -8,42 +8,51 @@ struct MainWindowView: View {
     @ViewState private var showStoragePopover = false
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-        } detail: {
-            ZStack(alignment: .bottom) {
-                detailContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack {
+            NavigationSplitView {
+                sidebar
+            } detail: {
+                ZStack(alignment: .bottom) {
+                    detailContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                VStack(spacing: 8) {
-                    // Floating Apple Liquid Glass Toast Pill (replaces rigid full-width bar)
-                    if let err = coordinator.bannerError {
-                        floatingToast(
-                            message: err,
-                            icon: "exclamationmark.triangle.fill",
-                            color: .red,
-                            onDismiss: { coordinator.bannerError = nil }
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if let info = coordinator.bannerInfo {
-                        floatingToast(
-                            message: info,
-                            icon: "checkmark.circle.fill",
-                            color: .accentColor,
-                            onDismiss: { coordinator.bannerInfo = nil }
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    VStack(spacing: 8) {
+                        // Floating Apple Liquid Glass Toast Pill (replaces rigid full-width bar)
+                        if let err = coordinator.bannerError {
+                            floatingToast(
+                                message: err,
+                                icon: "exclamationmark.triangle.fill",
+                                color: .red,
+                                onDismiss: { coordinator.bannerError = nil }
+                            )
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if let info = coordinator.bannerInfo {
+                            floatingToast(
+                                message: info,
+                                icon: "checkmark.circle.fill",
+                                color: .accentColor,
+                                onDismiss: { coordinator.bannerInfo = nil }
+                            )
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        LiquidGlassAudioMiniPlayer()
                     }
-
-                    LiquidGlassAudioMiniPlayer()
+                    .padding(.bottom, AudioPlaybackController.shared.hasActiveTrack ? 4 : 18)
                 }
-                .padding(.bottom, AudioPlaybackController.shared.hasActiveTrack ? 4 : 18)
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.bannerError)
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.bannerInfo)
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: AudioPlaybackController.shared.hasActiveTrack)
             }
-            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.bannerError)
-            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.bannerInfo)
-            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: AudioPlaybackController.shared.hasActiveTrack)
+            .navigationSplitViewStyle(.balanced)
+
+            // True Full-Window Immersive Book Reader (covers sidebar, toolbar & mini-player — ZERO OpenList exit bar!)
+            if MacCentersStore.shared.isImmersiveBookOpen {
+                MacGlobalImmersiveBookReaderOverlay()
+                    .zIndex(999)
+                    .transition(.opacity)
+            }
         }
-        .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 1040, minHeight: 660)
         .sheet(isPresented: $showAddSiteSheet) {
             SiteEditorSheet(existingSite: nil) { profile, password, token in

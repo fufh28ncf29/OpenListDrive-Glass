@@ -1,0 +1,231 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/db"
+)
+
+// EngineConfigData holds unified engine-go state that can be exported on any
+// platform (macOS / Windows / Android / iOS) and imported cleanly on any other.
+type EngineConfigData struct {
+	SchemaVersion int                `json:"schema_version"`
+	ExportedAt    string             `json:"exported_at"`
+	Scopes        []db.LibraryScope  `json:"scopes"`
+	Favorites     []db.FavoriteRow   `json:"favorites"`
+	SkipConfigs   []db.SkipConfigRow `json:"skip_configs"`
+	Playlists     []db.PlaylistRow   `json:"playlists"`
+	BookLibrary   json.RawMessage    `json:"book_library,omitempty"`
+}
+
+type configImportRequest struct {
+	TargetSiteID string             `json:"target_site_id"`
+	EngineData   *EngineConfigData  `json:"engine_data,omitempty"`
+	Scopes       []db.LibraryScope  `json:"scopes,omitempty"`
+	Favorites    []db.FavoriteRow   `json:"favorites,omitempty"`
+	SkipConfigs  []db.SkipConfigRow `json:"skip_configs,omitempty"`
+	Playlists    []db.PlaylistRow   `json:"playlists,omitempty"`
+	BookLibrary  json.RawMessage    `json:"book_library,omitempty"`
+}
+
+func deterministicScopeID(siteID, kind, rootPath string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(siteID) + "|" + strings.TrimSpace(kind) + "|" + db.NormalizePath(rootPath)))
+	return "sc-" + hex.EncodeToString(sum[:8])
+}
+
+func (s *Server) registerConfigBundle() {
+	s.mux.HandleFunc("/v1/config/export", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		ctx := r.Context()
+		siteID := strings.TrimSpace(r.URL.Query().Get("site_id"))
+
+		scopes, err := s.Store.ListScopes(ctx, siteID, "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if scopes == nil {
+			scopes = []db.LibraryScope{}
+		}
+
+		favorites, err := s.Store.ListFavorites(ctx, siteID, "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if favorites == nil {
+			favorites = []db.FavoriteRow{}
+		}
+
+		skips, err := s.Store.ListSkipConfigs(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if skips == nil {
+			skips = []db.SkipConfigRow{}
+		}
+
+		playlists, err := s.Store.ListPlaylists(ctx, siteID, "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if playlists == nil {
+			playlists = []db.PlaylistRow{}
+		}
+
+		var bookLib json.RawMessage
+		if raw, err := s.Store.BookLibrary(ctx, nil); err == nil && len(raw) > 0 && json.Valid(raw) {
+			bookLib = json.RawMessage(raw)
+		}
+
+		out := EngineConfigData{
+			SchemaVersion: 1,
+			ExportedAt:    time.Now().UTC().Format(time.RFC3339),
+			Scopes:        scopes,
+			Favorites:     favorites,
+			SkipConfigs:   skips,
+			Playlists:     playlists,
+			BookLibrary:   bookLib,
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+
+	s.mux.HandleFunc("/v1/config/import", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req configImportRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		ctx := r.Context()
+		targetSiteID := strings.TrimSpace(req.TargetSiteID)
+
+		scopes := append([]db.LibraryScope{}, req.Scopes...)
+		favorites := append([]db.FavoriteRow{}, req.Favorites...)
+		skips := append([]db.SkipConfigRow{}, req.SkipConfigs...)
+		playlists := append([]db.PlaylistRow{}, req.Playlists...)
+		bookLib := req.BookLibrary
+
+		if req.EngineData != nil {
+			scopes = append(scopes, req.EngineData.Scopes...)
+			favorites = append(favorites, req.EngineData.Favorites...)
+			skips = append(skips, req.EngineData.SkipConfigs...)
+			playlists = append(playlists, req.EngineData.Playlists...)
+			if len(bookLib) == 0 && len(req.EngineData.BookLibrary) > 0 {
+				bookLib = req.EngineData.BookLibrary
+			}
+		}
+
+		importedScopes := 0
+		seenScopes := map[string]bool{}
+		for _, sc := range scopes {
+			rp := db.NormalizePath(sc.RootPath)
+			kind := strings.TrimSpace(sc.Kind)
+			if rp == "" || kind == "" {
+				continue
+			}
+			sid := targetSiteID
+			if sid == "" {
+				sid = strings.TrimSpace(sc.SiteID)
+			}
+			if sid == "" {
+				sid = "local-openlist"
+			}
+			dedupeKey := sid + "|" + kind + "|" + rp
+			if seenScopes[dedupeKey] {
+				continue
+			}
+			seenScopes[dedupeKey] = true
+			sc.SiteID = sid
+			sc.RootPath = rp
+			sc.Kind = kind
+			if strings.TrimSpace(sc.ScopeID) == "" || targetSiteID != "" {
+				sc.ScopeID = deterministicScopeID(sid, kind, rp)
+			}
+			if strings.TrimSpace(sc.ScrapeProvider) == "" {
+				if kind == "anime" {
+					sc.ScrapeProvider = "bangumi"
+				} else if kind == "movie" || kind == "tv" {
+					sc.ScrapeProvider = "tmdb"
+				} else {
+					sc.ScrapeProvider = "local"
+				}
+			}
+			if err := s.Store.UpsertScope(ctx, sc); err == nil {
+				importedScopes++
+			}
+		}
+
+		importedFavorites := 0
+		for _, fav := range favorites {
+			rp := db.NormalizePath(fav.RemotePath)
+			if rp == "" || rp == "/" {
+				continue
+			}
+			if targetSiteID != "" {
+				fav.SiteID = targetSiteID
+			} else if strings.TrimSpace(fav.SiteID) == "" {
+				fav.SiteID = "local-openlist"
+			}
+			fav.RemotePath = rp
+			if err := s.Store.SetFavorite(ctx, fav); err == nil {
+				importedFavorites++
+			}
+		}
+
+		importedSkips := 0
+		for _, cfg := range skips {
+			if strings.TrimSpace(cfg.ScopeKey) == "" {
+				continue
+			}
+			if err := s.Store.UpsertSkipConfig(ctx, cfg); err == nil {
+				importedSkips++
+			}
+		}
+
+		importedPlaylists := 0
+		for _, pl := range playlists {
+			if strings.TrimSpace(pl.PlaylistID) == "" || strings.TrimSpace(pl.Name) == "" {
+				continue
+			}
+			if targetSiteID != "" {
+				pl.SiteID = targetSiteID
+			} else if strings.TrimSpace(pl.SiteID) == "" {
+				pl.SiteID = "local-openlist"
+			}
+			if err := s.Store.UpsertPlaylist(ctx, pl); err == nil {
+				importedPlaylists++
+			}
+		}
+
+		importedBookLib := false
+		trimmedLib := strings.TrimSpace(string(bookLib))
+		if len(trimmedLib) > 2 && trimmedLib != "{}" && strings.HasPrefix(trimmedLib, "{") && json.Valid([]byte(trimmedLib)) {
+			if _, err := s.Store.BookLibrary(ctx, []byte(trimmedLib)); err == nil {
+				importedBookLib = true
+			}
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                    true,
+			"imported_scopes":       importedScopes,
+			"imported_favorites":    importedFavorites,
+			"imported_skip_configs": importedSkips,
+			"imported_playlists":    importedPlaylists,
+			"imported_book_library": importedBookLib,
+		})
+	})
+}

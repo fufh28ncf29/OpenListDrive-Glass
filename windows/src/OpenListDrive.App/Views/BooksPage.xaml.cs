@@ -189,6 +189,10 @@ public sealed partial class BooksPage : Page
         if (PreviewOnly) ReaderBack.Content = "← 返回文件";
         ReaderBookTitleText.Text = file.Name;
         ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在准备阅读器…";
+        // Immediately enter true full-screen immersive mode so the OpenList top exit bar NEVER flashes!
+        var isPdf = file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+        SetReaderImmersive(true, showExitPill: isPdf);
+        MainWindow.Current?.SetImmersiveReaderMode(true);
         ReaderOverlay.Visibility = Visibility.Visible;
 
         try
@@ -214,8 +218,10 @@ public sealed partial class BooksPage : Page
             var proxyUri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, file);
             if (file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
             {
-                // Top-level navigation lets WebView2 stream and seek PDFs with its built-in viewer.
+                // True full-window immersive reading for PDF (minimal corner back button, zero top exit bar!)
                 ReaderProgressBadge.Text = "PDF";
+                SetReaderImmersive(true, showExitPill: true);
+                MainWindow.Current?.SetImmersiveReaderMode(true);
                 ReaderWebView.Source = proxyUri;
                 return;
             }
@@ -277,12 +283,17 @@ public sealed partial class BooksPage : Page
             }
 
             ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在排版…";
-            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(bookStreamUrl)}&name={Uri.EscapeDataString(file.Name)}&cfi={Uri.EscapeDataString(cfi)}";
+            // True 100% edge-to-edge immersive reading: hide host exit bar & MainWindow sidebar; click center inside reader for auto-hiding "← 返回书架"!
+            SetReaderImmersive(true, showExitPill: false);
+            MainWindow.Current?.SetImmersiveReaderMode(true);
+            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(bookStreamUrl)}&name={Uri.EscapeDataString(file.Name)}&cfi={Uri.EscapeDataString(cfi)}&showBack=1";
             ReaderWebView.Source = new Uri(url);
         }
         catch (Exception ex)
         {
             _coordinator.PostError($"打开阅读器失败：{ex.Message}");
+            SetReaderImmersive(false, showExitPill: false);
+            MainWindow.Current?.SetImmersiveReaderMode(false);
             ReaderOverlay.Visibility = Visibility.Collapsed;
             ReturnToFiles?.Invoke();
         }
@@ -347,20 +358,26 @@ public sealed partial class BooksPage : Page
 
     private void ToggleReaderImmersive_Click(object sender, RoutedEventArgs e)
     {
-        SetReaderImmersive(!_readerImmersive);
+        if (ExitImmersivePill.Visibility == Visibility.Visible)
+        {
+            CloseReader_Click(sender, e);
+            return;
+        }
+        SetReaderImmersive(!_readerImmersive, showExitPill: true);
     }
 
-    private void SetReaderImmersive(bool immersive)
+    private void SetReaderImmersive(bool immersive, bool showExitPill = false)
     {
         _readerImmersive = immersive;
         ReaderTopBar.Visibility = immersive ? Visibility.Collapsed : Visibility.Visible;
         ReaderHeaderRowDef.Height = immersive ? new GridLength(0) : new GridLength(46);
-        ExitImmersivePill.Visibility = immersive ? Visibility.Visible : Visibility.Collapsed;
+        ExitImmersivePill.Visibility = (immersive && showExitPill) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void CloseReader_Click(object sender, RoutedEventArgs e)
     {
-        SetReaderImmersive(false);
+        SetReaderImmersive(false, showExitPill: false);
+        MainWindow.Current?.SetImmersiveReaderMode(false);
         ReaderOverlay.Visibility = Visibility.Collapsed;
         try { ReaderWebView.Source = new Uri("about:blank"); } catch { }
         _activeBook = null;

@@ -13,7 +13,10 @@ namespace OpenListDrive.App;
 
 public sealed partial class MainWindow : Window
 {
+    public static MainWindow? Current { get; private set; }
     private readonly AppCoordinator _coordinator;
+    private bool _immersiveReaderActive;
+    private bool _enteredFullScreenForReader;
     private readonly DispatcherTimer _audioTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private bool _updatingSites;
     private bool _showingLyricsTab;
@@ -22,6 +25,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(AppCoordinator coordinator)
     {
+        Current = this;
         _coordinator = coordinator;
         InitializeComponent();
 
@@ -88,6 +92,41 @@ public sealed partial class MainWindow : Window
             var match = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == tag);
             if (match is not null && !ReferenceEquals(NavView.SelectedItem, match))
                 NavView.SelectedItem = match;
+        }
+    }
+
+    public void SetImmersiveReaderMode(bool active)
+    {
+        _immersiveReaderActive = active;
+        AppTitleBar.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        NavView.IsPaneVisible = !active;
+        try
+        {
+            if (active)
+            {
+                if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
+                {
+                    _enteredFullScreenForReader = true;
+                    AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                }
+            }
+            else if (_enteredFullScreenForReader)
+            {
+                _enteredFullScreenForReader = false;
+                if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+                    AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            }
+        }
+        catch { }
+
+        if (active)
+        {
+            AudioMiniPlayerBar.Visibility = Visibility.Collapsed;
+            AudioQueueDrawer.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            RefreshAudioMiniPlayer();
         }
     }
 
@@ -219,6 +258,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (_immersiveReaderActive)
+        {
+            AudioMiniPlayerBar.Visibility = Visibility.Collapsed;
+            AudioQueueDrawer.Visibility = Visibility.Collapsed;
+            return;
+        }
         AudioMiniPlayerBar.Visibility = Visibility.Visible;
         ToastInfoBar.Margin = new Thickness(0, 0, 0, 92);
         if (!_audioTimer.IsEnabled) _audioTimer.Start();

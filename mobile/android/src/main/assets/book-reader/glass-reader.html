@@ -98,9 +98,14 @@
   }
 
   /* Readest #555 View Transitions Cover / Slide / Curl Choreography (Chromium / Edge WebView2 / Android WebView 140+) */
+  :root {
+    --vt-cover-ms: 420ms;
+    --vt-slide-ms: 400ms;
+    --vt-curl-ms: 520ms;
+  }
   ::view-transition-group(foliate-turn) {
-    animation-duration: 300ms;
-    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    animation-duration: var(--vt-cover-ms);
+    animation-timing-function: cubic-bezier(0.22, 0.88, 0.30, 1);
     overflow: hidden;
     background: var(--foliate-vt-bg);
   }
@@ -115,7 +120,7 @@
   html.foliate-vt-cover.foliate-vt-forward::view-transition-old(foliate-turn) {
     z-index: 2;
     box-shadow: 14px 0 34px rgba(0, 0, 0, 0.36);
-    animation: vt-cover-out-left 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: vt-cover-out-left var(--vt-cover-ms) cubic-bezier(0.22, 0.88, 0.30, 1) forwards;
   }
   html.foliate-vt-cover.foliate-vt-forward::view-transition-new(foliate-turn) {
     z-index: 1;
@@ -128,21 +133,21 @@
   html.foliate-vt-cover.foliate-vt-backward::view-transition-new(foliate-turn) {
     z-index: 2;
     box-shadow: 14px 0 34px rgba(0, 0, 0, 0.36);
-    animation: vt-cover-in-left 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: vt-cover-in-left var(--vt-cover-ms) cubic-bezier(0.22, 0.88, 0.30, 1) forwards;
   }
 
   /* Slide (平移滑动) */
   html.foliate-vt-slide.foliate-vt-forward::view-transition-old(foliate-turn) {
-    animation: vt-slide-out-left 270ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: vt-slide-out-left var(--vt-slide-ms) cubic-bezier(0.22, 0.88, 0.30, 1) forwards;
   }
   html.foliate-vt-slide.foliate-vt-forward::view-transition-new(foliate-turn) {
-    animation: vt-slide-in-right 270ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: vt-slide-in-right var(--vt-slide-ms) cubic-bezier(0.22, 0.88, 0.30, 1) forwards;
   }
   html.foliate-vt-slide.foliate-vt-backward::view-transition-old(foliate-turn) {
-    animation: vt-slide-out-right 270ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: vt-slide-out-right var(--vt-slide-ms) cubic-bezier(0.22, 0.88, 0.30, 1) forwards;
   }
   html.foliate-vt-slide.foliate-vt-backward::view-transition-new(foliate-turn) {
-    animation: vt-slide-in-left 270ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: vt-slide-in-left var(--vt-slide-ms) cubic-bezier(0.22, 0.88, 0.30, 1) forwards;
   }
 
   /* Curl (仿真卷曲 — Readest #555 curved corner radial-gradient fold + 3D perspective) */
@@ -151,8 +156,8 @@
     transform-origin: left center;
     -webkit-mask-image: radial-gradient(circle at 104% 100%, transparent calc(var(--foliate-fold) - 4%), rgba(0,0,0,0.45) var(--foliate-fold), #000 calc(var(--foliate-fold) + 7%));
     mask-image: radial-gradient(circle at 104% 100%, transparent calc(var(--foliate-fold) - 4%), rgba(0,0,0,0.45) var(--foliate-fold), #000 calc(var(--foliate-fold) + 7%));
-    animation: vt-curl-fold 340ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards,
-               vt-curl-tilt-out 340ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+    animation: vt-curl-fold var(--vt-curl-ms) cubic-bezier(0.25, 0.82, 0.32, 1) forwards,
+               vt-curl-tilt-out var(--vt-curl-ms) cubic-bezier(0.25, 0.82, 0.32, 1) forwards;
   }
   html.foliate-vt-curl.foliate-vt-forward::view-transition-new(foliate-turn) {
     z-index: 1;
@@ -163,8 +168,8 @@
     transform-origin: right center;
     -webkit-mask-image: radial-gradient(circle at -4% 100%, transparent calc(var(--foliate-fold) - 4%), rgba(0,0,0,0.45) var(--foliate-fold), #000 calc(var(--foliate-fold) + 7%));
     mask-image: radial-gradient(circle at -4% 100%, transparent calc(var(--foliate-fold) - 4%), rgba(0,0,0,0.45) var(--foliate-fold), #000 calc(var(--foliate-fold) + 7%));
-    animation: vt-curl-fold 340ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards,
-               vt-curl-tilt-back 340ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+    animation: vt-curl-fold var(--vt-curl-ms) cubic-bezier(0.25, 0.82, 0.32, 1) forwards,
+               vt-curl-tilt-back var(--vt-curl-ms) cubic-bezier(0.25, 0.82, 0.32, 1) forwards;
   }
   html.foliate-vt-curl.foliate-vt-backward::view-transition-new(foliate-turn) {
     z-index: 1;
@@ -551,10 +556,18 @@ const THEMES = {
 const prefsKey = 'openlist.glass.reader.prefs.v4';
 const prefs = Object.assign({
   theme: 'sepia', lastDayTheme: 'sepia', fontSize: 19, lineHeight: 1.8, fontFamily: 'serif',
-  flow: 'paginated', turnStyle: 'cover', columns: 'auto', marginPct: 6, ttsRate: 1.15
+  flow: 'paginated', turnStyle: 'cover', turnSpeed: 'normal', columns: 'auto', marginPct: 6, ttsRate: 1.15
 }, JSON.parse(localStorage.getItem(prefsKey) || '{}'));
 if (!THEMES[prefs.theme]) prefs.theme = 'sepia';
 if (!['cover', 'slide', 'curl', 'none'].includes(prefs.turnStyle)) prefs.turnStyle = 'cover';
+if (!['slow', 'normal', 'fast'].includes(prefs.turnSpeed)) prefs.turnSpeed = 'normal';
+
+const TURN_SPEED_MS = {
+  slow:   { cover: 580, slide: 540, curl: 680 },
+  normal: { cover: 420, slide: 400, curl: 520 },
+  fast:   { cover: 260, slide: 240, curl: 340 }
+};
+function getTurnSpeedConfig() { return TURN_SPEED_MS[prefs.turnSpeed] || TURN_SPEED_MS.normal; }
 
 const notesKey = 'openlist.glass.reader.notes.' + encodeURIComponent(bookName);
 let notes = JSON.parse(localStorage.getItem(notesKey) || '[]');
@@ -886,8 +899,9 @@ function animateTxtTurn(dir, fromDragDx = null) {
   txtAnimating = true;
   prepareTxtUnder(target);
   const w = Math.max(1, txtStridePx);
-  const dur = style === 'curl' ? 300 : 250;
-  const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+  const spd = getTurnSpeedConfig();
+  const dur = style === 'curl' ? spd.curl : (style === 'slide' ? spd.slide : spd.cover);
+  const ease = 'cubic-bezier(0.22, 0.88, 0.30, 1)';
 
   if (fromDragDx == null) {
     txtCurrSheet.style.transition = 'none';
@@ -962,6 +976,10 @@ function applyTypography() {
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   document.documentElement.style.backgroundColor = bg;
   document.documentElement.style.color = fg;
+  const spd = getTurnSpeedConfig();
+  document.documentElement.style.setProperty('--vt-cover-ms', spd.cover + 'ms');
+  document.documentElement.style.setProperty('--vt-slide-ms', spd.slide + 'ms');
+  document.documentElement.style.setProperty('--vt-curl-ms', spd.curl + 'ms');
   document.documentElement.style.setProperty('--foliate-vt-bg', bg);
   document.body.style.backgroundColor = bg;
   document.body.style.color = fg;
@@ -1378,6 +1396,14 @@ function renderDrawer() {
         </div>
       </div>
       <div class="setting-group">
+        <div class="setting-label"><span>翻页速度</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="pill-btn ${prefs.turnSpeed==='slow'?'active':''}"   data-spd="slow">慢速柔滑</button>
+          <button class="pill-btn ${prefs.turnSpeed==='normal'?'active':''}" data-spd="normal">自然舒适</button>
+          <button class="pill-btn ${prefs.turnSpeed==='fast'?'active':''}"   data-spd="fast">轻快</button>
+        </div>
+      </div>
+      <div class="setting-group">
         <div class="setting-label"><span>字号</span><span id="lbl-fs">${prefs.fontSize}px</span></div>
         <input id="rng-fs" type="range" min="14" max="32" value="${prefs.fontSize}" />
       </div>
@@ -1410,6 +1436,7 @@ function renderDrawer() {
       else { prefs.flow = 'paginated'; prefs.turnStyle = b.dataset.turn; }
       savePrefs(); renderDrawer();
     });
+    drawerBody.querySelectorAll('[data-spd]').forEach(b => b.onclick = () => { prefs.turnSpeed = b.dataset.spd; savePrefs(); renderDrawer(); });
     drawerBody.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { prefs.fontFamily = b.dataset.ff; savePrefs(); renderDrawer(); });
     drawerBody.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { prefs.columns = b.dataset.col; savePrefs(); renderDrawer(); });
     const rngFs = drawerBody.querySelector('#rng-fs');
@@ -1662,7 +1689,11 @@ sliderEl.onchange = () => {
 window.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft' || e.key === 'PageUp') prevPage();
   else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') nextPage();
-  else if (e.key === 'Escape') { if (drawerEl.classList.contains('open')) closeDrawer(); else setBarsVisible(false); }
+  else if (e.key === 'Escape') {
+    if (drawerEl.classList.contains('open')) closeDrawer();
+    else if (barsVisible) setBarsVisible(false);
+    else if (showBack) emitHostEvent({ type: 'close' });
+  }
 });
 window.addEventListener('resize', () => {
   if (Math.abs(window.innerWidth - lastLayoutWidth) >= 24) {

@@ -106,6 +106,12 @@ private fun NativeImmersivePdfReader(drive: Drive, entry: Entry, onClose: () -> 
 
     var darkInvert by remember { mutableStateOf(prefs.getBoolean("pdf_dark_invert", false)) }
     var chromeVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(pageCount) {
+        if (pageCount > 0 && chromeVisible) {
+            kotlinx.coroutines.delay(1600)
+            chromeVisible = false
+        }
+    }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 

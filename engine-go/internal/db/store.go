@@ -25,7 +25,7 @@ type Store struct {
 	path string
 }
 
-const CurrentSchemaVersion = 6
+const CurrentSchemaVersion = 7
 
 type IndexedFile struct {
 	SiteID     string  `json:"site_id"`
@@ -587,6 +587,17 @@ func (s *Store) RunMigrations() error {
 				return err
 			},
 		},
+		{
+			version: 7,
+			desc:    "Durable receipts for one-time native imports",
+			apply: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS native_imports (
+					kind TEXT NOT NULL, identity TEXT NOT NULL,
+					PRIMARY KEY(kind, identity)
+				) WITHOUT ROWID`)
+				return err
+			},
+		},
 	}
 
 	for _, m := range migrations {
@@ -967,6 +978,10 @@ func (s *Store) QueryIndexedPaged(ctx context.Context, siteID, prefix string, ex
 func (s *Store) UpsertScope(ctx context.Context, sc LibraryScope) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeUpsertScope(ctx, s.db, sc)
+}
+
+func writeUpsertScope(ctx context.Context, dst sqlWriter, sc LibraryScope) error {
 	if sc.CreatedAt == 0 {
 		sc.CreatedAt = float64(time.Now().Unix())
 	}
@@ -974,7 +989,7 @@ func (s *Store) UpsertScope(ctx context.Context, sc LibraryScope) error {
 	if sc.WritebackNfo {
 		wb = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT OR REPLACE INTO library_scopes
 		(scope_id, site_id, root_path, kind, scrape_provider, writeback_nfo, label, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

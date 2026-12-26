@@ -90,6 +90,10 @@ func (s *Store) GetCinemaSettings(ctx context.Context) (CinemaSettingsRow, error
 func (s *Store) SaveCinemaSettings(ctx context.Context, cfg CinemaSettingsRow) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeSaveCinemaSettings(ctx, s.db, cfg)
+}
+
+func writeSaveCinemaSettings(ctx context.Context, dst sqlWriter, cfg CinemaSettingsRow) error {
 	if strings.TrimSpace(cfg.TmdbAPIBase) == "" {
 		cfg.TmdbAPIBase = "https://api.themoviedb.org/3"
 	}
@@ -103,7 +107,7 @@ func (s *Store) SaveCinemaSettings(ctx context.Context, cfg CinemaSettingsRow) e
 	if cfg.DefaultWriteback {
 		wb = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT OR REPLACE INTO cinema_settings
 		(id, tmdb_api_key, tmdb_api_base, tmdb_image_base, bangumi_api_base, default_writeback, updated_at)
 		VALUES (1, ?, ?, ?, ?, ?, ?)`,

@@ -83,6 +83,10 @@ func (s *Store) GetNasDevice(ctx context.Context, deviceID string) (*NasDeviceRo
 func (s *Store) UpsertNasDevice(ctx context.Context, d NasDeviceRow) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeUpsertNasDevice(ctx, s.db, d)
+}
+
+func writeUpsertNasDevice(ctx context.Context, dst sqlWriter, d NasDeviceRow) error {
 
 	if strings.TrimSpace(d.DeviceID) == "" {
 		d.DeviceID = "nas-default"
@@ -93,7 +97,7 @@ func (s *Store) UpsertNasDevice(ctx context.Context, d NasDeviceRow) error {
 	if d.UpdatedAt <= 0 {
 		d.UpdatedAt = float64(time.Now().Unix())
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT INTO nas_devices(
 			device_id, name, linked_site_id, dsm_lan_url, dsm_tailscale_url, dsm_quickconnect_id,
 			dsm_username, dsm_password, qb_lan_url, qb_tailscale_url, qb_username, qb_password,

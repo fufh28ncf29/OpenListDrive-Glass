@@ -512,6 +512,19 @@ func (s *Server) registerAppHub() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		for i := range req.Scopes {
+			sc := &req.Scopes[i]
+			if strings.TrimSpace(sc.SiteID) == "" {
+				sc.SiteID = req.SiteID
+			}
+			if strings.TrimSpace(sc.ScopeID) == "" {
+				sc.ScopeID = deterministicScopeID(sc.SiteID, sc.Kind, sc.RootPath)
+			}
+		}
+		if err := s.Store.ImportNativeSnapshot(r.Context(), req.NasDevices, req.Scopes, req.ScraperConfig); err != nil {
+			http.Error(w, "native metadata import failed", http.StatusInternalServerError)
+			return
+		}
 		if req.OpenListURL != "" {
 			s.setOpenListSession(req.SiteID, req.OpenListURL, req.OpenListToken)
 		}
@@ -545,26 +558,6 @@ func (s *Server) registerAppHub() {
 		}
 		s.app.host.UpdatedAt = time.Now().Unix()
 		s.app.mu.Unlock()
-
-		for _, nd := range req.NasDevices {
-			if strings.TrimSpace(nd.DeviceID) != "" {
-				_ = s.Store.UpsertNasDevice(r.Context(), nd)
-			}
-		}
-		for _, sc := range req.Scopes {
-			if strings.TrimSpace(sc.RootPath) != "" && strings.TrimSpace(sc.Kind) != "" {
-				if strings.TrimSpace(sc.SiteID) == "" {
-					sc.SiteID = req.SiteID
-				}
-				if strings.TrimSpace(sc.ScopeID) == "" {
-					sc.ScopeID = deterministicScopeID(sc.SiteID, sc.Kind, sc.RootPath)
-				}
-				_ = s.Store.UpsertScope(r.Context(), sc)
-			}
-		}
-		if req.ScraperConfig != nil && (strings.TrimSpace(req.ScraperConfig.TmdbAPIKey) != "" || strings.TrimSpace(req.ScraperConfig.TmdbAPIBase) != "") {
-			_ = s.Store.SaveCinemaSettings(r.Context(), *req.ScraperConfig)
-		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,

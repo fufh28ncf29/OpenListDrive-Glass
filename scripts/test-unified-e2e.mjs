@@ -141,13 +141,14 @@ async function run() {
           data: {
             provider: 'OpenList',
             write: true,
-            total: 6,
+            total: 7,
             content: [
               { name: '夸克影视', is_dir: true, size: 0, modified: '2026-12-26T10:00:00Z', sign: '', type: 1 },
               { name: '归档目录', is_dir: true, size: 0, modified: '2026-12-26T10:01:00Z', sign: '', type: 1 },
               { name: '2026_川西航拍.mp4', is_dir: false, size: 12, modified: '2026-12-26T11:00:00Z', sign: 'sig-vid', type: 2 },
               { name: '2026_川西航拍.nfo', is_dir: false, size: 64, modified: '2026-12-26T11:00:00Z', sign: 'sig-nfo', type: 4 },
               { name: '双城记.epub', is_dir: false, size: 4096, modified: '2026-12-26T12:00:00Z', sign: 'sig-book', type: 4 },
+              { name:'云海.png', is_dir:false, size:68, modified:'2026-12-26T12:07:00Z', type:5 },
               { name: 'ComeAlive.flac', is_dir: false, size: 8192, modified: '2026-12-26T12:05:00Z', sign: 'sig-aud', type: 3 },
             ],
           },
@@ -189,6 +190,10 @@ async function run() {
 
     if (u.pathname.startsWith('/d/')) {
       res.setHeader('Content-Type', 'application/octet-stream');
+      if(u.pathname.endsWith('.png')){
+        res.setHeader('Content-Type','image/png');
+        return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0s0AAAAASUVORK5CYII=','base64'));
+      }
       res.end('MOCK_MEDIA_1');
       return;
     }
@@ -480,6 +485,12 @@ async function run() {
     assert.deepEqual(mockState.removals, [{ dir: '/', names: ['2026_川西航拍.mp4'] }]);
 
     // 1C. Clicking video triggers native host open_video bridge!
+    await page.locator('.file-row',{hasText:'云海.png'}).click();
+    await page.waitForFunction(()=>document.querySelector('.drive-viewer img')?.naturalWidth===1);
+    await page.click('.drive-viewer [aria-label="放大"]');
+    assert.equal(await page.locator('.drive-viewer [aria-label="适应窗口"]').textContent(),'130%');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.drive-viewer',{state:'detached'});
     const movieRow=page.locator('.file-row',{hasText:'2026_川西航拍.mp4'});
     await movieRow.click();
     assert.equal(await movieRow.getAttribute('data-selected'),'true');
@@ -645,6 +656,15 @@ async function run() {
     assert.equal(await mobPage.locator('.sidebar').isVisible(), false, 'Desktop sidebar must hide on < 640px mobile viewport');
     const dockBtnH = await mobPage.locator('.mobile-dock .dock-btn').first().evaluate((el) => el.getBoundingClientRect().height);
     assert.ok(dockBtnH >= 48, `Mobile Android/iPhone Duo dock buttons must be >= 48px, got ${dockBtnH}`);
+    const touchFolder=mobPage.locator('.file-row',{hasText:'夸克影视'});
+    const box=await touchFolder.boundingBox();
+    const touch=await ctxMob.newCDPSession(mobPage);
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+120,y:box.y+28}]});
+    await mobPage.waitForSelector('.drive-menu.sheet[open]');
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await mobPage.locator('.drive-menu button',{hasText:'取消'}).click();
+    assert.equal(await touchFolder.getAttribute('data-selected'),'true');
+    await mobPage.click('#batchClearBtn');
     const overflowX = await mobPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflowX <= 1, `Mobile viewport must have zero horizontal overflow, got ${overflowX}px`);
 

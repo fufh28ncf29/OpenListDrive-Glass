@@ -53,3 +53,15 @@ dialog.drive-menu.sheet{bottom:0;left:0;right:0;width:min(100%,520px);margin:0 a
 #workspaceScroll .select-island{position:fixed;inset:auto 16px calc(24px + var(--safe-bottom)) auto;max-width:calc(100vw - 32px);border:1px solid var(--c-border-strong);box-shadow:0 8px 32px #07173026}
 .file-layout{padding-bottom:94px}
 @media(max-width:639px){#workspaceScroll .select-island{bottom:calc(82px + var(--safe-bottom));padding:8px}.select-island>div{gap:3px!important}.file-layout{padding-bottom:146px}}
+
+dialog.drive-viewer[open]{inset:0;width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;background:#090e17;color:#f7faff;border:0;border-radius:0}
+.drive-viewer header,.drive-viewer footer{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 14px;min-width:0;background:#121a27}
+.drive-viewer strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.drive-viewer button{min-width:48px;min-height:48px;border:0;border-radius:14px;background:transparent;color:inherit;font:500 22px system-ui;cursor:pointer}
+.drive-viewer button[aria-label=适应窗口],.drive-viewer button[aria-label=重试]{font-size:14px;background:#243247;padding-inline:10px}
+.drive-viewer button:disabled{opacity:.3}
+.drive-viewer button:hover{background:#273548}
+.drive-canvas{position:relative;touch-action:none;overflow:hidden;user-select:none;display:grid;place-items:center}
+.drive-canvas img{position:absolute;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.drive-canvas small,.drive-canvas [role=status]{position:relative;padding:8px 14px;border-radius:12px;background:#151c2ccf}
+.drive-canvas small{align-self:end;margin-bottom:10px}

@@ -36,11 +36,15 @@ var workbenchAsset2 []byte
 //go:embed workbench/files.js
 var workbenchAsset3 []byte
 
+//go:embed workbench/viewer.js
+var workbenchAsset4 []byte
+
 var appShellPage = bytes.Replace(shellTemplate, []byte("<!--WORKBENCH-->"), bytes.Join([][]byte{
 	[]byte("<style>"), workbenchAsset0, []byte("</style><script>"),
 	workbenchAsset1, []byte("\n;"),
 	workbenchAsset2, []byte("\n;"),
-	workbenchAsset3, []byte("</script>"),
+	workbenchAsset3, []byte("\n;"),
+	workbenchAsset4, []byte("</script>"),
 }, nil), 1)
 
 type AppSiteSummary struct {

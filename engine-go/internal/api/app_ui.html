@@ -1245,7 +1245,7 @@
     } catch (_) {}
   }
 
-  function openItemAction(it) {
+  function openItemAction(it, rows=visibleFiles()) {
     if (!it) return;
     if (it.is_dir) {
       loadFiles(it.path, false);
@@ -1253,6 +1253,11 @@
     }
     const ext = (it.ext || '').toLowerCase();
     const streamURL = `${location.origin}/v1/app/fs/stream?site_id=${encodeURIComponent(SITE_ID)}&path=${encodeURIComponent(it.path)}&k=${encodeURIComponent(APP_KEY)}`;
+    if(isPhoto(it)){
+      const images=rows.filter(isPhoto);
+      window.pictures(images.includes(it)?images:[it],it,image=>'/v1/app/fs/stream?'+new URLSearchParams({site_id:SITE_ID,path:image.path,k:APP_KEY}));
+      return;
+    }
     if (VIDEO_EXTS.has(ext)) {
       if (emitHost({ type: 'open_video', remote_path: it.path, name: it.name, size: it.size || 0, sign: it.sign || '', stream_url: streamURL })) return;
     }

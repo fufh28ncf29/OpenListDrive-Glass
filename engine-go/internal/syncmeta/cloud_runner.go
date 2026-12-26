@@ -119,6 +119,9 @@ func (r *CloudRunner) run(ctx context.Context, st *db.Store, req CloudSyncReques
 		return CloudSyncSummary{}, fmt.Errorf("missing openlist_base_url")
 	}
 	cfg := req.Config
+	if req.SiteID != "" {
+		cfg.SiteID = req.SiteID
+	}
 	if cfg.CloudRoot == "" {
 		cfg.CloudRoot = "/.glass"
 	}
@@ -149,7 +152,8 @@ func (r *CloudRunner) run(ctx context.Context, st *db.Store, req CloudSyncReques
 	}
 
 	// 3. PUSH local outbox deltas since last pushed seq
-	lastPushed, err := st.GetPeerSeq(ctx, "__self_pushed__:"+cfg.DeviceID)
+	pushKey := checkpoint(cfg, "__self_pushed__:"+cfg.DeviceID)
+	lastPushed, err := st.GetPeerSeq(ctx, pushKey)
 	if err != nil { return summary, err }
 	deltaBytes, endSeq, count, err := ExportDeltaJSONL(ctx, st, cfg, lastPushed, 1000)
 	if err != nil {
@@ -167,7 +171,7 @@ func (r *CloudRunner) run(ctx context.Context, st *db.Store, req CloudSyncReques
 
 	// A full batch may contain only disabled entities. Do not get stuck on it.
 	if endSeq > lastPushed {
-		if err := st.SetPeerSeq(ctx, "__self_pushed__:"+cfg.DeviceID, endSeq); err != nil { return summary, err }
+		if err := st.SetPeerSeq(ctx, pushKey, endSeq); err != nil { return summary, err }
 	}
 
 	// 4. PULL peer device delta files (`/.glass/changes/<peer_device_id>/*.jsonl`)
@@ -180,7 +184,7 @@ func (r *CloudRunner) run(ctx context.Context, st *db.Store, req CloudSyncReques
 			continue
 		}
 		peerID := entry.Name
-		peerLastSeq, err := st.GetPeerSeq(ctx, peerID)
+		peerLastSeq, err := st.GetPeerSeq(ctx, checkpoint(cfg, peerID))
 		if err != nil { return summary, err }
 		files, err := r.openlistList(ctx, base, req.OpenListToken, changesRoot+"/"+peerID)
 		if err != nil {

@@ -88,6 +88,12 @@ func TestCloudRunnerEndToEndMockOpenListTwoDevices(t *testing.T) {
 	runnerWin := NewCloudRunner()
 	cfgWin := DefaultConfig("win-z13")
 	cfgWin.Enabled = true
+	cfgWin.SiteID = "s1"
+	if err := stWin.Local(cfgWin.DeviceID).SetFavorite(ctx, db.FavoriteRow{
+		SiteID: "private", RemotePath: "/private",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	sumWin, err := runnerWin.RunOnce(ctx, stWin, CloudSyncRequest{OpenListBaseURL: srv.URL, OpenListToken: "tok", Config: cfgWin})
 	if err != nil || sumWin.PushedCount != 1 {
 		t.Fatalf("win sync failed: %+v err=%v", sumWin, err)
@@ -97,14 +103,24 @@ func TestCloudRunnerEndToEndMockOpenListTwoDevices(t *testing.T) {
 	runnerIOS := NewCloudRunner()
 	cfgIOS := DefaultConfig("iphone-duo")
 	cfgIOS.Enabled = true
+	cfgIOS.SiteID = "ios-local"
 	sumIOS, err := runnerIOS.RunOnce(ctx, stIOS, CloudSyncRequest{OpenListBaseURL: srv.URL, OpenListToken: "tok", Config: cfgIOS})
 	if err != nil || len(sumIOS.PeerReports) != 1 || sumIOS.PeerReports[0].Applied != 1 {
 		t.Fatalf("ios pull failed: %+v err=%v", sumIOS, err)
 	}
 
-	got, _ := stIOS.GetProgress(ctx, "s1", "/Books/Sapiens.epub")
+	got, _ := stIOS.GetProgress(ctx, "ios-local", "/Books/Sapiens.epub")
 	if got == nil || got.CfiOrPage != "epubcfi(/6/18)" || got.PositionSec != 0.72 {
 		t.Fatalf("iOS did not receive synced progress: %+v", got)
+	}
+	if rows, err := stIOS.ListFavorites(ctx, "", ""); err != nil || len(rows) != 0 {
+		t.Fatal("another site's favorite was published", rows, err)
+	}
+	cfgWin.SiteID = "private"
+	cfgWin.CloudRoot = "/separate"
+	other, err := runnerWin.RunOnce(ctx, stWin, CloudSyncRequest{OpenListBaseURL: srv.URL, Config: cfgWin})
+	if err != nil || other.PushedCount != 1 {
+		t.Fatal("second destination lost its pending edit", other, err)
 	}
 }
 

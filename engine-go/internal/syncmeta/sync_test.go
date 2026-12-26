@@ -109,3 +109,45 @@ func TestPeerFavoritesPlaylistsRetryAndTombstones(t *testing.T) {
 	apply(6, "playlist", pl, false)
 	check(0)
 }
+
+func TestScopedChangesRejectMixedOwnershipAndSeparateCursors(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.Open(filepath.Join(t.TempDir(), "sites.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := DefaultConfig("phone")
+	cfg.SiteID = "one"
+	other := cfg
+	other.SiteID = "two"
+	otherRoot := cfg
+	otherRoot.CloudRoot = "/another"
+	if checkpoint(cfg, "peer") == checkpoint(other, "peer") || checkpoint(cfg, "peer") == checkpoint(otherRoot, "peer") {
+		t.Fatal("cursor collision")
+	}
+	legacy := []byte(`{"seq":1,"entity_type":"favorite","data":{"site_id":"two","remote_path":"/private"}}`)
+	if r, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", legacy); err != nil || r.SkippedScope != 1 {
+		t.Fatal("mixed legacy log must be filtered", r, err)
+	}
+	if r, err := ApplyPeerDeltaJSONL(ctx, st, other, "peer", legacy); err != nil || r.Applied != 1 {
+		t.Fatal("first site's cursor masked another site's change", r, err)
+	}
+	invalid := []byte(`{"seq":2,"source_site_id":"one","entity_type":"favorite","data":{"site_id":"two","remote_path":"/private"}}`)
+	if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", invalid); err == nil {
+		t.Fatal("mismatched envelope accepted")
+	}
+	if n, err := st.GetPeerSeq(ctx, checkpoint(cfg, "peer")); err != nil || n != 1 {
+		t.Fatal("invalid change advanced cursor", n, err)
+	}
+	if err := st.UpsertScope(ctx, db.LibraryScope{SiteID: "two", ScopeID: "same", RootPath: "/safe", Kind: "books"}); err != nil {
+		t.Fatal(err)
+	}
+	del := []byte(`{"seq":2,"source_site_id":"peer","entity_type":"scope","deleted":true,"data":{"site_id":"peer","scope_id":"same"}}`)
+	if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", del); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := st.ListScopes(ctx, "two", ""); err != nil || len(rows) != 1 {
+		t.Fatal("cross-site deletion", rows, err)
+	}
+}

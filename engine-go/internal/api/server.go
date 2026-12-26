@@ -580,6 +580,7 @@ func (s *Server) registerRoutes() {
 				http.Error(w, "sync site unavailable", http.StatusConflict)
 				return
 			}
+			req.SiteID = target.SiteID
 			req.OpenListBaseURL, req.OpenListToken = target.OpenListBaseURL, target.OpenListToken
 		}
 		sum, err := s.SyncRunner.RunOnce(r.Context(), s.Store, req)

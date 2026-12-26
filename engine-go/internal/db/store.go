@@ -983,9 +983,13 @@ func writeUpsertScope(ctx context.Context, dst sqlWriter, sc LibraryScope) error
 		wb = 1
 	}
 	_, err := dst.ExecContext(ctx, `
-		INSERT OR REPLACE INTO library_scopes
+		INSERT INTO library_scopes
 		(scope_id, site_id, root_path, kind, scrape_provider, writeback_nfo, label, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(scope_id) DO UPDATE SET
+			root_path=excluded.root_path, kind=excluded.kind, scrape_provider=excluded.scrape_provider,
+			writeback_nfo=excluded.writeback_nfo, label=excluded.label, created_at=excluded.created_at
+		WHERE library_scopes.site_id=excluded.site_id`,
 		sc.ScopeID, sc.SiteID, NormalizePath(sc.RootPath), sc.Kind, sc.ScrapeProvider, wb, sc.Label, sc.CreatedAt)
 	return err
 }
@@ -1024,6 +1028,14 @@ func (s *Store) ListScopes(ctx context.Context, siteID, kind string) ([]LibraryS
 		out = append(out, sc)
 	}
 	return out, rows.Err()
+}
+
+// A peer's scope ID must never remove a local scope on another site.
+func (s *Store) DeletePeerScope(ctx context.Context, id, site string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, "DELETE FROM library_scopes WHERE scope_id=? AND site_id=?", id, site)
+	return err
 }
 
 func (s *Store) DeleteScope(ctx context.Context, scopeID string) error {
@@ -1223,7 +1235,8 @@ func writeUpsertHighlight(ctx context.Context, dst sqlWriter, h BookHighlight) e
 		remote_path=CASE WHEN excluded.deleted=1 THEN book_highlights.remote_path ELSE excluded.remote_path END,
 		cfi=excluded.cfi, color=excluded.color, quote=excluded.quote, note=excluded.note,
 		chapter=excluded.chapter, deleted=excluded.deleted, updated_at=excluded.updated_at
-		WHERE excluded.updated_at >= book_highlights.updated_at`,
+		WHERE excluded.updated_at >= book_highlights.updated_at
+		AND (book_highlights.site_id=excluded.site_id OR book_highlights.site_id='' OR (excluded.site_id='' AND excluded.deleted=1))`,
 		h.ID, h.SiteID, NormalizePath(h.RemotePath), h.CFI, h.Color, h.Quote, h.Note, h.Chapter, del, h.CreatedAt, h.UpdatedAt)
 	return err
 }
@@ -1500,7 +1513,8 @@ func writeUpsertPlaylist(ctx context.Context, dst sqlWriter, pl PlaylistRow) err
 		site_id=CASE WHEN excluded.deleted=1 THEN music_playlists.site_id ELSE excluded.site_id END,
 		name=excluded.name, kind=excluded.kind, tracks_json=excluded.tracks_json,
 		deleted=excluded.deleted, updated_at=excluded.updated_at
-		WHERE excluded.updated_at >= music_playlists.updated_at`, pl.PlaylistID, pl.SiteID, pl.Name, pl.Kind, pl.TracksJSON, del, pl.UpdatedAt)
+		WHERE excluded.updated_at >= music_playlists.updated_at
+		AND (music_playlists.site_id=excluded.site_id OR music_playlists.site_id='' OR (excluded.site_id='' AND excluded.deleted=1))`, pl.PlaylistID, pl.SiteID, pl.Name, pl.Kind, pl.TracksJSON, del, pl.UpdatedAt)
 	return err
 }
 

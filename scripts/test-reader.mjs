@@ -9,10 +9,11 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 const html = read('shared/book-reader/glass-reader.html')
 const moduleBody = html.split('<script type="module">')[1].split('</script>')[0]
 
-test('All packaged reader modules match and parse', () => {
-  for (const path of ['windows/src/OpenListDrive.App/Assets/BookReader', 'mobile/android/src/main/assets/book-reader']) {
-    assert.equal(read(path + '/glass-reader.html'), html)
-    assert.equal(read(path + '/overlayer.js'), read('shared/book-reader/overlayer.js'))
+test('Reader uses one source tree and parses as a module', () => {
+  assert.ok(read('windows/src/OpenListDrive.App/OpenListDrive.App.csproj').includes('shared\\book-reader\\**\\*'))
+  assert.ok(read('mobile/android/build.gradle.kts').includes('../../shared/book-reader'))
+  for (const script of ['mobile/ios/build.sh', 'scripts/build.sh']) {
+    assert.ok(read(script).includes('shared/book-reader'))
   }
   const check = spawnSync(process.execPath, ['--input-type=module', '--check'], {input: moduleBody})
   assert.equal(check.status, 0, check.stderr.toString())

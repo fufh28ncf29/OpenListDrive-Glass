@@ -26,7 +26,16 @@ type EngineConfigData struct {
 	AppPrefs       map[string]string     `json:"app_prefs,omitempty"`
 }
 
+type legacyPhotos struct {
+	AlbumRoot string `json:"album_root"`
+	Sources   []struct {
+		RemotePath string `json:"remote_path"`
+	} `json:"sources"`
+}
+
 type configImportRequest struct {
+	Photos         legacyPhotos          `json:"photos,omitempty"`
+	Scraper        *db.CinemaSettingsRow `json:"scraper,omitempty"`
 	TargetSiteID   string                `json:"target_site_id"`
 	EngineData     *EngineConfigData     `json:"engine_data,omitempty"`
 	Scopes         []db.LibraryScope     `json:"scopes,omitempty"`
@@ -37,6 +46,25 @@ type configImportRequest struct {
 	CinemaSettings *db.CinemaSettingsRow `json:"cinema_settings,omitempty"`
 	NasDevices     []db.NasDeviceRow     `json:"nas_devices,omitempty"`
 	AppPrefs       map[string]string     `json:"app_prefs,omitempty"`
+}
+
+// Older clients emitted two copies of the library. A present engine list,
+// including [], is authoritative. Only fall back for pre-engine exports.
+func (req configImportRequest) libraryScopes() []db.LibraryScope {
+	if req.EngineData != nil && req.EngineData.Scopes != nil {
+		return req.EngineData.Scopes
+	}
+	scopes := append([]db.LibraryScope{}, req.Scopes...)
+	addPhoto := func(path string) {
+		if path = strings.TrimSpace(path); path != "" && path != "/" {
+			scopes = append(scopes, db.LibraryScope{RootPath: path, Kind: "photos"})
+		}
+	}
+	addPhoto(req.Photos.AlbumRoot)
+	for _, src := range req.Photos.Sources {
+		addPhoto(src.RemotePath)
+	}
+	return scopes
 }
 
 func deterministicScopeID(siteID, kind, rootPath string) string {
@@ -129,7 +157,7 @@ func (s *Server) registerConfigBundle() {
 		ctx := r.Context()
 		targetSiteID := strings.TrimSpace(req.TargetSiteID)
 
-		scopes := append([]db.LibraryScope{}, req.Scopes...)
+		scopes := req.libraryScopes()
 		favorites := append([]db.FavoriteRow{}, req.Favorites...)
 		skips := append([]db.SkipConfigRow{}, req.SkipConfigs...)
 		playlists := append([]db.PlaylistRow{}, req.Playlists...)
@@ -142,7 +170,6 @@ func (s *Server) registerConfigBundle() {
 			appPrefs[k] = v
 		}
 		if req.EngineData != nil {
-			scopes = append(scopes, req.EngineData.Scopes...)
 			favorites = append(favorites, req.EngineData.Favorites...)
 			skips = append(skips, req.EngineData.SkipConfigs...)
 			playlists = append(playlists, req.EngineData.Playlists...)
@@ -159,25 +186,42 @@ func (s *Server) registerConfigBundle() {
 				cinemaCfg = req.EngineData.CinemaSettings
 			}
 		}
+		if cinemaCfg == nil {
+			cinemaCfg = req.Scraper
+		}
+		fail := func() {
+			http.Error(w, "configuration import incomplete", http.StatusInternalServerError)
+		}
 		if cinemaCfg != nil && (strings.TrimSpace(cinemaCfg.TmdbAPIKey) != "" || strings.TrimSpace(cinemaCfg.TmdbAPIBase) != "") {
-			_ = s.Store.SaveCinemaSettings(ctx, *cinemaCfg)
+			if err := s.Store.SaveCinemaSettings(ctx, *cinemaCfg); err != nil {
+				fail()
+				return
+			}
 		}
 		importedNas := 0
 		for _, nd := range nasDevices {
 			if strings.TrimSpace(nd.DeviceID) == "" && strings.TrimSpace(nd.Name) == "" {
 				continue
 			}
-			if err := s.Store.UpsertNasDevice(ctx, nd); err == nil {
-				importedNas++
+			if err := s.Store.UpsertNasDevice(ctx, nd); err != nil {
+				fail()
+				return
 			}
+			importedNas++
 		}
 		if len(appPrefs) > 0 {
-			_ = s.Store.SetAppPrefsBulk(ctx, appPrefs)
+			if err := s.Store.SetAppPrefsBulk(ctx, appPrefs); err != nil {
+				fail()
+				return
+			}
 		}
 
 		importedScopes := 0
 		seenScopes := map[string]bool{}
 		for _, sc := range scopes {
+			if strings.TrimSpace(sc.RootPath) == "" {
+				continue
+			}
 			rp := db.NormalizePath(sc.RootPath)
 			kind := strings.TrimSpace(sc.Kind)
 			if rp == "" || kind == "" {
@@ -210,9 +254,11 @@ func (s *Server) registerConfigBundle() {
 					sc.ScrapeProvider = "local"
 				}
 			}
-			if err := s.Store.UpsertScope(ctx, sc); err == nil {
-				importedScopes++
+			if err := s.Store.UpsertScope(ctx, sc); err != nil {
+				fail()
+				return
 			}
+			importedScopes++
 		}
 
 		importedFavorites := 0
@@ -227,9 +273,11 @@ func (s *Server) registerConfigBundle() {
 				fav.SiteID = "local-openlist"
 			}
 			fav.RemotePath = rp
-			if err := s.Store.SetFavorite(ctx, fav); err == nil {
-				importedFavorites++
+			if err := s.Store.SetFavorite(ctx, fav); err != nil {
+				fail()
+				return
 			}
+			importedFavorites++
 		}
 
 		importedSkips := 0
@@ -237,9 +285,11 @@ func (s *Server) registerConfigBundle() {
 			if strings.TrimSpace(cfg.ScopeKey) == "" {
 				continue
 			}
-			if err := s.Store.UpsertSkipConfig(ctx, cfg); err == nil {
-				importedSkips++
+			if err := s.Store.UpsertSkipConfig(ctx, cfg); err != nil {
+				fail()
+				return
 			}
+			importedSkips++
 		}
 
 		importedPlaylists := 0
@@ -252,17 +302,21 @@ func (s *Server) registerConfigBundle() {
 			} else if strings.TrimSpace(pl.SiteID) == "" {
 				pl.SiteID = "local-openlist"
 			}
-			if err := s.Store.UpsertPlaylist(ctx, pl); err == nil {
-				importedPlaylists++
+			if err := s.Store.UpsertPlaylist(ctx, pl); err != nil {
+				fail()
+				return
 			}
+			importedPlaylists++
 		}
 
 		importedBookLib := false
 		trimmedLib := strings.TrimSpace(string(bookLib))
 		if len(trimmedLib) > 2 && trimmedLib != "{}" && strings.HasPrefix(trimmedLib, "{") && json.Valid([]byte(trimmedLib)) {
-			if _, err := s.Store.BookLibrary(ctx, []byte(trimmedLib)); err == nil {
-				importedBookLib = true
+			if _, err := s.Store.BookLibrary(ctx, []byte(trimmedLib)); err != nil {
+				fail()
+				return
 			}
+			importedBookLib = true
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{

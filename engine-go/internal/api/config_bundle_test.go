@@ -148,3 +148,27 @@ func TestCrossPlatformConfigBundleRoundTrip(t *testing.T) {
 		t.Fatalf("expected book library DemoSource, got %s (err=%v)", string(dstLib), err)
 	}
 }
+
+func TestLibraryScopesPreferEngineSnapshotAndSupportLegacyAlbums(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"scopes":[{"root_path":"/old"}],"engine_data":{"scopes":[{"root_path":"/new"}]}}`, "/new"},
+		{`{"scopes":[{"root_path":"/old"}],"photos":{"album_root":"/old"},"engine_data":{"scopes":[]}}`, ""},
+		{`{"scopes":[{"root_path":"/legacy"}]}`, "/legacy"},
+		{`{"photos":{"sources":[{"remote_path":"/camera"}]}}`, "/camera"},
+	} {
+		var req configImportRequest
+		if err := json.Unmarshal([]byte(tc.body), &req); err != nil {
+			t.Fatal(err)
+		}
+		got := req.libraryScopes()
+		if tc.want == "" && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || got[0].RootPath != tc.want {
+			t.Fatalf("expected %q, got %+v", tc.want, got)
+		}
+	}
+}

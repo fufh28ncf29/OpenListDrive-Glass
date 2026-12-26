@@ -455,6 +455,7 @@
     user-select: text;
   }
 </style>
+<!--WORKBENCH-->
 </head>
 <body data-theme="light">
 <div class="app-root">
@@ -1232,10 +1233,13 @@
         method: 'POST',
         body: JSON.stringify({ site_id: SITE_ID, path: it.path })
       });
+      if(state.inspectorItem!==it) return;
       state.inspectorDetail = res;
       if (TEXT_EXTS.has((it.ext || '').toLowerCase()) && (it.size || 0) < 256 * 1024 && res.stream_url) {
         const txtResp = await fetch(res.stream_url);
-        if (txtResp.ok) state.inspectorText = (await txtResp.text()).slice(0, 8000);
+        const text=txtResp.ok ? (await txtResp.text()).slice(0,8000) : '';
+        if(state.inspectorItem!==it)return;
+        state.inspectorText=text;
       }
       renderWorkspace();
     } catch (_) {}
@@ -1338,64 +1342,7 @@
       }).join('');
 
     const selCount = state.selectedPaths.size;
-    const allChecked = items.length > 0 && selCount === items.length;
-
-    const listHtml = state.filesLoading
-      ? `<div class="card empty-state"><div>正在读取云盘目录...</div></div>`
-      : state.filesError
-        ? `<div class="card empty-state"><div style="color:var(--c-danger);font-weight:600;">${esc(state.filesError)}</div><button type="button" class="btn btn-primary btn-sm" id="retryFilesBtn">重试加载</button></div>`
-        : items.length === 0
-          ? `<div class="card empty-state"><div>${state.searchMode ? '未找到匹配文件' : '当前目录为空（可直接拖拽文件到此上传）'}</div></div>`
-          : state.viewMode === 'list'
-            ? `<div class="card" style="overflow:hidden;">
-                <div class="file-header">
-                  <input type="checkbox" id="chkAllFiles" aria-label="全选" ${allChecked ? 'checked' : ''} style="width:16px;height:16px;cursor:pointer;" />
-                  <span>名称</span>
-                  <span class="col-hide-sm" style="text-align:right;">大小</span>
-                  <span class="col-hide-sm" style="text-align:right;">修改时间</span>
-                  <span></span>
-                </div>
-                ${items.map((it, idx) => {
-                  const sel = state.selectedPaths.has(it.path);
-                  const ic = iconForItem(it);
-                  return `<div class="file-row" data-fidx="${idx}" data-selected="${sel}">
-                    <input type="checkbox" class="f-chk" data-fidx="${idx}" aria-label="选择 ${esc(it.name)}" ${sel ? 'checked' : ''} style="width:16px;height:16px;cursor:pointer;" />
-                    <div class="file-name-cell">
-                      <div class="file-thumb-sm" style="color:${ic.color};">
-                        ${it.thumb_proxy ? `<img src="${esc(it.thumb_proxy)}" loading="lazy" alt="" />` : ic.svg}
-                      </div>
-                      <div style="min-width:0;flex:1;">
-                        <div class="truncate" style="font-size:13px;font-weight:600;">${esc(it.name)}</div>
-                        <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
-                          ${it.has_nfo ? `<span class="pill pill-primary" style="font-size:10.5px;padding:1px 6px;">NFO</span>` : ''}
-                          ${state.searchMode ? `<span class="truncate" style="font-size:11px;color:var(--c-text-muted);">${esc(it.parent_path)}</span>` : ''}
-                        </div>
-                      </div>
-                    </div>
-                    <span class="col-hide-sm mono" style="font-size:12px;color:var(--c-text-muted);text-align:right;">${it.is_dir ? '文件夹' : fmtBytes(it.size)}</span>
-                    <span class="col-hide-sm mono" style="font-size:11.5px;color:var(--c-text-muted);text-align:right;">${fmtDate(it.modified)}</span>
-                    <button type="button" class="btn btn-ghost btn-icon f-inspect" data-fidx="${idx}" aria-label="查看详情" style="min-height:28px;width:28px;min-width:28px;">${SVG.more}</button>
-                  </div>`;
-                }).join('')}
-              </div>`
-            : `<div class="file-grid">
-                ${items.map((it, idx) => {
-                  const sel = state.selectedPaths.has(it.path);
-                  const ic = iconForItem(it);
-                  return `<div class="card file-card" data-fidx="${idx}" data-selected="${sel}">
-                    <input type="checkbox" class="f-chk file-card-check" data-fidx="${idx}" aria-label="选择 ${esc(it.name)}" ${sel ? 'checked' : ''} />
-                    <div class="file-card-media" style="color:${ic.color};">
-                      ${it.thumb_proxy ? `<img src="${esc(it.thumb_proxy)}" loading="lazy" alt="" />` : ic.svg}
-                    </div>
-                    <div class="truncate" style="font-size:13px;font-weight:600;">${esc(it.name)}</div>
-                    <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--c-text-muted);">
-                      <span class="mono">${it.is_dir ? '文件夹' : fmtBytes(it.size)}</span>
-                      ${it.has_nfo ? `<span class="pill pill-primary" style="font-size:10px;padding:1px 6px;">NFO</span>` : ''}
-                    </div>
-                  </div>`;
-                }).join('')}
-              </div>`;
-
+    const listHtml = '<div id="driveMain"></div>';
     const insp = state.inspectorItem;
     const inspHtml = insp ? `
       <aside class="card card-pad" style="display:flex;flex-direction:column;gap:12px;">
@@ -1443,21 +1390,19 @@
         </div>
       </div>
 
-      ${selCount > 0 ? `
-        <div class="select-island">
+      <div class="select-island" ${selCount ? "" : "hidden"}>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="pill pill-primary mono">已选 ${selCount} 项</span>
+            <span id="driveCount" class="pill pill-primary mono">已选 ${selCount} 项</span>
             <span class="col-hide-sm" style="font-size:12px;color:var(--c-text-muted);">支持 Ctrl / Shift 多选与跨网盘流式移动</span>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <button type="button" id="batchMoveBtn" class="btn btn-primary btn-sm">移动到...</button>
             <button type="button" id="batchCopyBtn" class="btn btn-ghost btn-sm">复制到...</button>
-            ${selCount === 1 ? `<button type="button" id="batchRenameBtn" class="btn btn-ghost btn-sm">重命名</button>` : ''}
+            <button type="button" id="batchRenameBtn" class="btn btn-ghost btn-sm" ${selCount===1?"":"hidden"}>重命名</button>
             <button type="button" id="batchDeleteBtn" class="btn btn-danger btn-sm">删除</button>
             <button type="button" id="batchClearBtn" class="btn btn-ghost btn-sm">取消</button>
           </div>
         </div>
-      ` : ''}
 
       <div class="file-layout ${insp ? '' : 'no-inspector'}">
         <div>${listHtml}</div>
@@ -2046,7 +1991,35 @@
     `;
   }
 
+  const isPhoto = it => !it.is_dir && IMAGE_EXTS.has((it.ext || it.name.split('.').pop()).toLowerCase());
+  function mountFiles(el, side=false) {
+    const items = visibleFiles();
+    DriveUI.mount(el, {
+      items, selected:state.selectedPaths, grid:state.viewMode==='grid', search:state.searchMode,
+      loading:state.filesLoading, error:state.filesError, label:'全部文件',
+      bytes:fmtBytes, date:fmtDate, icon:iconForItem, photo:isPhoto,
+      select(paths) {
+        state.selectedPaths=paths;
+        document.querySelector('.select-island').hidden=!paths.size;
+        document.getElementById('driveCount').textContent='已选 '+paths.size+' 项';
+        document.getElementById('batchRenameBtn').hidden=paths.size!==1;
+      },
+      act(op,it) {
+        if(op==='open')return openItemAction(it);
+        if(op==='retry')return loadFiles(state.currentPath,true);
+        if(op==='inspect'||op==='hub'||op==='download'){
+          inspectItem(it);
+          if(op==='download')document.getElementById('inspDownloadBtn')?.click();
+          else document.querySelector('.file-layout aside')?.scrollIntoView({block:'nearest'});
+          return;
+        }
+        document.getElementById('batch'+op[0].toUpperCase()+op.slice(1)+'Btn')?.click();
+      }
+    });
+  }
+
   function renderWorkspace() {
+    DriveUI.dispose();
     const el = document.getElementById('workspaceScroll');
     if (state.nav === 'files') el.innerHTML = renderFilesView();
     else if (state.nav === 'transfers') el.innerHTML = renderTransfersView();
@@ -2076,6 +2049,7 @@
     const toggleSc = document.getElementById('toggleSidecarBtn');
     if (toggleSc) toggleSc.onclick = () => {
       state.hideSidecar = !state.hideSidecar;
+      state.selectedPaths.clear();
       apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ hide_sidecar: String(state.hideSidecar) }) }).catch(()=>{});
       renderWorkspace();
     };
@@ -2097,55 +2071,7 @@
     const upTop = document.getElementById('uploadTopBtn');
     if (upTop) upTop.onclick = () => document.getElementById('hiddenUploadInput').click();
 
-    const items = visibleFiles();
-    const chkAll = document.getElementById('chkAllFiles');
-    if (chkAll) chkAll.onchange = () => {
-      if (chkAll.checked) items.forEach(i => state.selectedPaths.add(i.path));
-      else state.selectedPaths.clear();
-      renderWorkspace();
-    };
-    el.querySelectorAll('.f-chk').forEach(cb => {
-      cb.onclick = e => e.stopPropagation();
-      cb.onchange = () => {
-        const idx = Number(cb.dataset.fidx);
-        const it = items[idx];
-        if (!it) return;
-        if (cb.checked) state.selectedPaths.add(it.path);
-        else state.selectedPaths.delete(it.path);
-        state.lastSelectedIdx = idx;
-        renderWorkspace();
-      };
-    });
-    el.querySelectorAll('.f-inspect').forEach(btn => {
-      btn.onclick = e => { e.stopPropagation(); inspectItem(items[Number(btn.dataset.fidx)]); };
-    });
-    el.querySelectorAll('[data-fidx].file-row, [data-fidx].file-card').forEach(row => {
-      row.onclick = e => {
-        const idx = Number(row.dataset.fidx);
-        const it = items[idx];
-        if (!it) return;
-        if (e.shiftKey && state.lastSelectedIdx >= 0) {
-          const [a, b] = [Math.min(state.lastSelectedIdx, idx), Math.max(state.lastSelectedIdx, idx)];
-          for (let k = a; k <= b; k++) if (items[k]) state.selectedPaths.add(items[k].path);
-          renderWorkspace();
-          return;
-        }
-        if (e.ctrlKey || e.metaKey) {
-          if (state.selectedPaths.has(it.path)) state.selectedPaths.delete(it.path);
-          else state.selectedPaths.add(it.path);
-          state.lastSelectedIdx = idx;
-          renderWorkspace();
-          return;
-        }
-        if (it.is_dir) loadFiles(it.path, false);
-        else openItemAction(it);
-      };
-      row.ondblclick = () => {
-        const it = items[Number(row.dataset.fidx)];
-        if (it) openItemAction(it);
-      };
-    });
-
+    if(state.nav==='files')mountFiles(document.getElementById('driveMain'));
     const bMove = document.getElementById('batchMoveBtn');
     if (bMove) bMove.onclick = () => openFolderPicker('move');
     const bCopy = document.getElementById('batchCopyBtn');
@@ -2468,6 +2394,7 @@
 
   // Keyboard shortcuts (Ctrl+A / Escape / Ctrl+K)
   window.addEventListener('keydown', e => {
+    if (e.defaultPrevented || document.querySelector('dialog[open]') || e.target.closest?.('textarea,[contenteditable]')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); gSearch.focus(); gSearch.select();
     } else if (state.nav === 'files' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') {

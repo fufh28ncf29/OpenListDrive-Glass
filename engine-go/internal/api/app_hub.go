@@ -22,7 +22,26 @@ import (
 )
 
 //go:embed app_ui.html
-var appShellPage []byte
+var shellTemplate []byte
+
+//go:embed workbench/files.css
+var workbenchAsset0 []byte
+
+//go:embed workbench/react.min.js
+var workbenchAsset1 []byte
+
+//go:embed workbench/react-dom.min.js
+var workbenchAsset2 []byte
+
+//go:embed workbench/files.js
+var workbenchAsset3 []byte
+
+var appShellPage = bytes.Replace(shellTemplate, []byte("<!--WORKBENCH-->"), bytes.Join([][]byte{
+	[]byte("<style>"), workbenchAsset0, []byte("</style><script>"),
+	workbenchAsset1, []byte("\n;"),
+	workbenchAsset2, []byte("\n;"),
+	workbenchAsset3, []byte("</script>"),
+}, nil), 1)
 
 type AppSiteSummary struct {
 	ID        string `json:"id"`

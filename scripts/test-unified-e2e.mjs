@@ -480,12 +480,18 @@ async function run() {
     assert.deepEqual(mockState.removals, [{ dir: '/', names: ['2026_川西航拍.mp4'] }]);
 
     // 1C. Clicking video triggers native host open_video bridge!
-    await page.locator('.file-row', { hasText: '2026_川西航拍.mp4' }).click();
+    const movieRow=page.locator('.file-row',{hasText:'2026_川西航拍.mp4'});
+    await movieRow.click();
+    assert.equal(await movieRow.getAttribute('data-selected'),'true');
+    await movieRow.click({button:'right'});
+    await page.waitForSelector('.drive-menu[open] [data-op=rename]');
+    await page.keyboard.press('Escape');
+    await movieRow.dblclick();
     let logs = await page.evaluate(() => window.__e2eBridgeLog);
     assert.ok(logs.some((m) => m.type === 'open_video' && m.remote_path === '/2026_川西航拍.mp4'), 'Clicking video must emit open_video to native bridge');
 
     // 1D. Clicking book triggers native host open_book bridge!
-    await page.locator('.file-row', { hasText: '双城记.epub' }).click();
+    await page.locator('.file-row', { hasText: '双城记.epub' }).dblclick();
     logs = await page.evaluate(() => window.__e2eBridgeLog);
     assert.ok(logs.some((m) => m.type === 'open_book' && m.remote_path === '/双城记.epub'), 'Clicking book must emit open_book to native bridge');
 

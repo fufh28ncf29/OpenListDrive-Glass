@@ -358,6 +358,10 @@ public sealed partial class UnifiedShellPage : Page
         {
             using var doc = JsonDocument.Parse(args.WebMessageAsJson);
             var root = doc.RootElement;
+            // Accept unversioned legacy pages, never guess how to handle another protocol.
+            if (root.TryGetProperty("bridge_version", out var version) &&
+                (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var major) || major != 1))
+                return;
             var msgType = root.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
 
             switch (msgType)
@@ -450,6 +454,9 @@ public sealed partial class UnifiedShellPage : Page
                     break;
                 case "cloud_files_updated":
                     HandleCloudFilesUpdated(root);
+                    break;
+                case "clear_completed_transfers":
+                    _ = _coordinator.TransferEngine.ClearFinishedAsync();
                     break;
                 case "cancel_transfer":
                     if (root.TryGetProperty("id", out var tidEl) && Guid.TryParse(tidEl.GetString(), out var tid))

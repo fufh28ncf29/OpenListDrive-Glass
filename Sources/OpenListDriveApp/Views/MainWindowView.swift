@@ -349,6 +349,9 @@ struct MainWindowView: View {
     }
 
     private func handleBridgeMessage(_ payload: [String: Any]) {
+        if let version = payload["bridge_version"] {
+            guard let number = version as? NSNumber, String(cString: number.objCType) != "c", number.doubleValue == 1 else { return }
+        }
         guard let msgType = payload["type"] as? String else { return }
         let audio = AudioPlaybackController.shared
         switch msgType {
@@ -459,6 +462,13 @@ struct MainWindowView: View {
                 if let wb = cfg["default_writeback"] as? Bool { s.scraperConfig.defaultWriteback = wb }
                 s.save()
             }
+
+        case "cancel_transfer":
+            if let raw = payload["id"] as? String, let id = UUID(uuidString: raw) {
+                Task { await coordinator.transferEngine?.cancelTask(id: id) }
+            }
+        case "clear_completed_transfers":
+            Task { await coordinator.transferEngine?.clearFinishedHistory() }
 
         case "cloud_files_updated":
             if let dirs = payload["dirs"] as? [String], let site = coordinator.selectedSite {

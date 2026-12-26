@@ -497,6 +497,17 @@ async function run() {
     assert.equal(video.type, 'open_video');
     assert.equal(video.remote_path, '/Live/IMG_1234.MOV');
     assert.equal(video.is_live, true);
+    assert.equal(video.bridge_version, 1);
+    assert.equal(video.site_id, 'site-e2e');
+    assert.equal(video.hub, 'photos');
+    assert.ok(video.request_id);
+    assert.equal(await page.evaluate(() => {
+      const n = window.__e2eBridgeLog.length;
+      return !window.__glassHubBridge('music', { type:'seek', position_sec:-1 })
+        && !window.__glassHubBridge('cinema', { type:'play', remote_path:'/x', bridge_version:2 })
+        && !window.__glassHubBridge('app', { type:'host_action', action:'restart_service' })
+        && window.__e2eBridgeLog.length === n;
+    }), true);
 
     // Search results belong to their own parent, not necessarily the current directory.
     const search = page.locator('#globalSearchInput');
@@ -638,7 +649,7 @@ async function run() {
     await mobPage.waitForSelector('#exportDiagBtn');
     await mobPage.click('#exportDiagBtn');
     const andLogs = await mobPage.evaluate(() => window.__androidLog);
-    assert.ok(andLogs.some((m) => m.type === 'host_action' && m.action === 'export_diagnostics'), 'AndroidAppBridge must receive export_diagnostics');
+    assert.ok(andLogs.some((m) => m.bridge_version === 1 && m.request_id && m.type === 'host_action' && m.action === 'export_diagnostics'), 'AndroidAppBridge must receive export_diagnostics');
 
     // Final strict assertions
     assert.deepEqual(pageErrors, [], `Uncaught JS page errors detected: ${pageErrors.join(' | ')}`);

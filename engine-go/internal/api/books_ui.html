@@ -1050,7 +1050,7 @@
           cfi: bk.saved_cfi || '',
           percent: bk.progress_percent || 0
         });
-        if (!ok) showToast(`正在打开《${bk.title}》…`);
+        if (!ok) showToast('无法连接本机阅读器');
       }
     } else if (action === 'open-sources-overlay') {
       // Launch unified Legado 3.0 book source engine (/v1/book-ui) directly!

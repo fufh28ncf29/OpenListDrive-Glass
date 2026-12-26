@@ -182,6 +182,7 @@ internal fun AndroidUnifiedShellScreen(
     }
 
     fun handleBridge(obj: JSONObject) {
+        if (obj.has("bridge_version") && (obj.opt("bridge_version") as? Number)?.toDouble() != 1.0) return
         when (obj.optString("type")) {
             "play", "open_video" -> {
                 val p = obj.optString("remote_path").trim()

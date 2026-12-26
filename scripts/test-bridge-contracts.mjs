@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { generatePolicy } from './generate-sync-policy.mjs';
 
 test('All 72 desktop sync policy states agree with the canonical planner', () => {
@@ -71,6 +72,43 @@ test('All 4 native thin shells connect to /v1/app-ui with derived glass-app SHA-
   assert.ok(macShell.includes('/v1/app-ui#key=') && macShell.includes('"glass-app:"') && macShell.includes('"appBridge"'), 'macOS shell must load /v1/app-ui with appBridge');
   assert.ok(iosShell.includes('/v1/app-ui#key=') && iosShell.includes('"glass-app:"') && iosShell.includes('"appBridge"'), 'iOS shell must load /v1/app-ui with appBridge');
   assert.ok(androidShell.includes('/v1/app-ui#key=') && androidShell.includes('"glass-app:"') && androidShell.includes('"AndroidAppBridge"'), 'Android shell must load /v1/app-ui with AndroidAppBridge');
+});
+
+function protocol(PLATFORM) {
+  const code = appHtml.split('// BEGIN native protocol')[1].split('// END native protocol')[0];
+  return runInNewContext(code + '\n({nativeEnvelope,common,commonActions,messagesByPlatform,actionsByPlatform})',
+    { PLATFORM, SITE_ID: 'site1', URL });
+}
+
+test('Every advertised v1 capability has a matching native branch', () => {
+  for (const [os, src] of Object.entries({windows: winShell, macos: macShell, ios: iosShell, android: androidShell})) {
+    const p = protocol(os);
+    assert.ok(src.includes('"bridge_version"'), os);
+    for (const name of [...p.common, ...p.messagesByPlatform[os], ...p.commonActions, ...p.actionsByPlatform[os]]) {
+      assert.ok(src.includes('"'+name+'"'), os+' missing '+name);
+    }
+    const send = p.nativeEnvelope;
+    const desktop = os === 'macos' || os === 'windows';
+    assert.equal(!!send({type:'cancel_transfer',id:'t'}, 'app'), desktop);
+    assert.equal(!!send({type:'clear_completed_transfers'}, 'app'), desktop);
+    assert.equal(!!send({type:'host_action',action:'mount_disk'}, 'app'), desktop);
+    assert.equal(!!send({type:'host_action',action:'open_cfapi'}, 'app'), os === 'windows');
+    const first = send({type:'play', remote_path:'/video', hub:'app'}, 'cinema');
+    assert.equal(first.hub, 'cinema');
+    assert.equal(first.site_id, 'site1');
+    assert.equal(first.bridge_version, 1);
+    assert.notEqual(first.request_id, send({type:'seek',position_sec:0}, 'music').request_id);
+    assert.ok(send({type:'play_queue',start_path:'/t',tracks:[{remote_path:'/t'}]}, 'music'));
+    assert.ok(send({type:'open_stream_url',url:'http://127.0.0.1:3000/file'}, 'app'));
+    for (const invalid of [
+      null, {}, {type:'unknown'}, {type:'play'}, {type:'play',remote_path:'   '},
+      {type:'play_queue',start_path:'/t',tracks:[{remote_path:'/u'}]},
+      {type:'toggle_play',bridge_version:2}, {type:'next',site_id:'other'},
+      {type:'open_external_url',url:'file:///tmp/example'}, {type:'host_action',action:'unknown'},
+      {type:'seek',position_sec:-1}, {type:'set_volume',volume:NaN}, {type:'set_volume',volume:2}
+    ]) assert.equal(send(invalid, 'app'), null);
+    assert.equal(send({type:'host_action',action:'restart_service'}, 'music'), null);
+  }
 });
 
 test('Core cross-platform bridge actions are handled consistently across Windows, macOS, iOS, and Android', () => {

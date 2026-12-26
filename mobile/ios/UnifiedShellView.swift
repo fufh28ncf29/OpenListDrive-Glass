@@ -220,6 +220,9 @@ struct IOSUnifiedShellView: View {
     }
 
     private func handleBridgeMessage(_ payload: [String: Any]) {
+        if let version = payload["bridge_version"] {
+            guard let number = version as? NSNumber, String(cString: number.objCType) != "c", number.doubleValue == 1 else { return }
+        }
         guard let msgType = payload["type"] as? String else { return }
         switch msgType {
         case "play", "open_video":

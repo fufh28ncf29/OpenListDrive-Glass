@@ -830,8 +830,74 @@
   }
 
   // --- Unified 4-Platform Thin Native Shell Bridge ---
+  // BEGIN native protocol
+  // Shared by all embedded hubs. Dispatch only means the transport accepted the message.
+  const BRIDGE_VERSION = 1;
+  const common = ['play', 'open_video', 'open_stream_url', 'play_audio', 'play_queue',
+    'toggle_play', 'next', 'prev', 'seek', 'set_volume', 'toggle_shuffle', 'cycle_repeat',
+    'apply_melox_audio', 'open_book', 'open_cloud_book', 'download', 'download_file',
+    'select_site', 'add_site', 'copy_text', 'open_external_url', 'host_action'];
+  const desktop = ['cloud_files_updated', 'cancel_transfer', 'clear_completed_transfers'];
+  const mirrors = ['scope_deleted', 'scraper_saved'];
+  const messagesByPlatform = {
+    windows: [...desktop, ...mirrors, 'set_theme'], macos: [...desktop, ...mirrors],
+    ios: mirrors, android: ['open_sources']
+  };
+  const commonActions = ['export_config', 'import_config', 'export_diagnostics', 'restart_service', 'open_native_settings'];
+  const desktopActions = ['open_mount', 'mount_disk', 'unmount_disk', 'open_native_mount', 'manage_sync', 'rebuild_index'];
+  const actionsByPlatform = {
+    windows: [...desktopActions, 'open_cfapi', 'refresh_cfapi'], macos: desktopActions, ios: [], android: []
+  };
+  const hubMessages = {
+    cinema: ['play', 'scope_deleted', 'scraper_saved', 'cloud_files_updated'],
+    photos: ['open_video', 'download', 'scope_deleted'],
+    music: ['play_queue', 'toggle_play', 'next', 'prev', 'seek', 'set_volume', 'toggle_shuffle',
+      'cycle_repeat', 'apply_melox_audio', 'download', 'scope_deleted'],
+    books: ['open_cloud_book', 'open_sources', 'scope_deleted']
+  };
+  const supportsMessage = type => common.includes(type) || messagesByPlatform[PLATFORM]?.includes?.(type) === true;
+  const supportsAction = name => commonActions.includes(name) || actionsByPlatform[PLATFORM]?.includes?.(name) === true;
+  const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const mediaRow = row => record(row) && nonempty(row.remote_path);
+  let nextMessage = 0;
+  function nativeEnvelope(payload, hub) {
+    if (!record(payload) || !supportsMessage(payload.type)) return null;
+    if (hub !== 'app' && !hubMessages[hub]?.includes?.(payload.type)) return null;
+    if ('bridge_version' in payload && payload.bridge_version !== BRIDGE_VERSION) return null;
+    if ('site_id' in payload && payload.site_id !== SITE_ID) return null;
+    switch (payload.type) {
+      case 'host_action': if (!supportsAction(payload.action)) return null; break;
+      case 'play': case 'open_video': case 'play_audio': case 'open_book':
+      case 'open_cloud_book': case 'download': case 'download_file':
+        if (!mediaRow(payload)) return null;
+        if (payload.queue != null && (!Array.isArray(payload.queue) || !payload.queue.every(mediaRow))) return null;
+        break;
+      case 'play_queue':
+        if (!Array.isArray(payload.tracks) || !payload.tracks.length || !payload.tracks.every(mediaRow)
+            || !payload.tracks.some(t => t.remote_path === payload.start_path)) return null;
+        break;
+      case 'seek': if (!Number.isFinite(payload.position_sec) || payload.position_sec < 0) return null; break;
+      case 'set_volume': if (!Number.isFinite(payload.volume) || payload.volume < 0 || payload.volume > 1) return null; break;
+      case 'apply_melox_audio': case 'scraper_saved': if (!record(payload.config)) return null; break;
+      case 'cloud_files_updated': if (!Array.isArray(payload.dirs) || !payload.dirs.every(nonempty)) return null; break;
+      case 'scope_deleted': if (!nonempty(payload.root_path)) return null; break;
+      case 'select_site': if (!nonempty(payload.site_id)) return null; break;
+      case 'copy_text': if (!nonempty(payload.text)) return null; break;
+      case 'set_theme': if (!['light', 'dark'].includes(payload.theme)) return null; break;
+      case 'cancel_transfer': if (!nonempty(payload.id)) return null; break;
+      case 'open_external_url': case 'open_stream_url':
+        try { if (!['http:', 'https:'].includes(new URL(payload.url).protocol)) return null; }
+        catch { return null; }
+        break;
+    }
+    return { ...payload, hub, site_id: SITE_ID, bridge_version: BRIDGE_VERSION, request_id: String(++nextMessage) };
+  }
+  // END native protocol
+
   function emitHost(payload, hubName = 'app') {
-    const msg = Object.assign({ hub: hubName, site_id: SITE_ID }, payload);
+    const msg = nativeEnvelope(payload, hubName);
+    if (!msg) return false;
     try {
       if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage(msg);
@@ -851,6 +917,11 @@
 
   // Expose relay so embedded 4-hub iframes (cinema / photos / music / books) talk seamlessly to native host!
   window.__glassHubBridge = function(hubName, payload) {
+    if (!Object.prototype.hasOwnProperty.call(hubMessages, hubName) || !record(payload)) return false;
+    if (hubName === 'cinema' && payload.type === 'scopes_changed') {
+      refreshAppState(false);
+      return true;
+    }
     if (hubName === 'photos' && payload.type === 'play_video') {
       return emitHost({ ...payload, type: 'open_video' }, hubName);
     }
@@ -1442,7 +1513,7 @@
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <span class="pill ${pillCls} mono">${t.state === 'running' ? fmtSpeed(t.speed_bps) : esc(t.state)}</span>
-                  ${t.can_cancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-transfer="${esc(t.id)}" data-tsrc="${esc(t.source)}">取消</button>` : ''}
+                  ${t.can_cancel && (t.source !== 'host' || supportsMessage('cancel_transfer')) ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-transfer="${esc(t.id)}" data-tsrc="${esc(t.source)}">取消</button>` : ''}
                 </div>
               </div>
               <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(0, t.progress_pct || 0))}%;background:${t.state==='completed'?'var(--c-success)':t.state==='failed'?'var(--c-danger)':'var(--c-primary)'};"></div></div>
@@ -2142,7 +2213,9 @@
     };
     el.querySelectorAll('[data-cancel-transfer]').forEach(b => {
       b.onclick = async () => {
-        if (b.dataset.tsrc === 'host') emitHost({ type: 'cancel_transfer', id: b.dataset.cancelTransfer });
+        if (b.dataset.tsrc === 'host') {
+          if (!emitHost({ type: 'cancel_transfer', id: b.dataset.cancelTransfer })) showToast('取消请求未送达本机');
+        }
         else await apiFetch('/v1/app/transfers/action', { method: 'POST', body: JSON.stringify({ action: 'cancel', id: b.dataset.cancelTransfer }) });
         refreshAppState(true);
       };
@@ -2286,6 +2359,7 @@
 
     // Mount / Service / Native Bridge buttons
     el.querySelectorAll('[data-host-act]').forEach(b => {
+      if (!supportsAction(b.dataset.hostAct)) { b.hidden = true; return; }
       b.onclick = () => {
         const ok = emitHost({ type: 'host_action', action: b.dataset.hostAct });
         if (!ok) showToast('此功能需要对应操作系统的本地薄原生壳支持');

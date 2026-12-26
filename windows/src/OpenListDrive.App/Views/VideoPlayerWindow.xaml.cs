@@ -23,7 +23,16 @@ namespace OpenListDrive.App.Views;
 public sealed partial class VideoPlayerWindow : Window
 {
     public static event Action? PlaybackClosed;
-    private readonly OpenListClient _client;
+    private readonly OpenListClient? _client;
+    private readonly Uri? _direct;
+    private readonly Guid? _playbackSite;
+    private EmbeddedMpv? _mpv;
+    private bool _muted;
+    private long _waitingSince;
+    private double _resume;
+    private double _lastPosition;
+    private long _lastMotion;
+    private long _ignoreProgressUntil;
     private readonly RemoteFileItem _item;
     private readonly IReadOnlyList<RemoteFileItem>? _siblings;
     private readonly Action<RemoteFileItem>? _onDownloadRequested;
@@ -64,12 +73,15 @@ public sealed partial class VideoPlayerWindow : Window
     }
 
     public VideoPlayerWindow(
-        OpenListClient client,
+        OpenListClient? client,
         RemoteFileItem item,
         IReadOnlyList<RemoteFileItem>? siblings = null,
-        Action<RemoteFileItem>? onDownloadRequested = null)
+        Action<RemoteFileItem>? onDownloadRequested = null,
+        Uri? direct = null, string? displayName = null)
     {
         _client = client;
+        _direct = direct;
+        _playbackSite = direct is null ? App.Coordinator.SelectedSite?.Id : null;
         _item = item;
         _siblings = siblings;
         _onDownloadRequested = onDownloadRequested;
@@ -77,7 +89,7 @@ public sealed partial class VideoPlayerWindow : Window
         InitializeComponent();
 
         Title = $"{item.Name} - OpenList Drive";
-        TitleText.Text = item.Name;
+        TitleText.Text = string.IsNullOrWhiteSpace(displayName) ? item.Name : displayName;
         MetaText.Text = $"{UiHelpers.FormatBytes(item.Size)}  ·  {item.Path}";
         DownloadBtn.Visibility = _onDownloadRequested is null ? Visibility.Collapsed : Visibility.Visible;
         MpvBtn.Visibility = CinemaPlayerLauncher.IsBundledMpvAvailable ? Visibility.Visible : Visibility.Collapsed;
@@ -113,6 +125,7 @@ public sealed partial class VideoPlayerWindow : Window
 
         Closed += VideoPlayerWindow_Closed;
         RootGrid.Loaded += (_, _) => PlayPauseBtn.Focus(FocusState.Programmatic);
+        RootGrid.SizeChanged += (_, _) => LayoutVideo();
         _ = StartStreamingAsync();
     }
 
@@ -148,32 +161,73 @@ public sealed partial class VideoPlayerWindow : Window
     {
         try
         {
-            var full = await _client.GetItemAsync(_item.Path);
-            if (_closed) return;
-            _streamUri = App.Coordinator.MediaStreamProxy.RegisterPlaybackUri(_client, full);
-
-            _player = new MediaPlayer
+            if (_direct is not null) _streamUri = _direct;
+            else
             {
-                AutoPlay = true,
-                Volume = VolumeSlider.Value / 100.0,
-                Source = MediaSource.CreateFromUri(_streamUri)
-            };
-
-            // Auto-resume from unified SQLite `playback_progress` (if > 10s and not near the end)
-            var siteId = App.Coordinator.SelectedSite?.Id;
-            if (siteId.HasValue)
-            {
-                var saved = App.Coordinator.Database.ReadPlaybackProgress(siteId.Value, _item.Path);
-                if (saved is not null && saved.PositionSec > 10 && (saved.DurationSec <= 0 || saved.PositionSec < saved.DurationSec - 15))
-                {
-                    _player.PlaybackSession.Position = TimeSpan.FromSeconds(saved.PositionSec);
-                    ShowHud("\uE768", $"已续播 {FormatClock(TimeSpan.FromSeconds(saved.PositionSec))}");
-                }
+                var client = _client ?? throw new InvalidOperationException("未连接站点");
+                var full = await client.GetItemAsync(_item.Path);
+                if (_closed) return;
+                _streamUri = App.Coordinator.MediaStreamProxy.RegisterPlaybackUri(client, full);
             }
+            if (_playbackSite.HasValue)
+            {
+                var saved = App.Coordinator.Database.ReadPlaybackProgress(_playbackSite.Value, _item.Path);
+                if (saved is not null && saved.PositionSec>10 && (saved.DurationSec<=0 || saved.PositionSec<saved.DurationSec-15))
+                    _resume=saved.PositionSec;
+            }
+            if (File.Exists(Path.Combine(AppContext.BaseDirectory,"libmpv-2.dll")))
+            {
+                try
+                {
+                    _mpv = new EmbeddedMpv(WinRT.Interop.WindowNative.GetWindowHandle(this), _streamUri,
+                        _resume, VolumeSlider.Value, Subtitles());
+                    _waitingSince = _lastMotion = Environment.TickCount64;
+                    FooterHintText.Text="正在连接视频流…";
+                    _progressTimer.Start();
+                    return;
+                }
+                catch (Exception ex) { Debug.WriteLine(ex.Message); }
+            }
+            StartSystemPlayer();
+        }
+        catch (Exception ex) { ShowFailure(ex.Message); }
+    }
 
+    private IReadOnlyList<Uri> Subtitles() => _client is null ? [] :
+        CinemaPlayerLauncher.CollectSiblingSubtitleUris(_client, _item, _siblings);
+
+    private void ShowFailure(string reason)
+    {
+        if (_closed) return;
+        BufferingRing.IsActive=false;
+        BufferingPanel.Visibility=Visibility.Collapsed;
+        ErrorText.Text=reason;
+        ErrorCard.Visibility=Visibility.Visible;
+        SetChromeVisible(true);
+    }
+
+    private void LayoutVideo()
+    {
+        if (_mpv is null || _closed || RootGrid.XamlRoot is null) return;
+        var scale=RootGrid.XamlRoot.RasterizationScale;
+        var top=(int)Math.Ceiling(TopChrome.ActualHeight*scale);
+        var bottom=(int)Math.Floor((RootGrid.ActualHeight-BottomChrome.ActualHeight)*scale);
+        var width=(int)Math.Floor(RootGrid.ActualWidth*scale);
+        _mpv.Arrange(0,top,width,bottom-top,_mpv.State.Loaded && top>0 && bottom>top && width>0);
+    }
+
+    private void StartSystemPlayer()
+    {
+        if (_closed || _streamUri is null) return;
+        try
+        {
+            FooterHintText.Text="系统兼容播放 · 空格暂停";
+            _player = new MediaPlayer { AutoPlay=true, Volume=VolumeSlider.Value/100.0 };
             _player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (_closed) return;
+                if (_resume>0 && _player?.PlaybackSession.CanSeek==true)
+                    _player.PlaybackSession.Position=TimeSpan.FromSeconds(_resume);
                 BufferingRing.IsActive = false;
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 ErrorCard.Visibility = Visibility.Collapsed;
@@ -192,17 +246,7 @@ public sealed partial class VideoPlayerWindow : Window
             _player.MediaFailed += (_, args) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (_closed) return;
-                // Seamless universal-format fallback: if system MediaPlayer can't decode the codec/container,
-                // immediately hand off to bundled mpv + uosc so every video plays without user friction!
-                if (_streamUri is not null && CinemaPlayerLauncher.IsBundledMpvAvailable)
-                {
-                    var subs = CinemaPlayerLauncher.CollectSiblingSubtitleUris(_client, _item, _siblings);
-                    if (CinemaPlayerLauncher.TryLaunchMpv(_streamUri, _item.Name, subs))
-                    {
-                        Close();
-                        return;
-                    }
-                }
+                // Never open a second playback window without a user action.
                 BufferingRing.IsActive = false;
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 ErrorText.Text = $"错误类型：{args.Error}。建议使用内置 mpv 播放器，原生支持 MKV / HEVC / HDR / 多音轨与外挂字幕。";
@@ -211,6 +255,7 @@ public sealed partial class VideoPlayerWindow : Window
             });
 
             PlayerElement.SetMediaPlayer(_player);
+            _player.Source=MediaSource.CreateFromUri(_streamUri);
         }
         catch (Exception ex)
         {
@@ -224,7 +269,45 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void ProgressTimer_Tick(object? sender, object e)
     {
-        if (_player is null || _closed) return;
+        if (_closed) return;
+        if (_mpv is not null)
+        {
+            var s=_mpv.State;
+            long now=Environment.TickCount64;
+            if (!s.Loaded || s.Paused || s.Ended || Math.Abs(s.Position-_lastPosition)>0.02)
+                _lastMotion=now;
+            _lastPosition=s.Position;
+            if (s.Failure is not null || now-s.Heartbeat>12000 || (!s.Loaded && now-_waitingSince>30000)
+                || now-_lastMotion>26000)
+            {
+                _progressTimer.Stop();
+                if (s.Position>0) _resume=s.Position;
+                _mpv.Dispose();
+                _mpv=null;
+                StartSystemPlayer();
+                return;
+            }
+            LayoutVideo();
+            if (!s.Loaded) return;
+            BufferingRing.IsActive=false;
+            BufferingPanel.Visibility=Visibility.Collapsed;
+            PlayPauseIcon.Glyph=s.Paused||s.Ended?"\uE768":"\uE769";
+            FooterHintText.Text=s.Buffering?"正在缓冲…":s.Ended?"播放结束":s.Paused?"已暂停":"内嵌 mpv · 空格暂停 · F 全屏";
+            if (!_isDraggingSeek && now>=_ignoreProgressUntil && s.Duration>0)
+            {
+                _updatingSlider=true;
+                try
+                {
+                    SeekSlider.Maximum=s.Duration;
+                    SeekSlider.Value=Math.Clamp(s.Position,0,s.Duration);
+                    PositionText.Text=FormatClock(TimeSpan.FromSeconds(s.Position));
+                    DurationText.Text=FormatClock(TimeSpan.FromSeconds(s.Duration));
+                }
+                finally { _updatingSlider=false; }
+            }
+            return;
+        }
+        if (_player is null) return;
         var session = _player.PlaybackSession;
         var duration = session.NaturalDuration;
         var pos = session.Position;
@@ -251,18 +334,24 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void SeekSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_updatingSlider || _player is null) return;
+        if (_updatingSlider || (_player is null && _mpv is null)) return;
         PositionText.Text = FormatClock(TimeSpan.FromSeconds(e.NewValue));
-        if (!_isDraggingSeek)
-            _player.PlaybackSession.Position = TimeSpan.FromSeconds(e.NewValue);
+        if (!_isDraggingSeek) SeekTo(e.NewValue);
+    }
+
+    private void SeekTo(double seconds)
+    {
+        _ignoreProgressUntil=Environment.TickCount64+440;
+        if (_mpv is not null) _mpv.Seek(seconds);
+        else if (_player?.PlaybackSession.CanSeek==true)
+            _player.PlaybackSession.Position=TimeSpan.FromSeconds(seconds);
     }
 
     private void CommitSeek()
     {
         if (!_isDraggingSeek) return;
         _isDraggingSeek = false;
-        if (_player is not null)
-            _player.PlaybackSession.Position = TimeSpan.FromSeconds(SeekSlider.Value);
+        SeekTo(SeekSlider.Value);
         ResetChromeAutoHide();
     }
 
@@ -272,6 +361,12 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void TogglePlayPause()
     {
+        if (_mpv is not null)
+        {
+            if (_mpv.State.Ended) { _mpv.Seek(0); _mpv.Command("set","pause","no"); }
+            else _mpv.Command("cycle","pause");
+            return;
+        }
         if (_player is null) return;
         if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         {
@@ -294,6 +389,12 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void SeekRelative(double deltaSeconds)
     {
+        if (_mpv is not null)
+        {
+            var s=_mpv.State;
+            if (s.Duration>0) SeekTo(Math.Clamp(s.Position+deltaSeconds,0,s.Duration));
+            return;
+        }
         if (_player is null) return;
         var session = _player.PlaybackSession;
         var max = session.NaturalDuration.TotalSeconds;
@@ -305,6 +406,13 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void Mute_Click(object sender, RoutedEventArgs e)
     {
+        if (_mpv is not null)
+        {
+            _muted=!_muted;
+            _mpv.Command("set","mute",_muted?"yes":"no");
+            UpdateVolumeIcon();
+            return;
+        }
         if (_player is null) return;
         _player.IsMuted = !_player.IsMuted;
         UpdateVolumeIcon();
@@ -313,6 +421,13 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
+        if (_mpv is not null)
+        {
+            _mpv.Command("set","volume",e.NewValue.ToString(CultureInfo.InvariantCulture));
+            if (_muted && e.NewValue>0) { _muted=false; _mpv.Command("set","mute","no"); }
+            UpdateVolumeIcon();
+            return;
+        }
         if (_player is null) return;
         _player.Volume = Math.Clamp(e.NewValue / 100.0, 0, 1);
         if (e.NewValue > 0 && _player.IsMuted) _player.IsMuted = false;
@@ -321,7 +436,7 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void UpdateVolumeIcon()
     {
-        if (_player is null || _player.IsMuted || VolumeSlider.Value <= 0)
+        if ((_mpv is not null ? _muted : _player?.IsMuted != false) || VolumeSlider.Value <= 0)
             VolumeIcon.Glyph = "\uE74F";
         else if (VolumeSlider.Value < 40)
             VolumeIcon.Glyph = "\uE993";
@@ -331,10 +446,11 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void Speed_Click(object sender, RoutedEventArgs e)
     {
-        if (_player is null || sender is not MenuFlyoutItem { Tag: string raw }) return;
+        if ((_player is null && _mpv is null) || sender is not MenuFlyoutItem { Tag: string raw }) return;
         if (double.TryParse(raw, CultureInfo.InvariantCulture, out var rate))
         {
-            _player.PlaybackSession.PlaybackRate = rate;
+            if (_mpv is not null) _mpv.Command("set","speed",raw);
+            else if (_player is not null) _player.PlaybackSession.PlaybackRate = rate;
             SpeedBtn.Content = $"{rate:0.##}x";
             ShowHud("\uEC4A", $"倍速 {rate:0.##}x");
         }
@@ -345,6 +461,7 @@ public sealed partial class VideoPlayerWindow : Window
         PlayerElement.Stretch = PlayerElement.Stretch == Stretch.Uniform
             ? Stretch.UniformToFill
             : Stretch.Uniform;
+        _mpv?.Command("set","panscan",PlayerElement.Stretch == Stretch.Uniform ? "0" : "1");
         ShowHud("\uE799", PlayerElement.Stretch == Stretch.Uniform ? "画面：适应窗口" : "画面：铺满裁剪");
     }
 
@@ -362,7 +479,7 @@ public sealed partial class VideoPlayerWindow : Window
     private void SwitchToMpv_Click(object sender, RoutedEventArgs e)
     {
         if (_streamUri is null) return;
-        var subs = CinemaPlayerLauncher.CollectSiblingSubtitleUris(_client, _item, _siblings);
+        var subs = Subtitles();
         if (CinemaPlayerLauncher.TryLaunchMpv(_streamUri, _item.Name, subs))
         {
             Close();
@@ -442,7 +559,7 @@ public sealed partial class VideoPlayerWindow : Window
 
     private void SetChromeVisible(bool visible)
     {
-        var v = visible ? Visibility.Visible : Visibility.Collapsed;
+        var v = visible || _mpv is not null ? Visibility.Visible : Visibility.Collapsed;
         TopChrome.Visibility = v;
         BottomChrome.Visibility = v;
     }
@@ -478,11 +595,11 @@ public sealed partial class VideoPlayerWindow : Window
         _hudTimer.Stop();
         try
         {
-            var siteId = App.Coordinator.SelectedSite?.Id;
-            if (siteId.HasValue && _player is not null)
+            var siteId = _playbackSite;
+            if (siteId.HasValue && (_player is not null || _mpv is not null))
             {
-                var pos = _player.PlaybackSession.Position.TotalSeconds;
-                var dur = _player.PlaybackSession.NaturalDuration.TotalSeconds;
+                var pos = _mpv?.State.Position ?? _player!.PlaybackSession.Position.TotalSeconds;
+                var dur = _mpv?.State.Duration ?? _player!.PlaybackSession.NaturalDuration.TotalSeconds;
                 if (pos > 3 && double.IsFinite(pos))
                 {
                     var safeDur = double.IsFinite(dur) ? dur : 0;
@@ -506,6 +623,8 @@ public sealed partial class VideoPlayerWindow : Window
             _player = null;
         }
         catch { }
+        _mpv?.Dispose();
+        _mpv=null;
         try { PlaybackClosed?.Invoke(); } catch { }
     }
 }

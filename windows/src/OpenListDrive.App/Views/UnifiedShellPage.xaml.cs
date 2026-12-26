@@ -542,12 +542,7 @@ public sealed partial class UnifiedShellPage : Page
                     siblings.Add(MakeRemoteItem(qp, qn, qsz, qsg, 2));
             }
         }
-        if (CinemaPlayerLauncher.ShouldPreferMpv(item.Name) && CinemaPlayerLauncher.IsBundledMpvAvailable)
-        {
-            var uri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, item);
-            if (CinemaPlayerLauncher.TryLaunchMpv(uri, string.IsNullOrWhiteSpace(title) ? item.Name : title)) return;
-        }
-        new VideoPlayerWindow(client, item, siblings.Count > 0 ? siblings : null).ShowForOwner();
+        new VideoPlayerWindow(client, item, siblings.Count > 0 ? siblings : null, displayName: title).ShowForOwner();
     }
 
     private void HandleOpenStreamUrl(JsonElement root)
@@ -555,8 +550,9 @@ public sealed partial class UnifiedShellPage : Page
         var urlStr = root.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
         var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "视频播放" : "视频播放";
         if (!Uri.TryCreate(urlStr, UriKind.Absolute, out var uri)) return;
-        if (CinemaPlayerLauncher.IsBundledMpvAvailable && CinemaPlayerLauncher.TryLaunchMpv(uri, name)) return;
-        _ = Launcher.LaunchUriAsync(uri);
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
+        var client = _coordinator.SelectedSite is { } site ? _coordinator.GetClient(site.Id) : null;
+        new VideoPlayerWindow(client, MakeRemoteItem("/"+name, name, 0, "", 2), direct: uri).ShowForOwner();
     }
 
     private void HandlePlayAudio(JsonElement root)

@@ -3,29 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
-// MARK: - Root Navigation Section & Session Manager
-
-enum AppTab: String, CaseIterable, Identifiable {
-    case files = "文件"
-    case photos = "时光相册"
-    case cinema = "媒体中心"
-    case music = "音乐中心"
-    case books = "图书中心"
-    case devices = "设备"
-    case settings = "设置"
-    var id: String { rawValue }
-    var icon: String {
-        switch self {
-        case .files: return "folder.fill"
-        case .photos: return "photo.on.rectangle.angled"
-        case .cinema: return "film.stack.fill"
-        case .music: return "music.note.list"
-        case .books: return "books.vertical.fill"
-        case .devices: return "server.rack"
-        case .settings: return "gearshape.fill"
-        }
-    }
-}
+// MARK: - Session Manager
 
 @MainActor
 final class SessionManager: ObservableObject {
@@ -220,8 +198,6 @@ struct OpenListDriveMobileApp: App {
 private struct RootShellView: View {
     @ObservedObject var session: SessionManager
     @Binding var albumRoot: String
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var selectedTab: AppTab = .files
     @State private var showAddRemote = false
     @State private var showNativeSettings = false
     @State private var exportItem: ShareItem?
@@ -304,9 +280,7 @@ private struct RootShellView: View {
                         .padding(.vertical, 9)
                         .liquidGlassCapsule(interactive: false)
                 }
-                if selectedTab != .music {
-                    MobileLiquidGlassMiniPlayer()
-                }
+                MobileLiquidGlassMiniPlayer()
             }
             .padding(.bottom, 62)
         }
@@ -330,44 +304,6 @@ private struct RootShellView: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func tabContent(for tab: AppTab, drive: Drive, hasBottomTabBar: Bool) -> some View {
-        switch tab {
-        case .files:
-            NavigationStack {
-                FileBrowserView(drive: drive, path: "/", albumRoot: $albumRoot)
-            }
-        case .photos:
-            PhotosView(drive: drive, albumRoot: $albumRoot, hasBottomTabBar: hasBottomTabBar) {
-                selectedTab = .devices
-            }
-        case .cinema:
-            MobileCinemaCenterView(drive: drive)
-        case .music:
-            MobileMusicCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
-        case .books:
-            MobileBooksCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
-        case .devices:
-            MobileNasDevicesView(session: session)
-        case .settings:
-            SettingsView(session: session, drive: drive, albumRoot: $albumRoot)
-        }
-    }
-
-    private func siteStatusPill(drive: Drive) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(Color.green).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(drive.siteName).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(drive.isLocal ? "本机内核运行中" : "远程直连模式").font(.caption2).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     private var waitingForCore: Bool {

@@ -379,7 +379,7 @@ func CleanTitleFragment(raw string) string {
 	s = releaseGroupRx.ReplaceAllString(s, " ")
 	s = releaseNoiseRx.ReplaceAllString(s, " ")
 	s = cnPackNoiseRx.ReplaceAllString(s, " ")
-	s = strings.NewReplacer(".", " ", "_", " ", "+", " ", "，", " ", ",", " ").Replace(s)
+	s = strings.NewReplacer(".", " ", "_", " ", "+", " ").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
 	s = leadingCatalogRx.ReplaceAllString(s, "$1")
 	s = strings.Trim(s, " -—·_.~|/+,，。：:")

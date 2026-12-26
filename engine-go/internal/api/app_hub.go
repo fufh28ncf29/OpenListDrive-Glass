@@ -164,7 +164,14 @@ func (s *Server) callOpenListJSON(ctx context.Context, siteID, method, apiPath s
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("OpenList 响应异常 (%d): %s", resp.StatusCode, string(raw[:min(200, len(raw))]))
 	}
-	if code, ok := parsed["code"].(float64); ok && int(code) != 200 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("OpenList HTTP %d", resp.StatusCode)
+	}
+	code, ok := parsed["code"].(float64)
+	if !ok {
+		return nil, fmt.Errorf("OpenList 响应缺少状态码")
+	}
+	if code != 200 {
 		msg := firstContainerString(parsed, "message")
 		if msg == "" {
 			msg = fmt.Sprintf("OpenList error %d", int(code))
@@ -206,6 +213,38 @@ func (s *Server) addEngineTransfer(job *engineTransferJob) {
 		s.app.transfers = s.app.transfers[:120]
 	}
 	s.app.mu.Unlock()
+}
+
+func validBatchName(name string) bool {
+	return name != "" && name != "." && name != ".." && strings.TrimSpace(name) == name && !strings.ContainsAny(name, "/\\")
+}
+
+func validateBatchPaths(src, dst string, names []string) error {
+	if !path.IsAbs(src) || !path.IsAbs(dst) || path.Clean(src) != src || path.Clean(dst) != dst || strings.EqualFold(src, dst) {
+		return fmt.Errorf("请选择不同的有效目标目录")
+	}
+	for _, name := range names {
+		if !validBatchName(name) {
+			return fmt.Errorf("文件名无效")
+		}
+		for dir := dst; dir != "/"; dir = path.Dir(dir) {
+			if strings.EqualFold(dir, path.Join(src, name)) {
+				return fmt.Errorf("不能将目录放入自身或其子目录")
+			}
+		}
+	}
+	return nil
+}
+
+// A timeout or permission error is not proof that a server-side operation failed safely.
+func isCrossStorageError(reply map[string]any) bool {
+	message := strings.ToLower(firstContainerString(reply, "message"))
+	for _, hint := range []string{"cross-storage", "cross storage", "cross-driver", "cross driver", "different storage", "different driver", "not in the same storage", "not in the same driver", "跨存储", "跨盘"} {
+		if strings.Contains(message, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) runCrossDriveCopyOrMove(siteID, srcDir, dstDir string, names []string, removeSrc bool) string {
@@ -262,9 +301,14 @@ func (s *Server) runCrossDriveCopyOrMove(siteID, srcDir, dstDir string, names []
 				return err
 			}
 			data, _ := getRes["data"].(map[string]any)
-			isDir, _ := data["is_dir"].(bool)
+			isDir, known := data["is_dir"].(bool)
+			if !known {
+				return fmt.Errorf("源文件类型未知，已停止中转")
+			}
 			if isDir {
-				_, _ = s.callOpenListJSON(ctx, siteID, http.MethodPost, "/api/fs/mkdir", map[string]any{"path": dstPath})
+				if _, err := s.callOpenListJSON(ctx, siteID, http.MethodPost, "/api/fs/mkdir", map[string]any{"path": dstPath}); err != nil {
+					return err
+				}
 				listRes, err := s.callOpenListJSON(ctx, siteID, http.MethodPost, "/api/fs/list", map[string]any{
 					"path": srcPath, "page": 1, "per_page": 0, "refresh": true,
 				})
@@ -272,16 +316,19 @@ func (s *Server) runCrossDriveCopyOrMove(siteID, srcDir, dstDir string, names []
 					return err
 				}
 				ldata, _ := listRes["data"].(map[string]any)
-				contents, _ := ldata["content"].([]any)
+				contents, listed := ldata["content"].([]any)
+				total, counted := ldata["total"].(float64)
+				if !listed || !counted || total != float64(len(contents)) {
+					return fmt.Errorf("目录内容不完整，已保留源目录")
+				}
 				for _, child := range contents {
-					cm, ok := child.(map[string]any)
-					if !ok {
-						continue
+					cm, _ := child.(map[string]any)
+					cname, _ := cm["name"].(string)
+					if !validBatchName(cname) {
+						return fmt.Errorf("子项名称无效，已保留源目录")
 					}
-					if cname := firstContainerString(cm, "name"); cname != "" {
-						if err := copyOne(srcPath, dstPath, cname); err != nil {
-							return err
-						}
+					if err := copyOne(srcPath, dstPath, cname); err != nil {
+						return err
 					}
 				}
 				return nil
@@ -289,6 +336,9 @@ func (s *Server) runCrossDriveCopyOrMove(siteID, srcDir, dstDir string, names []
 
 			rawURL := firstContainerString(data, "raw_url")
 			size := mapInt64(data, "size")
+			if _, ok := data["size"].(float64); !ok || size < 0 {
+				return fmt.Errorf("源文件大小未知，已停止中转")
+			}
 			if rawURL == "" {
 				sign := firstContainerString(data, "sign")
 				rawURL = baseURL + "/d" + encodePathSegments(srcPath)
@@ -351,33 +401,43 @@ func (s *Server) runCrossDriveCopyOrMove(siteID, srcDir, dstDir string, names []
 			if err != nil {
 				return err
 			}
-			putBody, _ := io.ReadAll(io.LimitReader(putResp.Body, 65536))
+			putBody, readErr := io.ReadAll(io.LimitReader(putResp.Body, 65536))
 			putResp.Body.Close()
+			if readErr != nil {
+				return readErr
+			}
 			if putResp.StatusCode < 200 || putResp.StatusCode >= 300 {
 				return fmt.Errorf("上传目标盘失败 HTTP %d", putResp.StatusCode)
 			}
-			var putJSON map[string]any
-			if json.Unmarshal(putBody, &putJSON) == nil {
-				if c, ok := putJSON["code"].(float64); ok && int(c) != 200 {
-					return fmt.Errorf("上传目标盘失败: %s", firstContainerString(putJSON, "message"))
+			var putJSON struct{ Code int }
+			if json.Unmarshal(putBody, &putJSON) != nil || putJSON.Code != 200 {
+				return fmt.Errorf("未收到有效的上传成功确认，已保留源文件")
+			}
+			if removeSrc {
+				check, err := s.callOpenListJSON(ctx, siteID, http.MethodPost, "/api/fs/get", map[string]any{"path": dstPath, "refresh": true})
+				dest, _ := check["data"].(map[string]any)
+				dstSize, known := dest["size"].(float64)
+				if err != nil || !known || dstSize != float64(size) || dest["is_dir"] != false || dest["name"] != itemName {
+					return fmt.Errorf("目标文件校验失败，已保留源文件")
 				}
 			}
 			return nil
 		}
 
 		for _, nm := range names {
-			if err := copyOne(srcDir, dstDir, nm); err != nil {
+			err := copyOne(srcDir, dstDir, nm)
+			if err == nil && removeSrc {
+				_, err = s.callOpenListJSON(ctx, siteID, http.MethodPost, "/api/fs/remove", map[string]any{
+					"dir": srcDir, "names": []string{nm},
+				})
+			}
+			if err != nil {
 				s.app.mu.Lock()
 				job.State = "failed"
 				job.Error = err.Error()
 				job.CanCancel = false
 				s.app.mu.Unlock()
 				return
-			}
-			if removeSrc {
-				_, _ = s.callOpenListJSON(ctx, siteID, http.MethodPost, "/api/fs/remove", map[string]any{
-					"dir": srcDir, "names": []string{nm},
-				})
 			}
 		}
 
@@ -938,18 +998,29 @@ func (s *Server) registerAppHub() {
 			}
 			srcDir := db.NormalizePath(req.SrcDir)
 			dstDir := db.NormalizePath(req.DstDir)
+			if req.SrcDir != srcDir || req.DstDir != dstDir {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "来源或目标路径无效"})
+				return
+			}
+			if err := validateBatchPaths(srcDir, dstDir, req.Names); err != nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
 			apiPath := "/api/fs/copy"
 			if isMove {
 				apiPath = "/api/fs/move"
 			}
-			_, err := s.callOpenListJSON(r.Context(), req.SiteID, http.MethodPost, apiPath, map[string]any{
+			reply, err := s.callOpenListJSON(r.Context(), req.SiteID, http.MethodPost, apiPath, map[string]any{
 				"src_dir": srcDir, "dst_dir": dstDir, "names": req.Names,
 			})
 			if err == nil {
 				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "mode": "server_side"})
 				return
 			}
-			// Cross-drive or unsupported storage move/copy -> automatic background streaming relay!
+			if !isCrossStorageError(reply) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
 			jobID := s.runCrossDriveCopyOrMove(req.SiteID, srcDir, dstDir, req.Names, isMove)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":          true,

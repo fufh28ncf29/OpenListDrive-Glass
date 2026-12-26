@@ -1,12 +1,14 @@
 package io.openlistdrive.mobile
 
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 import java.security.MessageDigest
 
 @RunWith(RobolectricTestRunner::class)
@@ -14,54 +16,48 @@ import java.security.MessageDigest
 class UnifiedShellContractTest {
     @Test
     fun androidGlassEngineClient_bootstrapAndHostStateAndLyrics_workOverLoopback() {
-        var receivedBootstrapAuth = ""
-        var receivedBootstrapBody = ""
-        var receivedHostStatePath = ""
-
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/v1/app/bootstrap") { ex ->
-            receivedBootstrapAuth = ex.requestHeaders.getFirst("Authorization") ?: ""
-            receivedBootstrapBody = ex.requestBody.bufferedReader().readText()
-            val resp = """{"ok":true,"app_key":"abc"}""".toByteArray()
-            ex.sendResponseHeaders(200, resp.size.toLong())
-            ex.responseBody.use { it.write(resp) }
-        }
-        server.createContext("/v1/app/host-state") { ex ->
-            receivedHostStatePath = ex.requestURI.path
-            ex.requestBody.close()
-            val resp = """{"ok":true}""".toByteArray()
-            ex.sendResponseHeaders(200, resp.size.toLong())
-            ex.responseBody.use { it.write(resp) }
-        }
-        server.createContext("/v1/music/lyrics") { ex ->
-            val resp = """{"source":"netease_yrc","lines":[{"time_ms":1200,"text":"Come Alive","translation":"覆灭重生"}]}""".toByteArray()
-            ex.sendResponseHeaders(200, resp.size.toLong())
-            ex.responseBody.use { it.write(resp) }
-        }
-        server.start()
-
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("""{"ok":true,"app_key":"abc"}"""))
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setBody(
+            """{"source":"netease_yrc","lines":[{"time_ms":1200,"text":"Come Alive","translation":"覆灭重生"}]}"""
+        ))
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        val previousPort = AndroidGlassEngineClient.port
+        val previousToken = AndroidGlassEngineClient.token
+        fun request() = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "Missing loopback request" }
         try {
-            AndroidGlassEngineClient.port = server.address.port
+            AndroidGlassEngineClient.port = server.port
             AndroidGlassEngineClient.token = "android-test-secret"
 
             val bootOk = AndroidGlassEngineClient.bootstrapApp("""{"site_id":"local-openlist","platform":"android"}""")
             assertTrue("bootstrapApp should succeed against loopback engine", bootOk)
-            assertEquals("Bearer android-test-secret", receivedBootstrapAuth)
-            assertTrue(receivedBootstrapBody.contains("\"platform\":\"android\""))
+            val bootstrap = request()
+            assertEquals("POST", bootstrap.method)
+            assertEquals("/v1/app/bootstrap", bootstrap.path)
+            assertEquals("Bearer android-test-secret", bootstrap.getHeader("Authorization"))
+            assertTrue(bootstrap.body.readUtf8().contains("\"platform\":\"android\""))
 
             val pushOk = AndroidGlassEngineClient.pushAppHostState("""{"site_id":"local-openlist"}""")
             assertTrue("pushAppHostState should succeed", pushOk)
-            assertEquals("/v1/app/host-state", receivedHostStatePath)
+            val hostState = request()
+            assertEquals("POST", hostState.method)
+            assertEquals("/v1/app/host-state", hostState.path)
+            assertEquals("Bearer android-test-secret", hostState.getHeader("Authorization"))
 
             val lrc = AndroidGlassEngineClient.fetchOnlineLyrics("HOYO-MiX", "Come Alive", "ComeAlive.flac")
+            val lyrics = request()
+            assertEquals("GET", lyrics.method)
+            assertEquals("/v1/music/lyrics", lyrics.requestUrl?.encodedPath)
+            assertEquals("Come Alive", lyrics.requestUrl?.queryParameter("title"))
             assertNotNull(lrc)
             assertEquals(1, lrc!!.first.size)
             assertEquals("Come Alive", lrc.first[0].text)
             assertEquals("覆灭重生", lrc.first[0].translation)
         } finally {
-            AndroidGlassEngineClient.port = 0
-            AndroidGlassEngineClient.token = ""
-            server.stop(0)
+            AndroidGlassEngineClient.port = previousPort
+            AndroidGlassEngineClient.token = previousToken
+            server.shutdown()
         }
     }
 

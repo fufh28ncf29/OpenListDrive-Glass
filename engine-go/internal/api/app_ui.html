@@ -851,6 +851,14 @@
 
   // Expose relay so embedded 4-hub iframes (cinema / photos / music / books) talk seamlessly to native host!
   window.__glassHubBridge = function(hubName, payload) {
+    if (hubName === 'photos' && payload.type === 'play_video') {
+      return emitHost({ ...payload, type: 'open_video' }, hubName);
+    }
+    if (hubName === 'photos' && payload.type === 'open_synology') {
+      state.nasSubTab = 'photos';
+      switchNav('nas');
+      return true;
+    }
     return emitHost(payload, hubName);
   };
 
@@ -1048,7 +1056,25 @@
   }
 
   // ==================== 1. FILES MODULE ====================
+  let fileRequest = 0;
+
+  // OpenList batches accept exactly one source directory. Never infer it
+  // from the folder displayed behind a global search result.
+  function selectedBatch() {
+    const paths = [...state.selectedPaths];
+    if (!paths.length) return null;
+    const parent = p => p.slice(0, p.lastIndexOf('/')) || '/';
+    const dir = parent(paths[0]);
+    if (paths.some(p => parent(p) !== dir)) {
+      showToast('所选文件来自不同目录，请按目录分别操作');
+      return null;
+    }
+    return { dir, names: paths.map(p => p.slice(p.lastIndexOf('/') + 1)) };
+  }
+
   async function loadFiles(dirPath, refresh = false) {
+    const request = ++fileRequest;
+    state.inspectorItem = null;
     const scrollEl = document.getElementById('workspaceScroll');
     if (state.nav === 'files' && !state.searchMode) {
       state.pathScrollMemory[state.currentPath] = scrollEl.scrollTop;
@@ -1066,6 +1092,7 @@
         method: 'POST',
         body: JSON.stringify({ site_id: SITE_ID, path: state.currentPath, refresh, page: 1, per_page: 0 })
       });
+      if (request !== fileRequest) return;
       state.filesLoading = false;
       if (res.error) {
         state.filesError = res.error;
@@ -1078,6 +1105,7 @@
         scrollEl.scrollTop = state.pathScrollMemory[state.currentPath] || 0;
       });
     } catch (e) {
+      if (request !== fileRequest) return;
       state.filesLoading = false;
       state.filesError = e.message;
       state.files = [];
@@ -1092,6 +1120,10 @@
       return;
     }
     if (state.nav !== 'files') switchNav('files');
+    const request = ++fileRequest;
+    state.inspectorItem = null;
+    state.selectedPaths.clear();
+    state.lastSelectedIdx = -1;
     state.searchMode = true;
     state.searchQuery = q;
     state.filesLoading = true;
@@ -1102,10 +1134,12 @@
         method: 'POST',
         body: JSON.stringify({ site_id: SITE_ID, query: q, parent: state.currentPath })
       });
+      if (request !== fileRequest) return;
       state.filesLoading = false;
       state.files = res.items || [];
       renderWorkspace();
     } catch (e) {
+      if (request !== fileRequest) return;
       state.filesLoading = false;
       state.filesError = e.message;
       renderWorkspace();
@@ -1157,6 +1191,7 @@
   }
 
   async function openFolderPicker(action) {
+    if (!selectedBatch()) return;
     state.pickerAction = action;
     state.pickerPath = state.currentPath || '/';
     const verb = action === 'move' ? '移动' : '复制';
@@ -2058,9 +2093,11 @@
     };
     const bDel = document.getElementById('batchDeleteBtn');
     if (bDel) bDel.onclick = async () => {
-      const names = Array.from(state.selectedPaths).map(p => p.split('/').pop());
-      if (!confirm(`确定删除选中的 ${names.length} 个项目吗？`)) return;
-      const res = await apiFetch('/v1/app/fs/remove', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, dir: state.currentPath, names }) });
+      const batch = selectedBatch();
+      if (!batch) return;
+      const { dir, names } = batch;
+      if (!confirm(`确定删除 ${dir} 中选中的 ${names.length} 个项目吗？`)) return;
+      const res = await apiFetch('/v1/app/fs/remove', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, dir, names }) });
       if (res.ok) { showToast(`已删除 ${names.length} 项`); loadFiles(state.currentPath, true); }
       else showToast('删除失败：' + (res.error || ''));
     };
@@ -2075,7 +2112,7 @@
       if (!emitHost({ type: 'download_file', remote_path: state.inspectorItem.path, name: state.inspectorItem.name, size: state.inspectorItem.size || 0, sign: state.inspectorItem.sign || '' })) {
         window.open(u, '_blank');
       }
-      showToast('已开始下载：' + state.inspectorItem.name);
+      showToast('已请求下载：' + state.inspectorItem.name);
     };
     const inspCopy = document.getElementById('inspCopyLinkBtn');
     if (inspCopy && state.inspectorDetail && state.inspectorDetail.share_url) inspCopy.onclick = () => {
@@ -2377,14 +2414,17 @@
     else showToast('创建失败：' + (res.error || ''));
   };
   document.getElementById('pickerConfirmBtn').onclick = async () => {
-    const names = Array.from(state.selectedPaths).map(p => p.split('/').pop());
+    const batch = selectedBatch();
+    if (!batch) return;
+    const { dir, names } = batch;
+    if (dir === state.pickerPath) return showToast('请选择不同的目标目录');
     const endpoint = state.pickerAction === 'move' ? '/v1/app/fs/move' : '/v1/app/fs/copy';
     document.getElementById('folderPickerDlg').close();
     showToast(`正在执行${state.pickerAction==='move'?'移动':'复制'} (${names.length} 项)...`);
     try {
       const res = await apiFetch(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ site_id: SITE_ID, src_dir: state.currentPath, dst_dir: state.pickerPath, names })
+        body: JSON.stringify({ site_id: SITE_ID, src_dir: dir, dst_dir: state.pickerPath, names })
       });
       if (res.mode === 'cross_drive_stream') {
         showToast(res.note || '已转入后台跨盘流式中转，可在传输中心查看进度');

@@ -117,6 +117,7 @@ async function run() {
   // State tracked by mock servers to assert real mutations!
   const mockState = {
     uploadedFiles: {},
+    removals: [],
     createdDirs: [],
     quarkFixed: false,
     webdavFixed: false,
@@ -212,6 +213,7 @@ async function run() {
     }
 
     if (u.pathname === '/api/fs/remove' || u.pathname === '/api/fs/rename') {
+      if (u.pathname === '/api/fs/remove') mockState.removals.push(body);
       res.end(JSON.stringify({ code: 200, message: 'success' }));
       return;
     }
@@ -472,9 +474,10 @@ async function run() {
     await page.waitForSelector('#folderPickerDlg[open]');
     await page.locator('#pickerDirsList button', { hasText: '归档目录' }).click();
     await page.click('#pickerConfirmBtn');
-    // Wait for cross-drive background streaming transfer to complete
-    await page.waitForTimeout(500);
-    assert.ok(Object.keys(mockState.uploadedFiles).some((k) => k.includes('2026_川西航拍.mp4')), 'Cross-drive move fallback must stream file to destination /api/fs/put');
+    // The move is not complete until the engine has verified the destination and removed the source.
+    for (let n = 0; n < 100 && !mockState.removals.length; n++) await page.waitForTimeout(50);
+    assert.equal(mockState.uploadedFiles['/归档目录/2026_川西航拍.mp4'], 'MOCK_MEDIA_1');
+    assert.deepEqual(mockState.removals, [{ dir: '/', names: ['2026_川西航拍.mp4'] }]);
 
     // 1C. Clicking video triggers native host open_video bridge!
     await page.locator('.file-row', { hasText: '2026_川西航拍.mp4' }).click();
@@ -485,6 +488,26 @@ async function run() {
     await page.locator('.file-row', { hasText: '双城记.epub' }).click();
     logs = await page.evaluate(() => window.__e2eBridgeLog);
     assert.ok(logs.some((m) => m.type === 'open_book' && m.remote_path === '/双城记.epub'), 'Clicking book must emit open_book to native bridge');
+
+    // A paired MOV from the photos iframe must reach the same native action as a normal video.
+    await page.evaluate(() => window.__glassHubBridge('photos', {
+      type: 'play_video', remote_path: '/Live/IMG_1234.MOV', is_live: true
+    }));
+    const video = await page.evaluate(() => window.__e2eBridgeLog.at(-1));
+    assert.equal(video.type, 'open_video');
+    assert.equal(video.remote_path, '/Live/IMG_1234.MOV');
+    assert.equal(video.is_live, true);
+
+    // Search results belong to their own parent, not necessarily the current directory.
+    const search = page.locator('#globalSearchInput');
+    await search.fill('疑犯追踪');
+    await search.press('Enter');
+    await page.locator('.file-row', { hasText: '疑犯追踪 S01E01' }).locator('.f-chk').click();
+    page.once('dialog', dialog => dialog.accept());
+    const removal = page.waitForResponse(r => r.url().endsWith('/v1/app/fs/remove'));
+    await page.click('#batchDeleteBtn');
+    await removal;
+    assert.deepEqual(mockState.removals.at(-1), { dir: '/夸克影视', names: ['疑犯追踪 S01E01 1080p.mkv'] });
 
     // 1E. Inspector & Add Folder to Cinema Hub
     await page.locator('.file-row', { hasText: '夸克影视' }).locator('.f-inspect').click();

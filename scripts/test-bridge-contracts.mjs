@@ -68,6 +68,8 @@ test('All 4 native thin shells connect to /v1/app-ui with derived glass-app SHA-
 test('Core cross-platform bridge actions are handled consistently across Windows, macOS, iOS, and Android', () => {
   const requiredAllPlatforms = [
     'open_video',
+    'download',
+    'download_file',
     'play',
     'open_stream_url',
     'play_audio',

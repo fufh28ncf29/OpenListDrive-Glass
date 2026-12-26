@@ -22,6 +22,9 @@ struct IOSUnifiedShellView: View {
     @State private var playbackStateJSON = ""
     @State private var playingVideo: Entry?
     @State private var openingBook: Entry?
+    @State private var downloadItem: ShareItem?
+    @State private var downloadTask: Task<Void, Never>?
+    @State private var downloadError: String?
 
     var body: some View {
         GeometryReader { proxy in
@@ -80,6 +83,26 @@ struct IOSUnifiedShellView: View {
                 }
             }
         }
+        .sheet(item: $downloadItem) { item in
+            ShareSheet(items: [item.url])
+        }
+        .overlay(alignment: .bottom) {
+            if let task = downloadTask {
+                HStack {
+                    ProgressView()
+                    Text("正在下载…")
+                    Button("取消") { task.cancel() }
+                }
+                .padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 64)
+            }
+        }
+        .onDisappear { downloadTask?.cancel() }
+        .alert("下载提示", isPresented: Binding(
+            get: { downloadError != nil },
+            set: { if !$0 { downloadError = nil } }
+        )) {
+            Button("好") { downloadError = nil }
+        } message: { Text(downloadError ?? "") }
         .fullScreenCover(item: $playingVideo, onDismiss: { refreshNonce += 1 }) { entry in
             DirectVideoPlayerSheet(entry: entry, drive: drive)
         }
@@ -245,6 +268,24 @@ struct IOSUnifiedShellView: View {
             let sz = (payload["size"] as? NSNumber)?.int64Value ?? 0
             openingBook = makeEntry(path: rp, name: payload["name"] as? String, sign: payload["sign"] as? String, size: sz)
 
+        case "download", "download_file":
+            guard let path = payload["remote_path"] as? String, !path.isEmpty else { return }
+            guard downloadTask == nil else {
+                downloadError = "请等待当前下载完成，或先取消下载。"
+                return
+            }
+            let entry = makeEntry(path: path, name: nil, sign: payload["sign"] as? String,
+                                  size: (payload["size"] as? NSNumber)?.int64Value ?? 0)
+            downloadTask = Task { @MainActor in
+                defer { downloadTask = nil }
+                do {
+                    let url = try await drive.downloadToFile(entry: entry, progress: { _ in })
+                    try Task.checkCancellation()
+                    downloadItem = ShareItem(url: url)
+                } catch {
+                    if !Task.isCancelled { downloadError = error.localizedDescription }
+                }
+            }
         case "select_site":
             if let sid = payload["site_id"] as? String, !sid.isEmpty {
                 session.selectSite(sid)

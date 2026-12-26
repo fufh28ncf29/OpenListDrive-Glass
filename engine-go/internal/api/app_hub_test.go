@@ -10,14 +10,31 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/db"
 )
 
+func TestBatchDestinationGuards(t *testing.T) {
+	for _, tc := range []struct{ src, dst, name string }{
+		{"/a", "/a", "x"}, {"/", "/Movies", "Movies"}, {"/", "/movies/Season", "Movies"},
+		{"/src", "/dst", "../name"}, {"/src", "/dst", ".."}, {"/src", "/dst", "a/b"},
+		{"/src", "/src/../dst", "ok"},
+	} {
+		if validateBatchPaths(tc.src, tc.dst, []string{tc.name}) == nil {
+			t.Errorf("unsafe batch accepted: %+v", tc)
+		}
+	}
+	if err := validateBatchPaths("/", "/Movies2", []string{"Movies"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.T) {
 	// 1. Mock OpenList server (supports fs/list, fs/get, /d download, fs/put upload, and simulated cross-drive move failure)
+	var removed atomic.Int32
 	var uploadedMu sync.Mutex
 	uploaded := map[string]string{}
 	mockOpenList := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,9 +54,21 @@ func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.
 				},
 			})
 		case "/api/fs/move":
+			var request struct{ Names []string }
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			if len(request.Names) == 1 && request.Names[0] == "denied" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 403, "message": "permission denied"})
+				return
+			}
 			// Force cross-storage error so engine-go triggers automatic streaming fallback!
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 500, "message": "cannot move across different storages"})
 		case "/api/fs/get":
+			var request struct{ Path string }
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			if request.Path == "/short/demo.mp4" {
+				_, _ = io.WriteString(w, `{"code":200,"data":{"name":"demo.mp4","is_dir":false,"size":1}}`)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 200,
 				"data": map[string]any{
@@ -55,8 +84,13 @@ func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.
 			uploadedMu.Lock()
 			uploaded[fp] = string(b)
 			uploadedMu.Unlock()
+			if strings.Contains(strings.ToLower(fp), "invalid") {
+				_, _ = io.WriteString(w, "not a valid upload receipt")
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "message": "success"})
 		case "/api/fs/remove":
+			removed.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "message": "success"})
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{}})
@@ -212,20 +246,45 @@ func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.
 	if mvOut["mode"] != "cross_drive_stream" {
 		t.Fatalf("expected cross_drive_stream fallback, got %+v", mvOut)
 	}
-	// Wait briefly for background streaming transfer goroutine
-	deadline := time.Now().Add(2 * time.Second)
-	uploadCount := 0
-	for time.Now().Before(deadline) {
-		uploadedMu.Lock()
-		uploadCount = len(uploaded)
-		uploadedMu.Unlock()
-		if uploadCount > 0 {
-			break
+	waitForJob := func(id any, expected string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			state := doApp(http.MethodGet, "/v1/app/state", nil)
+			for _, job := range state["engine_transfers"].([]any) {
+				row := job.(map[string]any)
+				if row["id"] == id && row["state"] != "running" {
+					if row["state"] != expected {
+						t.Fatalf("expected %s, got %+v", expected, row)
+					}
+					return
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		time.Sleep(30 * time.Millisecond)
+		t.Fatalf("transfer %v timed out", id)
 	}
-	if uploadCount == 0 {
-		t.Fatalf("expected cross-drive fallback upload to complete")
+	waitForJob(mvOut["transfer_id"], "completed")
+	uploadedMu.Lock()
+	count := len(uploaded)
+	uploadedMu.Unlock()
+	if count != 1 || removed.Load() != 1 {
+		t.Fatal("expected one successful upload followed by one source removal")
+	}
+	for _, dst := range []string{"/short", "/invalid"} {
+		bad := doApp(http.MethodPost, "/v1/app/fs/move", map[string]any{
+			"site_id": "site-1", "src_dir": "/src", "dst_dir": dst, "names": []string{"demo.mp4"},
+		})
+		waitForJob(bad["transfer_id"], "failed")
+		if removed.Load() != 1 {
+			t.Fatalf("source was removed after an unverified upload to %s", dst)
+		}
+	}
+	denied := doApp(http.MethodPost, "/v1/app/fs/move", map[string]any{
+		"site_id": "site-1", "src_dir": "/src", "dst_dir": "/dst", "names": []string{"denied"},
+	})
+	if denied["ok"] != false || denied["transfer_id"] != nil {
+		t.Fatalf("must not relay a permission error: %+v", denied)
 	}
 
 	// Save NAS device pointing to mock DSM + passwordless mock qBittorrent

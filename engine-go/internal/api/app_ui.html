@@ -430,8 +430,10 @@
   @media (max-width: 639px) {
     .sidebar { display: none; }
     .mobile-dock { display: flex; }
-    .brand-title { display: none; }
-    .site-select { max-width: 140px; }
+    .topbar { padding: 0 10px; gap: 6px; }
+    .brand-mark, .brand-title { display: none; }
+    .site-select { max-width: 112px; min-width: 0; padding: 4px 6px; font-size: 12px; }
+    .search-wrap { min-width: 0; flex: 1; }
     .workspace-scroll { padding: 12px 12px calc(86px + var(--safe-bottom)); }
     .file-layout { grid-template-columns: minmax(0, 1fr); }
     .file-header, .file-row { grid-template-columns: 28px minmax(0, 1fr) 76px; }
@@ -717,6 +719,7 @@
     hubKeys: {},
     engineLogs: [],
     prefs: {},
+    prefsHydrated: false,
     syncConfig: {},
     // Files state
     currentPath: '/',
@@ -927,10 +930,16 @@
         Object.values(state.mountedHubs).forEach(fr => fr.remove());
         state.mountedHubs = {};
       }
-      if (state.prefs.hide_sidecar === 'false') state.hideSidecar = false;
-      if (state.prefs.reduced_transparency === 'true') state.reducedTransparency = true;
-      if (state.prefs.touch_large === 'true') state.touchLarge = true;
-      if (state.prefs.view_mode === 'grid' || state.prefs.view_mode === 'list') state.viewMode = state.prefs.view_mode;
+      if (!state.prefsHydrated) {
+        state.prefsHydrated = true;
+        if (state.prefs.hide_sidecar === 'false') state.hideSidecar = false;
+        else if (state.prefs.hide_sidecar === 'true') state.hideSidecar = true;
+        if (state.prefs.reduced_transparency === 'true') state.reducedTransparency = true;
+        else if (state.prefs.reduced_transparency === 'false') state.reducedTransparency = false;
+        if (state.prefs.touch_large === 'true') state.touchLarge = true;
+        else if (state.prefs.touch_large === 'false') state.touchLarge = false;
+        if (state.prefs.view_mode === 'grid' || state.prefs.view_mode === 'list') state.viewMode = state.prefs.view_mode;
+      }
 
       applyTheme();
       renderTopChrome();
@@ -999,18 +1008,24 @@
       if (!state.files.length && !state.filesLoading) loadFiles(state.currentPath, false);
       else renderWorkspace();
     } else if (nav === 'transfers') {
-      refreshAppState(false).then(renderWorkspace);
+      renderWorkspace();
+      refreshAppState(false).then(() => { if (state.nav === 'transfers') renderWorkspace(); });
     } else if (nav === 'nas') {
+      renderWorkspace();
       loadNasDevices().then(() => {
+        if (state.nav !== 'nas') return;
         if (state.nasActiveId) loadNasSubTab();
         else renderWorkspace();
       });
     } else if (nav === 'cloud') {
+      renderWorkspace();
       loadCloudAdmin();
     } else if (nav === 'mount') {
-      refreshAppState(false).then(renderWorkspace);
+      renderWorkspace();
+      refreshAppState(false).then(() => { if (state.nav === 'mount') renderWorkspace(); });
     } else if (nav === 'settings') {
-      refreshAppState(false).then(renderWorkspace);
+      renderWorkspace();
+      refreshAppState(false).then(() => { if (state.nav === 'settings') renderWorkspace(); });
     }
   }
 

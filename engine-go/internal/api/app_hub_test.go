@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.T) {
 	// 1. Mock OpenList server (supports fs/list, fs/get, /d download, fs/put upload, and simulated cross-drive move failure)
+	var uploadedMu sync.Mutex
 	uploaded := map[string]string{}
 	mockOpenList := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -50,7 +52,9 @@ func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.
 		case "/api/fs/put":
 			fp := r.Header.Get("File-Path")
 			b, _ := io.ReadAll(r.Body)
+			uploadedMu.Lock()
 			uploaded[fp] = string(b)
+			uploadedMu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "message": "success"})
 		case "/api/fs/remove":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "message": "success"})
@@ -210,13 +214,17 @@ func TestUnifiedAppShellEndpointsCrossDriveFallbackAndNasIntegration(t *testing.
 	}
 	// Wait briefly for background streaming transfer goroutine
 	deadline := time.Now().Add(2 * time.Second)
+	uploadCount := 0
 	for time.Now().Before(deadline) {
-		if len(uploaded) > 0 {
+		uploadedMu.Lock()
+		uploadCount = len(uploaded)
+		uploadedMu.Unlock()
+		if uploadCount > 0 {
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if len(uploaded) == 0 {
+	if uploadCount == 0 {
 		t.Fatalf("expected cross-drive fallback upload to complete")
 	}
 

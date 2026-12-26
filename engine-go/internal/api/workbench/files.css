@@ -138,3 +138,13 @@ dialog.drive-ask{width:min(410px,92vw);padding:22px;background:var(--c-card-hove
  .drive-ask[open],#mobileMoreDlg[open],.file-options[open]>div,.select-island:not([hidden]){animation:drive-in .16s ease-out}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.service-logs summary{cursor:pointer;font-weight:600;font-size:14px}
+.service-logs[open] summary{margin-bottom:12px}
+[data-page=nas] .seg-tabs{display:flex;width:100%;justify-content:space-between;overflow-x:auto}
+[data-page=nas] .seg-tab{flex:1;padding-inline:12px}
+.workspace-scroll .btn:disabled{cursor:default;opacity:.55;box-shadow:none;transform:none}
+@media(max-width:639px){[data-page=nas] .seg-tab{padding-inline:6px;min-width:48px}
+ .workspace-scroll[data-page=mount] .card>div:first-child{flex-wrap:wrap;gap:8px}
+ .workspace-scroll .select-island .btn-sm{padding-inline:7px}
+}

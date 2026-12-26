@@ -504,9 +504,23 @@ async function run() {
     const movieRow=page.locator('.file-row',{hasText:'2026_川西航拍.mp4'});
     await movieRow.click();
     assert.equal(await movieRow.getAttribute('data-selected'),'true');
+    await page.locator('#driveMain .file-row',{hasText:'双城记.epub'}).click({modifiers:['Control']});
+    await movieRow.click({button:'right'});
+    assert.equal(await page.locator('.drive-menu [data-op=rename]').count(),0,'Batch menu must not rename one item');
+    assert.equal(await page.locator('.drive-item[data-selected=true]').count(),2,'Right click must retain selected group');
+    await page.keyboard.press('Escape');
+    await movieRow.click();
     await movieRow.click({button:'right'});
     await page.waitForSelector('.drive-menu[open] [data-op=rename]');
+    await page.click('.drive-menu [data-op=rename]');
+    await page.waitForSelector('.drive-ask[open] input');
+    assert.equal(await page.locator('.drive-ask input').inputValue(),'2026_川西航拍.mp4');
     await page.keyboard.press('Escape');
+    await page.click('#toggleViewModeBtn');
+    await page.locator('.file-card',{hasText:'云海.png'}).click();
+    await page.waitForFunction(()=>document.querySelector('.drive-viewer img')?.naturalWidth===1);
+    await page.keyboard.press('Escape');
+    await page.click('#toggleViewModeBtn');
     await movieRow.dblclick();
     let logs = await page.evaluate(() => window.__e2eBridgeLog);
     assert.ok(logs.some((m) => m.type === 'open_video' && m.remote_path === '/2026_川西航拍.mp4'), 'Clicking video must emit open_video to native bridge');
@@ -561,6 +575,7 @@ async function run() {
     // 1G. Synology NAS Auto-Connect (NO manual click!) + Docker Start/Stop + LanStash Logs + File Station Range 206 + Photos Date Grouping + Passwordless qB
     await page.click('.sidebar [data-nav="nas"]');
     await page.waitForSelector('[data-nas-tab="docker"]');
+    await page.waitForFunction(()=>document.getElementById('workspaceScroll').innerText.includes('LAN 局域网直连'));
     const nasOvText = await page.locator('#workspaceScroll').innerText();
     assert.ok(nasOvText.includes('DS923+') && nasOvText.includes('LAN 局域网直连'), 'NAS Overview must auto-connect and show DS923+ telemetry');
 
@@ -685,6 +700,10 @@ async function run() {
     await mobPage.locator('.drive-menu button',{hasText:'取消'}).click();
     assert.equal(await touchFolder.getAttribute('data-selected'),'true');
     await mobPage.click('#batchClearBtn');
+    await mobPage.locator('.file-row',{hasText:'云海.png'}).tap();
+    await mobPage.waitForFunction(()=>document.querySelector('.drive-viewer img')?.naturalWidth===1);
+    await mobPage.tap('[aria-label="关闭预览"]');
+    await mobPage.waitForSelector('.drive-viewer',{state:'detached'});
     const overflowX = await mobPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflowX <= 1, `Mobile viewport must have zero horizontal overflow, got ${overflowX}px`);
 

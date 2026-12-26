@@ -532,7 +532,7 @@
         <div class="nav-divider"></div>
 
         <div class="nav-group">
-          <div class="nav-group-label">统一媒体中心</div>
+          <div class="nav-group-label">媒体库</div>
           <button type="button" class="nav-btn" data-nav="cinema" title="视界影院">
             <span class="nav-btn-left">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
@@ -565,7 +565,7 @@
           <span style="font-weight:600;" id="footerPlatformLabel">OpenList Drive</span>
           <span class="pill pill-success" id="footerStatusPill">在线</span>
         </div>
-        <div id="footerSubText" style="font-size:11.5px;color:var(--c-text-muted);" class="truncate">四端统一 Liquid Glass 2.0</div>
+        <div id="footerSubText" style="font-size:11.5px;color:var(--c-text-muted);" class="truncate">本机服务</div>
         <button type="button" id="footerExplorerBtn" class="btn btn-ghost btn-sm hidden" style="width:100%;">打开系统云盘目录</button>
       </div>
     </aside>
@@ -1009,9 +1009,8 @@
         if(state.nav==='files')reloadActiveView=true;
         state.currentPath = '/';
         state.selectedPaths.clear();
-        // Reset mounted hubs on site switch so they re-sync cleanly
-        Object.values(state.mountedHubs).forEach(fr => fr.remove());
-        state.mountedHubs = {};
+        if(state.nav==='cloud')loadCloudAdmin();
+        if(HUB_PAGES.has(state.nav))mountOrShowHub(state.nav);
       }
       if (!state.prefsHydrated) {
         state.prefsHydrated = true;
@@ -1055,10 +1054,10 @@
       badge.classList.add('hidden');
     }
 
-    const platMap = { windows: 'Windows 桌面壳', macos: 'macOS 原生壳', ios: 'iOS / iPadOS', android: 'Android' };
+    const platMap = { windows: 'Windows', macos: 'macOS', ios: 'iOS / iPadOS', android: 'Android' };
     document.getElementById('footerPlatformLabel').textContent = platMap[state.host.platform || PLATFORM] || 'OpenList Drive';
     const ms = state.host.mount_status || {};
-    document.getElementById('footerSubText').textContent = ms.summary || (state.openlistURL ? state.openlistURL : '四端统一 Liquid Glass 2.0');
+    document.getElementById('footerSubText').textContent = ms.summary || (state.openlistURL ? state.openlistURL : '本机服务');
     const expBtn = document.getElementById('footerExplorerBtn');
     if (state.host.capabilities && (state.host.capabilities.rclone || state.host.capabilities.cfapi || state.host.capabilities.finder_mount)) {
       expBtn.classList.remove('hidden');
@@ -1137,6 +1136,8 @@
   let sourceRight=false;
   const split=()=>right.enabled && wide.matches && !state.searchMode;
   function resetFiles(){
+    adminRequest++;state.adminStorages=[];state.adminUsers=[];state.adminError='';
+    Object.values(state.mountedHubs).forEach(fr=>fr.remove());state.mountedHubs={};
     right.enabled=false;right.request++;right.files=[];right.path='/';
     state.files=[];state.currentPath='/';state.pathScrollMemory={};state.inspectorItem=null;
     sourceRight=false;state.selectedPaths.clear();fileRequest++;
@@ -1438,7 +1439,7 @@
       <div class="select-island" ${selCount ? "" : "hidden"}>
           <div style="display:flex;align-items:center;gap:8px;">
             <span id="driveCount" class="pill pill-primary mono">已选 ${selCount} 项</span>
-            <span class="col-hide-sm" style="font-size:12px;color:var(--c-text-muted);">支持 Ctrl / Shift 多选与跨网盘流式移动</span>
+            <span class="col-hide-sm" style="font-size:12px;color:var(--c-text-muted);">${PLATFORM==='macos'?'⌘':'Ctrl'} 多选 · Shift 连选</span>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <button type="button" id="batchMoveBtn" class="btn btn-primary btn-sm">移动到...</button>
@@ -1459,6 +1460,7 @@
   // ==================== 2. TRANSFERS MODULE ====================
   function renderTransfersView() {
     const all = [...(state.engineTransfers || []), ...((state.host && state.host.host_transfers) || [])];
+    const statusLabel={running:'传输中',queued:'排队中',verifying:'校验中',completed:'已完成',cancelled:'已取消',failed:'失败',paused:'已暂停'};
     const filtered = all.filter(t => {
       if (state.transferFilter === 'active') return t.state === 'running' || t.state === 'queued' || t.state === 'verifying';
       if (state.transferFilter === 'done') return t.state === 'completed';
@@ -1475,7 +1477,7 @@
           <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">查看下载、同步和跨盘传输进度</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" id="clearDoneTransfersBtn" class="btn btn-ghost btn-sm">清理已完成</button>
+          <button type="button" id="clearDoneTransfersBtn" class="btn btn-ghost btn-sm" ${all.some(t=>t.state==='completed')?'':'disabled'}>清理已完成</button>
         </div>
       </div>
 
@@ -1502,7 +1504,7 @@
                   <div class="truncate" style="font-size:11.5px;color:var(--c-text-muted);margin-top:2px;">${esc(t.origin || t.direction)} · ${esc(t.remote_path || '')}</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <span class="pill ${pillCls} mono">${t.state === 'running' ? fmtSpeed(t.speed_bps) : esc(t.state)}</span>
+                  <span class="pill ${pillCls} mono">${t.state === 'running' ? fmtSpeed(t.speed_bps) : esc(statusLabel[t.state]||t.state)}</span>
                   ${t.can_cancel && (t.source !== 'host' || supportsMessage('cancel_transfer')) ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-transfer="${esc(t.id)}" data-tsrc="${esc(t.source)}">取消</button>` : ''}
                 </div>
               </div>
@@ -1528,7 +1530,9 @@
     }
   }
 
+  let nasRequest=0;
   async function loadNasSubTab(appendPhotos = false) {
+    const request=++nasRequest;
     if (!state.nasActiveId) { renderWorkspace(); return; }
     state.nasLoading = true;
     state.nasError = '';
@@ -1536,13 +1540,17 @@
     const idQ = encodeURIComponent(state.nasActiveId);
     try {
       if (state.nasSubTab === 'overview') {
-        state.nasOverview = await apiFetch(`/v1/app/nas/overview?device_id=${idQ}`);
+        const overview = await apiFetch(`/v1/app/nas/overview?device_id=${idQ}`);
+        if(request!==nasRequest)return;
+        state.nasOverview=overview;
       } else if (state.nasSubTab === 'docker') {
         const res = await apiFetch(`/v1/app/nas/docker/list?device_id=${idQ}`);
+        if(request!==nasRequest)return;
         state.nasContainers = res.containers || [];
         state.nasError = res.error || '';
       } else if (state.nasSubTab === 'files') {
         const res = await apiFetch(`/v1/app/nas/files/list?device_id=${idQ}&path=${encodeURIComponent(state.nasFilesPath || '')}`);
+        if(request!==nasRequest)return;
         state.nasFiles = res.items || [];
         state.nasError = res.error || '';
       } else if (state.nasSubTab === 'photos') {
@@ -1552,6 +1560,7 @@
           apiFetch(`/v1/app/nas/photos/list?device_id=${idQ}&offset=${offset}&limit=120${pQ}`),
           appendPhotos ? Promise.resolve(null) : apiFetch(`/v1/app/nas/photos/people?device_id=${idQ}`).catch(() => null)
         ]);
+        if(request!==nasRequest)return;
         const incoming = ph.items || [];
         state.nasPhotos = appendPhotos ? [...state.nasPhotos, ...incoming] : incoming;
         state.nasPhotosOffset = ph.next_offset || state.nasPhotos.length;
@@ -1563,15 +1572,17 @@
           apiFetch(`/v1/app/nas/qb/list?device_id=${idQ}`).catch(e => ({ torrents: [], error: e.message })),
           apiFetch(`/v1/app/nas/aria2/list?device_id=${idQ}`).catch(e => ({ tasks: [], error: e.message }))
         ]);
+        if(request!==nasRequest)return;
         state.nasTorrents = qb.torrents || [];
         state.nasAria2 = a2.tasks || [];
         state.nasError = [qb.error, a2.error].filter(Boolean).join(' | ');
       }
     } catch (e) {
+      if(request!==nasRequest)return;
       state.nasError = e.message;
     }
     state.nasLoading = false;
-    renderWorkspace();
+    if(state.nav==='nas')renderWorkspace();
   }
 
   function openNasEditor(dev) {
@@ -1593,11 +1604,11 @@
     if (!curDev) {
       body = `<div class="card empty-state">
         <div style="font-size:15px;font-weight:700;color:var(--c-text);">尚未添加群晖 NAS 或下载器</div>
-        <div style="max-width:420px;font-size:12.5px;">支持群晖 DSM 局域网 / Tailscale / QuickConnect 自动选路、Docker 启停与实时日志、File Station 原生播视频、Synology Photos 日期时间轴与人物识别、以及免密局域网 qBittorrent / Aria2。</div>
+        <div style="max-width:420px;font-size:12.5px;">添加群晖或下载器后，可在这里查看设备状态、文件和下载任务。</div>
         <button type="button" id="addFirstNasBtn" class="btn btn-primary btn-sm">立即添加设备</button>
       </div>`;
-    } else if (state.nasLoading && !state.nasOverview && state.nasSubTab === 'overview') {
-      body = `<div class="card empty-state"><div>正在自动连接 ${esc(curDev.name)}（LAN -> Tailscale -> QuickConnect）...</div></div>`;
+    } else if (state.nasLoading) {
+      body = `<div class="card empty-state"><div>正在读取 ${esc(curDev.name)}…</div></div>`;
     } else if (state.nasSubTab === 'overview') {
       const ov = state.nasOverview || {};
       if (!ov.connected) {
@@ -1684,7 +1695,7 @@
           </div>
           <span style="font-size:12px;color:var(--c-text-muted);">点击视频将通过 Range 认证流直接调用本机播放器</span>
         </div>
-        ${state.nasError ? `<div class="card empty-state"><div style="color:var(--c-danger);">${esc(state.nasError)}</div></div>` :
+        ${state.nasError ? `<div role="alert" class="card empty-state"><div style="color:var(--c-danger);">${esc(state.nasError)}</div></div>` :
           `<div class="card" style="overflow:hidden;">
             ${(state.nasFiles || []).map((f, idx) => {
               const ic = iconForItem(f);
@@ -1786,7 +1797,7 @@
     return `
       <div class="toolbar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="font-size:16px;font-weight:700;">群晖 NAS 与下载器</span>
+          <span style="font-size:16px;font-weight:700;">我的 NAS</span>
           ${state.nasDevices.length ? `
             <select id="nasDeviceSelect" class="site-select">
               ${state.nasDevices.map(d => `<option value="${esc(d.device_id)}" ${d.device_id===state.nasActiveId?'selected':''}>${esc(d.name)}</option>`).join('')}
@@ -1799,7 +1810,7 @@
 
       ${curDev ? `
         <div class="seg-tabs" role="tablist">
-          ${[['overview','系统监控'],['docker','Docker 容器'],['files','File Station'],['photos','Synology Photos'],['downloaders','qBittorrent / Aria2']].map(([k,lbl]) =>
+          ${[['overview','概览'],['docker','容器'],['files','文件'],['photos','相片'],['downloaders','下载']].map(([k,lbl]) =>
             `<button type="button" class="seg-tab" data-nas-tab="${k}" aria-selected="${state.nasSubTab===k}">${lbl}</button>`
           ).join('')}
         </div>
@@ -1810,21 +1821,27 @@
   }
 
   // ==================== 4. CLOUD SITES & OPENLIST NATIVE ADMIN ====================
+  let adminRequest=0;
   async function loadCloudAdmin() {
+    const request=++adminRequest;
     state.adminError = '';
-    renderWorkspace();
+    state.adminLoading=true;
+    if(state.nav==='cloud')renderWorkspace();
     try {
       const [stRes, usRes] = await Promise.all([
         apiFetch(`/v1/app/admin/storages?site_id=${encodeURIComponent(SITE_ID)}`),
         apiFetch(`/v1/app/admin/users?site_id=${encodeURIComponent(SITE_ID)}`)
       ]);
+      if(request!==adminRequest)return;
       state.adminStorages = stRes.storages || [];
       state.adminUsers = usRes.users || [];
-      state.adminError = stRes.error || usRes.error || '';
+      state.adminError=stRes.error || usRes.error || '';
     } catch (e) {
-      state.adminError = e.message;
+      if(request!==adminRequest)return;
+      state.adminError=e.message;state.adminStorages=[];state.adminUsers=[];
     }
-    renderWorkspace();
+    state.adminLoading=false;
+    if(state.nav==='cloud')renderWorkspace();
   }
 
   function renderCloudAdminView() {
@@ -1849,7 +1866,7 @@
 
       ${state.adminError ? `<div class="card card-pad" style="color:var(--c-warn);font-size:12.5px;">提示：${esc(state.adminError)}（如为远程只读站点，需管理员 Token）</div>` : ''}
 
-      ${state.adminSubTab === 'storages' ? `
+      ${state.adminLoading?'<div class="card empty-state" role="status">正在读取站点…</div>':state.adminSubTab === 'storages' ? `
         <div class="grid-2">
           ${storages.map((st, idx) => {
             const isQuark = String(st.driver || '').toLowerCase().includes('quark');
@@ -1964,13 +1981,10 @@
         ` : ''}
       </div>
 
-      <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span style="font-size:13.5px;font-weight:700;">服务日志</span>
-          <span class="mono" style="font-size:11.5px;color:var(--c-text-muted);">最近 ${logs.length} 条</span>
-        </div>
+      <details class="card card-pad service-logs" ${state.logsExpanded?'open':''}>
+        <summary>服务日志 · 最近 ${Math.min(logs.length,80)} 条</summary>
         <pre class="log-console">${esc(logs.slice(-80).join('\n') || '暂无日志输出')}</pre>
-      </div>
+      </details>
     `;
   }
 
@@ -2097,6 +2111,7 @@
   function renderWorkspace() {
     DriveUI.dispose();
     const el = document.getElementById('workspaceScroll');
+    const logScroll=el.querySelector('.service-logs pre')?.scrollTop;
     if (state.nav === 'files') el.innerHTML = renderFilesView();
     else if (state.nav === 'transfers') el.innerHTML = renderTransfersView();
     else if (state.nav === 'nas') el.innerHTML = renderNasView();
@@ -2105,6 +2120,11 @@
     else if (state.nav === 'settings') el.innerHTML = renderSettingsView();
     el.dataset.page=state.nav;
     bindWorkspaceEvents();
+    if(logScroll && el.querySelector('.service-logs pre'))el.querySelector('.service-logs pre').scrollTop=logScroll;
+    el.querySelectorAll('.seg-tabs').forEach(tabs=>{
+      const active=tabs.querySelector('[aria-selected=true]');
+      if(active)tabs.scrollLeft=Math.max(0,active.offsetLeft-tabs.offsetLeft-tabs.clientWidth/2+active.clientWidth/2);
+    });
     el.querySelectorAll('button').forEach(btn=>{
       const handler=btn.onclick;
       if(handler?.constructor.name!=='AsyncFunction')return;
@@ -2254,12 +2274,12 @@
     });
 
     // NAS interactions
-    const addNas = document.getElementById('addNasBtn') || document.getElementById('addFirstNasBtn');
-    if (addNas) addNas.onclick = () => openNasEditor(null);
+    el.querySelectorAll('#addNasBtn,#addFirstNasBtn').forEach(b=>b.onclick=()=>openNasEditor(null));
     const editNas = document.getElementById('editCurNasBtn');
     if (editNas) editNas.onclick = () => openNasEditor(state.nasDevices.find(d => d.device_id === state.nasActiveId));
     const nasSel = document.getElementById('nasDeviceSelect');
-    if (nasSel) nasSel.onchange = () => { state.nasActiveId = nasSel.value; state.nasOverview = null; loadNasSubTab(); };
+    if (nasSel) nasSel.onchange = () => { Object.assign(state,{nasActiveId:nasSel.value,nasOverview:null,nasFilesPath:'',nasActivePerson:'',nasPhotosOffset:0,
+      nasFiles:[],nasPeople:[],nasPhotos:[],nasContainers:[],nasTorrents:[],nasAria2:[]});loadNasSubTab(); };
     const retryNas = document.getElementById('retryNasBtn');
     if (retryNas) retryNas.onclick = () => loadNasSubTab();
     el.querySelectorAll('[data-nas-tab]').forEach(b => b.onclick = () => { state.nasSubTab = b.dataset.nasTab; loadNasSubTab(); });
@@ -2389,12 +2409,14 @@
       };
     });
 
+    const logDetails=el.querySelector('.service-logs');
+    if(logDetails)logDetails.ontoggle=()=>{if(logDetails.isConnected)state.logsExpanded=logDetails.open};
     // Mount / Service / Native Bridge buttons
     el.querySelectorAll('[data-host-act]').forEach(b => {
-      if (!supportsAction(b.dataset.hostAct)) { b.hidden = true; return; }
+      if (!supportsAction(b.dataset.hostAct)) { b.remove(); return; }
       b.onclick = () => {
         const ok = emitHost({ type: 'host_action', action: b.dataset.hostAct });
-        if (!ok) showToast('此功能需要对应操作系统的本地薄原生壳支持');
+        if (!ok) showToast('当前设备不支持此操作');
       };
     });
 
@@ -2416,6 +2438,7 @@
     const setHid = document.getElementById('setHideSidecarChk');
     if (setHid) setHid.onchange = () => {
       state.hideSidecar = setHid.checked;
+      state.selectedPaths.clear();
       apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ hide_sidecar: String(state.hideSidecar) }) }).catch(()=>{});
     };
     const expCfg = document.getElementById('exportCfgBtn');
@@ -2487,6 +2510,8 @@
       return;
     }
     resetFiles();SITE_ID = val;
+    if(state.nav==='cloud')loadCloudAdmin();
+    if(HUB_PAGES.has(state.nav))mountOrShowHub(state.nav);
     if(state.nav==='files')loadFiles('/',false);
     emitHost({ type: 'select_site', site_id: val });
     setTimeout(() => refreshAppState(true), 400);

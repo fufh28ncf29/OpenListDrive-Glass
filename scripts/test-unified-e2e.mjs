@@ -631,6 +631,16 @@ async function run() {
       const frame = page.frameLocator(frameSel);
       await page.waitForTimeout(350);
       // Verify the iframe actually loaded HTML from engine-go without error page
+      if(hub==='cinema'){
+        const first=frame.locator('#app .hero-content, #app .chip-row, #app .empty-box').first();
+        await first.waitFor({state:'visible'});
+        const visible=await first.evaluate(el=>{
+          const r=el.getBoundingClientRect(), nav=document.querySelector('#topbar').getBoundingClientRect();
+          return r.width>0 && r.bottom>nav.bottom && r.top<Math.min(innerHeight,nav.bottom+150) &&
+            document.documentElement.scrollWidth<=innerWidth+1;
+        });
+        assert.ok(visible,'Cinema needs visible content immediately below the navigation');
+      }
       const bodyLen = await frame.locator('body').evaluate((b) => b.innerHTML.length);
       assert.ok(bodyLen > 200, `Embedded ${hub} hub iframe must render full UI`);
     }

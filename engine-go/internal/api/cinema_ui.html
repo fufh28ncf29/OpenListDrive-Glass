@@ -581,11 +581,27 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   .poster-grid { grid-template-columns: repeat(auto-fill, minmax(114px, 1fr)); gap: 14px 10px; }
   .wide-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 }
+/* Account for wrapped top controls and missing artwork without reserving an empty banner. */
+:root { --nav-bottom: calc(70px + var(--safe-top)); }
+.topbar { flex-wrap:wrap; }
+.nav-pills { min-width:0; }
+.app.home > .page-pad:first-child { padding-top:calc(var(--nav-bottom) + 10px); }
+.app.home > .page-pad:first-child .empty-box { margin-top:0; }
+.app.home .hero { height:auto; min-height:min(52svh,520px); display:flex; align-items:end; }
+.app.home .hero-content { height:auto; width:100%; padding-top:calc(var(--nav-bottom) + 12px); }
+.app.home .hero.compact { min-height:0; }
+.app.home .hero.compact .hero-overview { -webkit-line-clamp:2; }
+@media(max-width:1020px){
+  .topbar{gap:6px}
+  .nav-pills{order:3;width:100%;justify-content:flex-start}
+  .util-btn .lbl{display:none}
+  .hero-content{padding-bottom:62px}
+}
 </style>
 </head>
 <body>
 <header class="topbar" id="topbar"></header>
-<main class="app" id="app"></main>
+<main class="app home" id="app"><div class="page-pad"><div class="empty-box" role="status">正在读取片库…</div></div></main>
 <div id="modalRoot"></div>
 <div class="toast" id="toast"></div>
 
@@ -903,10 +919,23 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     tb.innerHTML = leftHTML + centerHTML + rightHTML;
   }
 
+  const bar=document.getElementById('topbar');
+  const syncBar=()=>{if(bar.offsetHeight)document.documentElement.style.setProperty('--nav-bottom',bar.offsetHeight+'px')};
+  new ResizeObserver(syncBar).observe(bar);
+  function checkBackdrop(){
+    const hero=document.getElementById('heroSection');
+    const url=hero?.dataset.backdrop;
+    if(!url)return;
+    const art=new Image();
+    art.onload=()=>hero.classList.remove('compact');
+    art.src=url;
+  }
+
   function renderHeroOnly() {
     const heroEl = document.getElementById('heroSection');
     if (!heroEl || !state.home || !state.home.hero || state.home.hero.length === 0) return;
     heroEl.outerHTML = buildHeroHTML();
+    checkBackdrop();
   }
 
   function buildHeroHTML() {
@@ -934,7 +963,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     if (c.runtime_min > 0) metaParts.push(`<span>${c.runtime_min} 分钟</span>`);
     if (c.genres) metaParts.push(`<span>${esc(c.genres)}</span>`);
 
-    return `<section class="hero" id="heroSection">
+    return `<section class="hero compact" id="heroSection" data-backdrop="${esc(bg||'')}">
       <div class="hero-bg-layer show" style="${bg ? `background-image:url('${esc(bg)}')` : 'background:radial-gradient(circle at 65% 30%, #243154 0%, #090C14 75%)'}"></div>
       <div class="hero-vignette"></div>
       <div class="hero-content">
@@ -1364,11 +1393,16 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   function render() {
     renderTopbar();
     const app = document.getElementById('app');
+    syncBar();
+    app.classList.toggle('home',state.tab==='home');
     if (state.loading && !state.home) {
       app.innerHTML = `<div class="page-pad"><div class="empty-box"><div class="empty-icon">✨</div><h2>正在加载视界影院…</h2><p>正在从统一引擎读取片库索引与剧集信息</p></div></div>`;
       return;
     }
-    if (state.tab === 'home') app.innerHTML = renderHomeView();
+    if (state.tab === 'home') {
+      app.innerHTML = renderHomeView();
+      checkBackdrop();
+    }
     else if (state.tab === 'detail') app.innerHTML = renderDetailView();
     else app.innerHTML = renderWallView();
     renderModal();

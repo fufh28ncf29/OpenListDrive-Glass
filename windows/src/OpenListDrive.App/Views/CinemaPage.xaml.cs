@@ -231,6 +231,17 @@ public sealed partial class CinemaPage : Page
                 };
                 MediaScraperService.Shared.SaveSettings(next);
             }
+            else if (msgType == "cloud_files_updated" && root.TryGetProperty("dirs", out var dirsEl) && dirsEl.ValueKind == JsonValueKind.Array && _coordinator.SelectedSite is { } activeSite)
+            {
+                var dirs = new List<string>();
+                foreach (var d in dirsEl.EnumerateArray())
+                {
+                    var s = d.GetString();
+                    if (!string.IsNullOrWhiteSpace(s)) dirs.Add(s);
+                }
+                if (dirs.Count > 0)
+                    _coordinator.InvalidateDirectories(activeSite.Id, dirs);
+            }
         }
         catch (Exception ex)
         {

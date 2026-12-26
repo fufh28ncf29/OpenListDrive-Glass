@@ -365,6 +365,11 @@ struct MobileCinemaCenterView: View {
             if let b = cfg["tmdb_api_base"] as? String, !b.isEmpty { store.tmdbApiBase = b }
             if let wb = cfg["default_writeback"] as? Bool { store.defaultWriteback = wb }
             store.save()
+        } else if msgType == "cloud_files_updated", let dirs = payload["dirs"] as? [String], !dirs.isEmpty {
+            let siteID = drive.siteID
+            Task {
+                await MobileDatabase.shared.invalidateDirectories(siteID: siteID, parents: dirs)
+            }
         }
     }
 }

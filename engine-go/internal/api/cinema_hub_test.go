@@ -4,10 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/db"
@@ -275,5 +282,261 @@ func TestCinemaHubSeriesCollapseMultiVersionIsolationAndRichScrape(t *testing.T)
 	if detOut2.Detail.UnwatchedCount != 19 || detOut2.Detail.NextUp == nil || detOut2.Detail.NextUp.EpisodeNum != 2 {
 		t.Fatalf("expected UnwatchedCount=19 & NextUp=E02 after watching E01, got unwatched=%d nextUp=%+v",
 			detOut2.Detail.UnwatchedCount, detOut2.Detail.NextUp)
+	}
+}
+
+func TestCinemaAutoRenameFullWritebackAndCrossDeviceHydration(t *testing.T) {
+	// Generate a tiny real JPEG for mock TMDB posters & episode stills
+	img := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	for y := 0; y < 90; y++ {
+		for x := 0; x < 160; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 34, G: 96, B: 168, A: 255})
+		}
+	}
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	jpegBytes := jpgBuf.Bytes()
+
+	// In-memory mock OpenList filesystem supporting list, batch_rename, put, get, /p/
+	var fsMu sync.Mutex
+	files := map[string][]byte{
+		"/夸克/我的视频/无耻之徒11季全/S01/shameless.us.s01e01.2160p.mp4": []byte("fake-video-1"),
+		"/夸克/我的视频/无耻之徒11季全/S01/shameless.us.s01e02.2160p.mp4": []byte("fake-video-2"),
+	}
+
+	var mockOL *httptest.Server
+	mockOL = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/fs/list":
+			var req struct {
+				Path string `json:"path"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			dir := path.Clean("/" + strings.TrimSpace(req.Path))
+			prefix := dir + "/"
+			if dir == "/" {
+				prefix = "/"
+			}
+			fsMu.Lock()
+			subDirs := map[string]bool{}
+			var content []map[string]any
+			for fp, data := range files {
+				if !strings.HasPrefix(fp, prefix) {
+					continue
+				}
+				rel := strings.TrimPrefix(fp, prefix)
+				if idx := strings.Index(rel, "/"); idx >= 0 {
+					subDirs[rel[:idx]] = true
+				} else {
+					content = append(content, map[string]any{
+						"name": rel, "size": int64(len(data)), "is_dir": false, "modified": "2026-12-26T10:00:00Z",
+					})
+				}
+			}
+			fsMu.Unlock()
+			for d := range subDirs {
+				content = append(content, map[string]any{"name": d, "size": int64(0), "is_dir": true})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"content": content}})
+		case r.URL.Path == "/api/fs/batch_rename":
+			var req struct {
+				SrcDir        string              `json:"src_dir"`
+				RenameObjects []map[string]string `json:"rename_objects"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			fsMu.Lock()
+			for _, o := range req.RenameObjects {
+				oldP := path.Join(req.SrcDir, o["src_name"])
+				newP := path.Join(req.SrcDir, o["new_name"])
+				if data, ok := files[oldP]; ok {
+					files[newP] = data
+					delete(files, oldP)
+				}
+			}
+			fsMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200})
+		case r.URL.Path == "/api/fs/put":
+			target := r.URL.Query().Get("path")
+			body, _ := io.ReadAll(r.Body)
+			fsMu.Lock()
+			files[path.Clean("/"+target)] = body
+			fsMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200})
+		case r.URL.Path == "/api/fs/get":
+			var req struct {
+				Path string `json:"path"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			p := path.Clean("/" + req.Path)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 200,
+				"data": map[string]any{"raw_url": mockOL.URL + "/raw?p=" + url.QueryEscape(p)},
+			})
+		case r.URL.Path == "/raw":
+			p := path.Clean("/" + r.URL.Query().Get("p"))
+			fsMu.Lock()
+			data, ok := files[p]
+			fsMu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockOL.Close()
+
+	// Mock TMDB API + Mock TMDB Image server
+	var mockTMDB *httptest.Server
+	mockTMDB = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/t/p/"):
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(jpegBytes)
+		case r.URL.Path == "/search/tv":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{{
+					"id": 34307, "name": "无耻之徒", "original_name": "Shameless",
+					"first_air_date": "2011-01-09", "vote_average": 8.2,
+					"overview": "芝加哥南区加拉格一家的荒诞生活。", "poster_path": "/sh_poster.jpg", "backdrop_path": "/sh_bg.jpg",
+				}},
+			})
+		case r.URL.Path == "/tv/34307":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 34307, "name": "无耻之徒", "original_name": "Shameless",
+				"tagline": "生活一团糟", "overview": "芝加哥南区加拉格一家的荒诞生活。",
+				"vote_average": 8.2, "first_air_date": "2011-01-09",
+				"episode_run_time": []int{55}, "number_of_seasons": 11,
+				"poster_path": "/sh_poster.jpg", "backdrop_path": "/sh_bg.jpg",
+				"genres":  []map[string]any{{"name": "剧情"}, {"name": "喜剧"}},
+				"credits": map[string]any{"cast": []map[string]any{{"name": "威廉·H·梅西", "character": "Frank", "profile_path": "/frank.jpg"}}},
+				"images":  map[string]any{"logos": []map[string]any{}},
+			})
+		case r.URL.Path == "/tv/34307/season/1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"episodes": []map[string]any{
+					{"season_number": 1, "episode_number": 1, "name": "试播集", "overview": "加拉格一家登场。", "still_path": "/sh_s1e1.jpg", "air_date": "2011-01-09", "runtime": 58, "vote_average": 8.0},
+					{"season_number": 1, "episode_number": 2, "name": "失踪的弗兰克", "overview": "弗兰克失踪了。", "still_path": "/sh_s1e2.jpg", "air_date": "2011-01-16", "runtime": 55, "vote_average": 8.1},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockTMDB.Close()
+
+	// === DEVICE A: Add folder -> Auto-Rename -> Scrape -> Full Cloud Writeback (.nfo + poster.jpg + fanart.jpg + per-episode -poster.jpg) ===
+	storeA, err := db.Open(filepath.Join(t.TempDir(), "devA.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storeA.Close()
+	srvA := New(storeA, "tokA")
+	hA := srvA.authMiddleware(srvA.mux)
+	keyA := srvA.cinemaKey()
+
+	call := func(h http.Handler, method, target, token string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, target, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	call(hA, http.MethodPost, "/v1/cinema/bootstrap", "tokA", map[string]any{
+		"site_id":      "s1",
+		"openlist_url": mockOL.URL,
+		"scraper_config": map[string]any{
+			"tmdb_api_key":      "test-v3",
+			"tmdb_api_base":     mockTMDB.URL,
+			"tmdb_image_base":   mockTMDB.URL + "/t/p/w500",
+			"default_writeback": true,
+		},
+	})
+
+	// Add new TV scope (auto_rename omitted -> defaults to TRUE for TV!)
+	syncA := call(hA, http.MethodPost, "/v1/cinema/sync-scope", keyA, map[string]any{
+		"site_id":   "s1",
+		"root_path": "/夸克/我的视频/无耻之徒11季全",
+		"kind":      "tv",
+	})
+	if syncA.Code != 200 || !strings.Contains(syncA.Body.String(), `"renamed_count":2`) {
+		t.Fatalf("expected auto-rename of 2 episodes on add-scope, got %d %s", syncA.Code, syncA.Body.String())
+	}
+
+	// Scrape -> writes back tvshow.nfo, poster.jpg, fanart.jpg, and per-episode .nfo + -poster.jpg!
+	scrapeA := call(hA, http.MethodPost, "/v1/cinema/scrape-rich", keyA, map[string]any{"site_id": "s1"})
+	if scrapeA.Code != 200 || !strings.Contains(scrapeA.Body.String(), `"scraped_series":1`) {
+		t.Fatalf("scrapeA failed: %d %s", scrapeA.Code, scrapeA.Body.String())
+	}
+
+	fsMu.Lock()
+	expectedCloudFiles := []string{
+		"/夸克/我的视频/无耻之徒11季全/tvshow.nfo",
+		"/夸克/我的视频/无耻之徒11季全/poster.jpg",
+		"/夸克/我的视频/无耻之徒11季全/fanart.jpg",
+		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01.mp4",
+		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01.nfo",
+		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01-poster.jpg",
+		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E02.mp4",
+		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E02.nfo",
+		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E02-poster.jpg",
+	}
+	for _, ef := range expectedCloudFiles {
+		if len(files[ef]) == 0 {
+			fsMu.Unlock()
+			t.Fatalf("expected cloud writeback/renamed file missing: %s", ef)
+		}
+	}
+	fsMu.Unlock()
+
+	// === DEVICE B: Brand-new empty SQLite DB, NO TMDB key -> syncs SAME cloud folder -> hydrates 100% from cloud NFO! ===
+	storeB, err := db.Open(filepath.Join(t.TempDir(), "devB.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storeB.Close()
+	srvB := New(storeB, "tokB")
+	hB := srvB.authMiddleware(srvB.mux)
+	keyB := srvB.cinemaKey()
+
+	call(hB, http.MethodPost, "/v1/cinema/bootstrap", "tokB", map[string]any{
+		"site_id":      "s1",
+		"openlist_url": mockOL.URL,
+	})
+	syncB := call(hB, http.MethodPost, "/v1/cinema/sync-scope", keyB, map[string]any{
+		"site_id":   "s1",
+		"root_path": "/夸克/我的视频/无耻之徒11季全",
+		"kind":      "tv",
+	})
+	if syncB.Code != 200 || !strings.Contains(syncB.Body.String(), `"renamed_count":0`) {
+		t.Fatalf("expected 0 renames on already-standardized folder on Device B, got %d %s", syncB.Code, syncB.Body.String())
+	}
+	detB := call(hB, http.MethodGet, "/v1/cinema/detail?site_id=s1&series_key=tmdb:tv:34307", keyB, nil)
+	if detB.Code != 200 {
+		t.Fatalf("expected Device B to hydrate tmdb:tv:34307 directly from cloud tvshow.nfo with ZERO TMDB calls, got %d %s", detB.Code, detB.Body.String())
+	}
+	var outB struct {
+		Detail CinemaCard `json:"detail"`
+	}
+	if err := json.NewDecoder(detB.Body).Decode(&outB); err != nil {
+		t.Fatal(err)
+	}
+	if outB.Detail.Title != "无耻之徒" || outB.Detail.SidecarPoster != "/夸克/我的视频/无耻之徒11季全/poster.jpg" || len(outB.Detail.Seasons) != 1 || outB.Detail.Seasons[0].Episodes[0].Title != "试播集" || outB.Detail.Seasons[0].Episodes[0].SidecarImgPath != "/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01-poster.jpg" {
+		t.Fatalf("Device B cloud hydration mismatch: %+v", outB.Detail)
 	}
 }

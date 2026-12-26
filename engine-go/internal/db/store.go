@@ -678,6 +678,101 @@ func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) err
 	return tx.Commit()
 }
 
+// MigrateRenamedPath atomically moves an indexed file (and preserves its enrichment, watch progress,
+// watched state, and favorites) from oldPath -> newPath after an OpenList cloud rename so ZERO
+// ghost old paths remain in SQLite.
+func (s *Store) MigrateRenamedPath(ctx context.Context, siteID, oldPath, newPath, newName string) error {
+	oldNorm := NormalizePath(oldPath)
+	newNorm := NormalizePath(newPath)
+	if strings.TrimSpace(siteID) == "" || oldNorm == newNorm {
+		return nil
+	}
+	newDir := NormalizePath(path.Dir(newNorm))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, _ = tx.ExecContext(ctx, `DELETE FROM dir_index_entries WHERE site_id = ? AND remote_path = ?`, siteID, newNorm)
+	res, err := tx.ExecContext(ctx, `
+		UPDATE dir_index_entries SET dir_path = ?, remote_path = ?, name = ?
+		WHERE site_id = ? AND remote_path = ?`,
+		newDir, newNorm, newName, siteID, oldNorm)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		sid := ComputeStableFileID(newNorm, 0, "")
+		_, _ = tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO dir_index_entries
+			(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
+			VALUES (?, ?, ?, ?, 0, 0, 0, 0, '', '', 2, '', 1, ?)`,
+			siteID, newDir, newNorm, newName, sid)
+	}
+
+	// Preserve user metadata across standardized renames
+	_, _ = tx.ExecContext(ctx, `DELETE FROM media_enrichment WHERE site_id = ? AND remote_path = ?`, siteID, newNorm)
+	_, _ = tx.ExecContext(ctx, `UPDATE media_enrichment SET remote_path = ? WHERE site_id = ? AND remote_path = ?`, newNorm, siteID, oldNorm)
+	_, _ = tx.ExecContext(ctx, `DELETE FROM playback_progress WHERE site_id = ? AND remote_path = ?`, siteID, newNorm)
+	_, _ = tx.ExecContext(ctx, `UPDATE playback_progress SET remote_path = ? WHERE site_id = ? AND remote_path = ?`, newNorm, siteID, oldNorm)
+	_, _ = tx.ExecContext(ctx, `DELETE FROM cinema_watched WHERE site_id = ? AND remote_path = ?`, siteID, newNorm)
+	_, _ = tx.ExecContext(ctx, `UPDATE cinema_watched SET remote_path = ? WHERE site_id = ? AND remote_path = ?`, newNorm, siteID, oldNorm)
+	_, _ = tx.ExecContext(ctx, `DELETE FROM favorites WHERE site_id = ? AND remote_path = ?`, siteID, newNorm)
+	_, _ = tx.ExecContext(ctx, `UPDATE favorites SET remote_path = ? WHERE site_id = ? AND remote_path = ?`, newNorm, siteID, oldNorm)
+
+	return tx.Commit()
+}
+
+// ReplaceDirIndexedFiles refreshes a single scanned directory cleanly, removing deleted/renamed ghost rows
+// while keeping files in child subdirectories untouched.
+func (s *Store) ReplaceDirIndexedFiles(ctx context.Context, siteID, dirPath string, files []IndexedFile) error {
+	normDir := NormalizePath(dirPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM dir_index_entries WHERE site_id = ? AND dir_path = ? AND is_dir = 0`, siteID, normDir); err != nil {
+		return err
+	}
+	if len(files) > 0 {
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT OR REPLACE INTO dir_index_entries
+			(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, f := range files {
+			isDir, canWrite := 0, 0
+			if f.IsDir {
+				isDir = 1
+			}
+			if f.CanWrite {
+				canWrite = 1
+			}
+			sid := f.StableID
+			if sid == "" {
+				sid = ComputeStableFileID(f.RemotePath, f.Size, fmt.Sprintf("%.0f", f.Modified))
+			}
+			if _, err := stmt.ExecContext(ctx,
+				f.SiteID, normDir, NormalizePath(f.RemotePath), f.Name,
+				isDir, f.Size, f.Modified, f.Modified, f.Sign, f.Thumb, f.FileType, f.Provider, canWrite, sid,
+			); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 // QueryIndexedPaged executes full keyset cursor pagination + exact TotalCount — ZERO silent truncation!
 func (s *Store) QueryIndexedPaged(ctx context.Context, siteID, prefix string, exts []string, afterPath string, limit int) (PagedFiles, error) {
 	s.mu.RLock()

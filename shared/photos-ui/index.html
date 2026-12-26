@@ -1068,6 +1068,7 @@
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <button data-action="lb-retry-orig" id="lbOrigStatus" class="lb-btn hidden" style="font-size:11px;padding:0 10px;opacity:0.9;">原图加载中…</button>
         <button data-action="lb-play-video" id="lbPlayVidBtn" class="lb-btn hidden" style="background:#4c9aff;border-color:transparent;">▶ 播放视频</button>
         <button data-action="lb-zoom-out" class="lb-btn" title="缩小">−</button>
         <button data-action="lb-zoom-reset" id="lbZoomLabel" class="lb-btn" title="重置居中">100%</button>
@@ -1169,6 +1170,9 @@
     items: [],
     folders: [],
     memories: [],
+    allGroups: [],
+    windowStartGroup: 0,
+    windowEndGroup: 0,
     renderLimit: 320,
     selectMode: false,
     selected: new Set(),
@@ -1226,11 +1230,12 @@
     return resp.json();
   }
 
-  function thumbUrlFor(item, w = 380) {
+  // Unified 380px width across Grid, Memories, Folders, Lightbox instant preview & Filmstrip -> ZERO redundant cache misses!
+  function thumbUrlFor(item) {
     const p = encodeURIComponent(item.remote_path);
     const s = encodeURIComponent(SITE_ID);
     const m = encodeURIComponent(String(item.modified || 0) + '_' + String(item.size || 0));
-    return `/v1/photos/thumb?site_id=${s}&path=${p}&m=${m}&w=${w}&k=${encodeURIComponent(API_KEY)}`;
+    return `/v1/photos/thumb?site_id=${s}&path=${p}&m=${m}&w=380&k=${encodeURIComponent(API_KEY)}`;
   }
 
   function fullUrlFor(item) {
@@ -1265,42 +1270,185 @@
     }, 2400);
   }
 
-  // Lazy Thumbnail Loader via IntersectionObserver (Viewport-Driven, Auto-Retry Once, Zero Thrash!)
-  const thumbObserver = new IntersectionObserver((entries) => {
-    for (const ent of entries) {
-      if (!ent.isIntersecting) continue;
-      const img = ent.target;
-      thumbObserver.unobserve(img);
-      const src = img.dataset.src;
-      if (src && !img.getAttribute('src')) {
-        img.src = src;
+  // Immich-Grade Viewport-Priority Abortable Thumbnail Scheduler:
+  // - Uses AbortController so scrolling/jumping randomly IMMEDIATELY cancels off-screen HTTP requests (freeing both browser sockets & Go upstream slots!)
+  // - Schedules closest-to-viewport-center / newest-entered images first (LIFO)
+  // - Maintains 500-entry LRU ObjectURL memory cache for 0ms instant back-scroll & Lightbox handoff
+  // - Automatically pauses & aborts background grid loads while Lightbox is open so /v1/photos/full gets 100% bandwidth!
+  const ThumbScheduler = (() => {
+    const MAX_CONCURRENT = 5;
+    const MAX_BLOB_CACHE = 500;
+    const blobCache = new Map();        // url -> objectUrl
+    const pendingSet = new Set();       // img elements waiting for a slot
+    const inflightMap = new Map();      // img -> AbortController
+    let paused = false;
+
+    function touchCache(url, objUrl) {
+      if (blobCache.has(url)) blobCache.delete(url);
+      blobCache.set(url, objUrl);
+      while (blobCache.size > MAX_BLOB_CACHE) {
+        const oldestKey = blobCache.keys().next().value;
+        const oldestVal = blobCache.get(oldestKey);
+        blobCache.delete(oldestKey);
+        try { URL.revokeObjectURL(oldestVal); } catch (_) {}
       }
     }
-  }, { root: scrollStage, rootMargin: '520px 0px' });
+
+    function markLoaded(img) {
+      img.dataset.loaded = '1';
+      img.classList.add('ready');
+      const tile = img.closest('.photo-tile');
+      if (tile) tile.classList.add('loaded');
+      const id = img.dataset.itemId;
+      if (id && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const it = itemById.get(id);
+        if (it) it.aspect = Math.max(0.45, Math.min(2.4, img.naturalWidth / img.naturalHeight));
+      }
+    }
+
+    function pickBestNext() {
+      const vpRect = scrollStage.getBoundingClientRect();
+      const vpCenter = vpRect.top + vpRect.height * 0.45;
+      let bestImg = null;
+      let bestScore = Infinity;
+      for (const img of pendingSet) {
+        if (!img.isConnected || img.dataset.loaded === '1') {
+          pendingSet.delete(img);
+          continue;
+        }
+        const r = img.getBoundingClientRect();
+        const dist = Math.abs((r.top + r.height * 0.5) - vpCenter);
+        if (dist < bestScore) {
+          bestScore = dist;
+          bestImg = img;
+        }
+      }
+      return bestImg;
+    }
+
+    function pump() {
+      if (paused) return;
+      while (inflightMap.size < MAX_CONCURRENT && pendingSet.size > 0) {
+        const img = pickBestNext();
+        if (!img) break;
+        pendingSet.delete(img);
+        const url = img.dataset.src;
+        if (!url) continue;
+        const cached = blobCache.get(url);
+        if (cached) {
+          touchCache(url, cached);
+          img.onload = () => markLoaded(img);
+          img.src = cached;
+          if (img.complete && img.naturalWidth > 0) markLoaded(img);
+          continue;
+        }
+        const ctrl = new AbortController();
+        inflightMap.set(img, ctrl);
+        fetch(url, { signal: ctrl.signal })
+          .then(resp => {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            return resp.blob();
+          })
+          .then(blob => {
+            inflightMap.delete(img);
+            const objUrl = URL.createObjectURL(blob);
+            touchCache(url, objUrl);
+            if (img.isConnected) {
+              img.onload = () => markLoaded(img);
+              img.src = objUrl;
+              if (img.complete && img.naturalWidth > 0) markLoaded(img);
+            }
+          })
+          .catch(err => {
+            inflightMap.delete(img);
+            if (err && err.name === 'AbortError') return;
+            if (img.isConnected && !img.dataset.retried) {
+              img.dataset.retried = '1';
+              setTimeout(() => {
+                if (img.isConnected && img.dataset.loaded !== '1' && img.dataset.visible === '1') {
+                  pendingSet.add(img);
+                  pump();
+                }
+              }, 800);
+            }
+          })
+          .finally(() => {
+            pump();
+          });
+      }
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      for (const ent of entries) {
+        const img = ent.target;
+        if (ent.isIntersecting) {
+          img.dataset.visible = '1';
+          if (img.dataset.loaded === '1') {
+            observer.unobserve(img);
+            continue;
+          }
+          const url = img.dataset.src;
+          if (!url) continue;
+          const cached = blobCache.get(url);
+          if (cached) {
+            touchCache(url, cached);
+            img.onload = () => markLoaded(img);
+            img.src = cached;
+            if (img.complete && img.naturalWidth > 0) markLoaded(img);
+            observer.unobserve(img);
+            continue;
+          }
+          if (!inflightMap.has(img)) pendingSet.add(img);
+        } else {
+          img.dataset.visible = '0';
+          pendingSet.delete(img);
+          const ctrl = inflightMap.get(img);
+          if (ctrl) {
+            inflightMap.delete(img);
+            try { ctrl.abort(); } catch (_) {}
+          }
+        }
+      }
+      pump();
+    }, { root: scrollStage, rootMargin: '220px 0px' });
+
+    return {
+      observeRoot(rootEl) {
+        rootEl.querySelectorAll('img[data-src]').forEach(img => {
+          if (img.dataset.observed === '1') return;
+          img.dataset.observed = '1';
+          observer.observe(img);
+        });
+      },
+      resetAll() {
+        pendingSet.clear();
+        for (const ctrl of inflightMap.values()) {
+          try { ctrl.abort(); } catch (_) {}
+        }
+        inflightMap.clear();
+      },
+      pauseForLightbox() {
+        paused = true;
+        for (const [img, ctrl] of Array.from(inflightMap.entries())) {
+          inflightMap.delete(img);
+          try { ctrl.abort(); } catch (_) {}
+          if (img.isConnected && img.dataset.visible === '1' && img.dataset.loaded !== '1') {
+            pendingSet.add(img);
+          }
+        }
+      },
+      resumeFromLightbox() {
+        paused = false;
+        pump();
+      },
+      getCached(url) {
+        return blobCache.get(url) || '';
+      }
+    };
+  })();
 
   function attachThumbHandlers(rootEl) {
-    rootEl.querySelectorAll('img[data-src]').forEach(img => {
-      img.onload = () => {
-        img.classList.add('ready');
-        const tile = img.closest('.photo-tile');
-        if (tile) tile.classList.add('loaded');
-        // Record measured aspect ratio for smooth future layouts without breaking active tiles
-        const id = img.dataset.itemId;
-        if (id && img.naturalWidth > 0 && img.naturalHeight > 0) {
-          const it = itemById.get(id);
-          if (it) it.aspect = Math.max(0.45, Math.min(2.4, img.naturalWidth / img.naturalHeight));
-        }
-      };
-      img.onerror = () => {
-        if (!img.dataset.retried) {
-          img.dataset.retried = '1';
-          setTimeout(() => {
-            if (img.isConnected) img.src = img.dataset.src + '&r=1';
-          }, 700);
-        }
-      };
-      thumbObserver.observe(img);
-    });
+    ThumbScheduler.observeRoot(rootEl);
   }
 
   const itemById = new Map();
@@ -1320,6 +1468,8 @@
       state.items = data.items || [];
       state.folders = data.folders || [];
       state.memories = data.memories || [];
+      state.windowStartGroup = 0;
+      state.windowEndGroup = 0;
       state.renderLimit = 320;
 
       itemById.clear();
@@ -1415,7 +1565,7 @@
       const cov = itemByPath.get(m.cover_path) || { remote_path: m.cover_path, modified: 0, size: 0 };
       return `
         <button data-action="open-memory" data-midx="${idx}" class="memory-card">
-          <img data-src="${thumbUrlFor(cov, 380)}" alt="${escHtml(m.title)}" class="tile-img" />
+          <img data-src="${thumbUrlFor(cov)}" alt="${escHtml(m.title)}" class="tile-img" />
           <div class="memory-grad"></div>
           <div class="memory-meta">
             <div class="memory-title">${escHtml(m.title)}</div>
@@ -1438,14 +1588,45 @@
       <div class="photo-tile ${sel ? 'selected' : ''}" data-action="open-photo" data-id="${escHtml(it.id)}"
            style="width:${t.w}px;height:${t.h}px;">
         <div class="tile-placeholder">${it.is_video ? '🎬' : '🖼️'}</div>
-        <img data-src="${thumbUrlFor(it, 380)}" data-item-id="${escHtml(it.id)}" alt="${escHtml(it.name)}" class="tile-img" decoding="async" />
+        <img data-src="${thumbUrlFor(it)}" data-item-id="${escHtml(it.id)}" alt="${escHtml(it.name)}" class="tile-img" decoding="async" />
         <button data-action="toggle-select" data-id="${escHtml(it.id)}" class="tile-check tile-chrome" title="选择">${sel ? '✓' : ''}</button>
         <button data-action="toggle-fav" data-id="${escHtml(it.id)}" class="tile-fav ${it.is_favorite ? 'is-fav' : 'tile-chrome'}" title="收藏">${it.is_favorite ? '♥' : '♡'}</button>
         ${badge}
       </div>`;
   }
 
-  function renderTimeline() {
+  function renderGroupSectionHtml(grp, stageWidth) {
+    const rows = computeJustifiedRows(grp.items, stageWidth, state.rowHeight, 5);
+    const allSel = grp.items.every(i => state.selected.has(i.id));
+    return `
+      <section class="date-section" data-sec-key="${escHtml(grp.key)}" data-sec-label="${escHtml(grp.label)}" data-sec-year="${escHtml(grp.year)}">
+        <div class="date-header">
+          <h3>${escHtml(grp.label)}</h3>
+          <div class="date-meta">
+            <span>${grp.items.length} 项</span>
+            <button data-action="select-group" data-gkey="${escHtml(grp.key)}" class="glass-btn" style="padding:3px 9px;font-size:11px;">${allSel ? '取消' : '选择本组'}</button>
+          </div>
+        </div>
+        ${rows.map(r => `<div class="justified-row">${r.tiles.map(renderTileHtml).join('')}</div>`).join('')}
+      </section>`;
+  }
+
+  function currentStageWidth() {
+    return Math.max(240, scrollStage.clientWidth - (window.matchMedia('(pointer: coarse)').matches ? 52 : 46));
+  }
+
+  function pickEndGroup(startIdx, itemBudget) {
+    let idx = startIdx;
+    let count = 0;
+    while (idx < state.allGroups.length && (count < itemBudget || idx === startIdx)) {
+      count += state.allGroups[idx].items.length;
+      idx++;
+    }
+    return idx;
+  }
+
+  function renderTimeline(jumpStartGroup) {
+    ThumbScheduler.resetAll();
     if (state.scopes.length === 0) {
       timelineRail.classList.add('hidden');
       galleryContent.innerHTML = `
@@ -1470,35 +1651,70 @@
     }
 
     timelineRail.classList.remove('hidden');
-    const slice = state.items.slice(0, state.renderLimit);
-    const groups = groupItems(slice);
-    const stageWidth = Math.max(240, scrollStage.clientWidth - (window.matchMedia('(pointer: coarse)').matches ? 52 : 46));
+    state.allGroups = groupItems(state.items);
+    const startIdx = typeof jumpStartGroup === 'number'
+      ? Math.max(0, Math.min(state.allGroups.length - 1, jumpStartGroup))
+      : Math.max(0, Math.min(state.allGroups.length - 1, state.windowStartGroup || 0));
+    state.windowStartGroup = startIdx;
+    state.windowEndGroup = pickEndGroup(startIdx, 260);
+    const stageWidth = currentStageWidth();
 
-    let html = groups.map(grp => {
-      const rows = computeJustifiedRows(grp.items, stageWidth, state.rowHeight, 5);
-      const allSel = grp.items.every(i => state.selected.has(i.id));
-      return `
-        <section class="date-section" data-sec-key="${escHtml(grp.key)}" data-sec-label="${escHtml(grp.label)}" data-sec-year="${escHtml(grp.year)}">
-          <div class="date-header">
-            <h3>${escHtml(grp.label)}</h3>
-            <div class="date-meta">
-              <span>${grp.items.length} 项</span>
-              <button data-action="select-group" data-gkey="${escHtml(grp.key)}" class="glass-btn" style="padding:3px 9px;font-size:11px;">${allSel ? '取消' : '选择本组'}</button>
-            </div>
-          </div>
-          ${rows.map(r => `<div class="justified-row">${r.tiles.map(renderTileHtml).join('')}</div>`).join('')}
-        </section>`;
-    }).join('');
-
-    if (state.items.length > state.renderLimit) {
+    let html = '';
+    if (startIdx > 0) {
+      const skippedCount = state.allGroups.slice(0, startIdx).reduce((acc, g) => acc + g.items.length, 0);
       html += `
-        <div style="text-align:center;padding:18px 0;">
-          <button data-action="load-more" class="glass-btn">继续加载更多（剩余 ${state.items.length - state.renderLimit} 项）</button>
+        <div id="jumpTopBanner" style="display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 0 14px;">
+          <button data-action="jump-top" class="glass-btn accent">⬆ 回到最新（跳过 ${skippedCount} 项）</button>
+          <button data-action="load-prev-window" class="glass-btn">↑ 加载上方分组</button>
+        </div>`;
+    }
+
+    html += `<div id="timelineSectionsWrap">`;
+    for (let i = startIdx; i < state.windowEndGroup; i++) {
+      html += renderGroupSectionHtml(state.allGroups[i], stageWidth);
+    }
+    html += `</div>`;
+
+    if (state.windowEndGroup < state.allGroups.length) {
+      const remCount = state.allGroups.slice(state.windowEndGroup).reduce((acc, g) => acc + g.items.length, 0);
+      html += `
+        <div id="loadMoreWrap" style="text-align:center;padding:18px 0;">
+          <button data-action="load-more" class="glass-btn">继续加载更多（剩余 ${remCount} 项）</button>
         </div>`;
     }
 
     galleryContent.innerHTML = html;
     attachThumbHandlers(galleryContent);
+    requestAnimationFrame(rebuildRailAnchors);
+  }
+
+  // Append-only scroll loader: NEVER replaces innerHTML so clicks during scrolling NEVER get swallowed!
+  function appendMoreGroups(itemBudget = 240) {
+    if (state.windowEndGroup >= state.allGroups.length) return;
+    const wrap = $('timelineSectionsWrap');
+    if (!wrap) return;
+    const prevEnd = state.windowEndGroup;
+    const nextEnd = pickEndGroup(prevEnd, itemBudget);
+    if (nextEnd <= prevEnd) return;
+    state.windowEndGroup = nextEnd;
+
+    const stageWidth = currentStageWidth();
+    let chunk = '';
+    for (let i = prevEnd; i < nextEnd; i++) {
+      chunk += renderGroupSectionHtml(state.allGroups[i], stageWidth);
+    }
+    wrap.insertAdjacentHTML('beforeend', chunk);
+    attachThumbHandlers(wrap);
+
+    const moreWrap = $('loadMoreWrap');
+    if (moreWrap) {
+      if (state.windowEndGroup >= state.allGroups.length) {
+        moreWrap.remove();
+      } else {
+        const remCount = state.allGroups.slice(state.windowEndGroup).reduce((acc, g) => acc + g.items.length, 0);
+        moreWrap.innerHTML = `<button data-action="load-more" class="glass-btn">继续加载更多（剩余 ${remCount} 项）</button>`;
+      }
+    }
     requestAnimationFrame(rebuildRailAnchors);
   }
 
@@ -1515,7 +1731,7 @@
           const single = covers.length <= 1;
           const imgs = covers.map(p => {
             const it = itemByPath.get(p) || { remote_path: p, modified: 0, size: 0 };
-            return `<img data-src="${thumbUrlFor(it, 260)}" class="tile-img" decoding="async" />`;
+            return `<img data-src="${thumbUrlFor(it)}" class="tile-img" decoding="async" />`;
           }).join('');
           return `
             <button data-action="drill-folder" data-folder="${escHtml(f.path)}" class="folder-card glass-panel">
@@ -1566,9 +1782,11 @@
     if (selN > 0) $('selectionCount').textContent = `已选 ${selN} 项`;
   }
 
-  // Single Magnetic Right-Edge Timeline Scrubber Rail
+  // Single Magnetic Right-Edge Timeline Scrubber Rail (Covers 100% of Library Dates for Instant Random Jumps!)
   let railDragging = false;
   let pillHideTimer = null;
+  let pendingScrubGroup = -1;
+  let scrubCommitTimer = null;
 
   function rebuildRailAnchors() {
     const secs = Array.from(galleryContent.querySelectorAll('section[data-sec-key]'));
@@ -1578,16 +1796,22 @@
       year: el.dataset.secYear,
       top: el.offsetTop
     }));
-    const yrs = Array.from(new Set(sectionAnchors.map(a => a.year).filter(Boolean)));
+    // Show real year ticks across ALL groups in the entire photo library (not just the first 320 items!)
+    const yrs = Array.from(new Set(state.allGroups.map(g => g.year).filter(Boolean)));
     railTicks.innerHTML = yrs.slice(0, 8).map(y => `<span class="rail-tick">${escHtml(y)}</span>`).join('');
     syncRailFromScroll(false);
   }
 
   function syncRailFromScroll(showPill) {
+    const totalGroups = Math.max(1, state.allGroups.length);
     const maxScroll = Math.max(1, scrollStage.scrollHeight - scrollStage.clientHeight);
-    const ratio = Math.max(0, Math.min(1, scrollStage.scrollTop / maxScroll));
+    const localRatio = Math.max(0, Math.min(1, scrollStage.scrollTop / maxScroll));
+    const span = Math.max(1, (state.windowEndGroup - state.windowStartGroup));
+    const globalGroupPos = state.windowStartGroup + localRatio * span;
+    const globalRatio = Math.max(0, Math.min(1, globalGroupPos / totalGroups));
+
     const railH = Math.max(50, timelineRail.clientHeight - 52);
-    const topPx = 10 + ratio * railH;
+    const topPx = 10 + globalRatio * railH;
     railHandle.style.top = topPx + 'px';
 
     let cur = sectionAnchors[0];
@@ -1608,45 +1832,91 @@
     }
   }
 
-  function scrubToY(clientY) {
+  function scrubToY(clientY, commitImmediately) {
     const rect = timelineRail.getBoundingClientRect();
     const usable = Math.max(1, rect.height - 52);
     const ratio = Math.max(0, Math.min(1, (clientY - rect.top - 26) / usable));
-    if (ratio > 0.88 && state.renderLimit < state.items.length) {
-      state.renderLimit = Math.min(state.items.length, state.renderLimit + 400);
-      renderTimeline();
+    const topPx = 10 + ratio * usable;
+    railHandle.style.top = topPx + 'px';
+
+    const totalGroups = state.allGroups.length;
+    if (totalGroups === 0) return;
+    const targetIdx = Math.max(0, Math.min(totalGroups - 1, Math.floor(ratio * totalGroups)));
+    const targetGroup = state.allGroups[targetIdx];
+
+    // Live floating date pill updates at 60fps across all 20,000+ photos
+    floatingDatePill.textContent = targetGroup.label;
+    floatingDatePill.style.top = Math.round(rect.top + topPx + 4) + 'px';
+    floatingDatePill.style.opacity = '1';
+    pendingScrubGroup = targetIdx;
+
+    // If target group is already rendered in DOM, scroll smoothly right to it!
+    if (targetIdx >= state.windowStartGroup && targetIdx < state.windowEndGroup) {
+      const anchor = sectionAnchors[targetIdx - state.windowStartGroup];
+      if (anchor) {
+        scrollStage.scrollTop = Math.max(0, anchor.top - 8);
+        return;
+      }
     }
-    const maxScroll = Math.max(1, scrollStage.scrollHeight - scrollStage.clientHeight);
-    scrollStage.scrollTop = ratio * maxScroll;
-    syncRailFromScroll(true);
+
+    // Outside current DOM window: debounce jump while scrubbing, commit immediately on release!
+    clearTimeout(scrubCommitTimer);
+    const doJump = () => {
+      if (pendingScrubGroup < 0) return;
+      const gIdx = pendingScrubGroup;
+      pendingScrubGroup = -1;
+      renderTimeline(gIdx);
+      scrollStage.scrollTop = 0;
+    };
+    if (commitImmediately) doJump();
+    else scrubCommitTimer = setTimeout(doJump, 120);
   }
 
   scrollStage.addEventListener('scroll', () => {
     if (!railDragging) syncRailFromScroll(true);
-    if (state.renderLimit < state.items.length && (scrollStage.scrollTop + scrollStage.clientHeight) > (scrollStage.scrollHeight - 700)) {
-      state.renderLimit = Math.min(state.items.length, state.renderLimit + 300);
-      renderTimeline();
+    if (state.windowEndGroup < state.allGroups.length && (scrollStage.scrollTop + scrollStage.clientHeight) > (scrollStage.scrollHeight - 750)) {
+      appendMoreGroups(240);
     }
   }, { passive: true });
 
   timelineRail.addEventListener('pointerdown', e => {
     railDragging = true;
-    timelineRail.setPointerCapture(e.pointerId);
+    try { timelineRail.setPointerCapture(e.pointerId); } catch (_) {}
     clearTimeout(pillHideTimer);
-    scrubToY(e.clientY);
+    scrubToY(e.clientY, false);
   });
-  timelineRail.addEventListener('pointermove', e => { if (railDragging) scrubToY(e.clientY); });
-  function endRail() {
+  timelineRail.addEventListener('pointermove', e => { if (railDragging) scrubToY(e.clientY, false); });
+  function endRail(e) {
     if (!railDragging) return;
     railDragging = false;
+    if (pendingScrubGroup >= 0) {
+      clearTimeout(scrubCommitTimer);
+      const gIdx = pendingScrubGroup;
+      pendingScrubGroup = -1;
+      if (gIdx < state.windowStartGroup || gIdx >= state.windowEndGroup) {
+        renderTimeline(gIdx);
+        scrollStage.scrollTop = 0;
+      }
+    }
     pillHideTimer = setTimeout(() => { floatingDatePill.style.opacity = '0'; }, 850);
   }
   timelineRail.addEventListener('pointerup', endRail);
   timelineRail.addEventListener('pointercancel', endRail);
 
   // Full-Screen Dead-Center Lightbox (Pinch-to-Zoom + Swipe + Trackpad + Mouse + EXIF)
+  let lbOrigAbort = null;
+  let lbOrigObjectUrl = '';
+
+  function revokeLbObjectUrl() {
+    if (lbOrigObjectUrl) {
+      try { URL.revokeObjectURL(lbOrigObjectUrl); } catch (_) {}
+      lbOrigObjectUrl = '';
+    }
+  }
+
   function openLightbox(items, idx) {
     if (!items || !items.length) return;
+    ThumbScheduler.pauseForLightbox();
     state.lb.open = true;
     state.lb.items = items;
     state.lb.index = Math.max(0, Math.min(items.length - 1, idx));
@@ -1658,8 +1928,11 @@
   }
 
   function closeLightbox() {
+    if (lbOrigAbort) { try { lbOrigAbort.abort(); } catch (_) {} lbOrigAbort = null; }
+    revokeLbObjectUrl();
     state.lb.open = false;
     $('lightboxModal').classList.add('hidden');
+    ThumbScheduler.resumeFromLightbox();
   }
 
   function applyLbTransform() {
@@ -1672,7 +1945,72 @@
     $('lbZoomLabel').textContent = Math.round(state.lb.zoom * 100) + '%';
   }
 
+  function loadLightboxOriginal(it, attempt = 0) {
+    if (lbOrigAbort) { try { lbOrigAbort.abort(); } catch (_) {} }
+    lbOrigAbort = new AbortController();
+    const signal = lbOrigAbort.signal;
+    const statusBtn = $('lbOrigStatus');
+    const url = fullUrlFor(it) + (attempt > 0 ? '&r=' + attempt : '');
+
+    statusBtn.classList.remove('hidden');
+    statusBtn.textContent = attempt > 0 ? '正在重试原图…' : '原图加载中…';
+    statusBtn.style.color = '#93c5fd';
+
+    fetch(url, { signal })
+      .then(resp => {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        return resp.blob();
+      })
+      .then(blob => {
+        if (signal.aborted || !state.lb.open || state.lb.items[state.lb.index]?.id !== it.id) return;
+        const objUrl = URL.createObjectURL(blob);
+        const testImg = new Image();
+        testImg.onload = () => {
+          if (signal.aborted || !state.lb.open || state.lb.items[state.lb.index]?.id !== it.id) {
+            try { URL.revokeObjectURL(objUrl); } catch (_) {}
+            return;
+          }
+          revokeLbObjectUrl();
+          lbOrigObjectUrl = objUrl;
+          const cur = $('lbImg');
+          if (cur) cur.src = objUrl;
+          statusBtn.textContent = '原图 ✓';
+          statusBtn.style.color = '#34d399';
+        };
+        testImg.onerror = () => {
+          try { URL.revokeObjectURL(objUrl); } catch (_) {}
+          if (attempt < 1) {
+            setTimeout(() => {
+              if (!signal.aborted && state.lb.open && state.lb.items[state.lb.index]?.id === it.id) {
+                loadLightboxOriginal(it, attempt + 1);
+              }
+            }, 600);
+          } else {
+            statusBtn.textContent = '原图解码失败 · 点重试';
+            statusBtn.style.color = '#fbbf24';
+          }
+        };
+        testImg.src = objUrl;
+      })
+      .catch(err => {
+        if (err && err.name === 'AbortError') return;
+        if (!state.lb.open || state.lb.items[state.lb.index]?.id !== it.id) return;
+        if (attempt < 1) {
+          setTimeout(() => {
+            if (state.lb.open && state.lb.items[state.lb.index]?.id === it.id) {
+              loadLightboxOriginal(it, attempt + 1);
+            }
+          }, 700);
+        } else {
+          statusBtn.textContent = '原图读取失败 · 点重试';
+          statusBtn.style.color = '#fb7185';
+        }
+      });
+  }
+
   function renderLightbox() {
+    if (lbOrigAbort) { try { lbOrigAbort.abort(); } catch (_) {} lbOrigAbort = null; }
+    revokeLbObjectUrl();
     const it = state.lb.items[state.lb.index];
     if (!it) return;
     $('lbCounter').textContent = `${state.lb.index + 1} / ${state.lb.items.length}`;
@@ -1684,34 +2022,34 @@
     $('lbPlayVidBtn').textContent = it.is_video ? '▶ 播放视频' : '◎ 播放实况';
 
     const wrap = $('lbMediaWrap');
-    const previewSrc = it.is_video ? thumbUrlFor(it, 640) : fullUrlFor(it);
-    const fallbackThumb = thumbUrlFor(it, 640);
+    const thumbKey = thumbUrlFor(it);
+    const instantSrc = ThumbScheduler.getCached(thumbKey) || thumbKey;
     const centerPlay = it.is_video
       ? `<button data-action="lb-play-video" class="lb-center-play">▶ 播放原画视频</button>`
       : it.is_live
         ? `<button data-action="lb-play-video" class="lb-center-play" style="bottom:18px;padding:9px 18px;font-size:13px;">◎ 播放实况动态</button>`
         : '';
-    wrap.innerHTML = `<img id="lbImg" src="${fallbackThumb}" alt="${escHtml(it.name)}" />${centerPlay}`;
-    if (!it.is_video) {
-      const hi = new Image();
-      hi.onload = () => {
-        const cur = $('lbImg');
-        if (cur && state.lb.open && state.lb.items[state.lb.index]?.id === it.id) cur.src = previewSrc;
-      };
-      hi.src = previewSrc;
+    wrap.innerHTML = `<img id="lbImg" src="${instantSrc}" alt="${escHtml(it.name)}" />${centerPlay}`;
+
+    if (it.is_video) {
+      $('lbOrigStatus').classList.add('hidden');
+    } else {
+      loadLightboxOriginal(it, 0);
     }
     applyLbTransform();
 
     $('lbInspector').classList.toggle('hidden', !state.lb.exifOpen);
     if (state.lb.exifOpen) loadExifInspector(it);
 
-    // Compact surrounding filmstrip (21 items around active for O(1) rendering on 10k+ libraries!)
-    const start = Math.max(0, state.lb.index - 10);
-    const end = Math.min(state.lb.items.length, start + 21);
+    // Compact surrounding filmstrip (15 items, reusing cached 380px ObjectURLs so ZERO extra network requests!)
+    const start = Math.max(0, state.lb.index - 7);
+    const end = Math.min(state.lb.items.length, start + 15);
     let strip = '';
     for (let i = start; i < end; i++) {
       const item = state.lb.items[i];
-      strip += `<button data-action="lb-jump" data-idx="${i}" class="film-thumb ${i === state.lb.index ? 'active' : ''}"><img src="${thumbUrlFor(item, 140)}" /></button>`;
+      const u = thumbUrlFor(item);
+      const cached = ThumbScheduler.getCached(u);
+      strip += `<button data-action="lb-jump" data-idx="${i}" class="film-thumb ${i === state.lb.index ? 'active' : ''}"><img src="${cached || u}" loading="lazy" /></button>`;
     }
     $('lbFilmstrip').innerHTML = strip;
   }
@@ -1943,10 +2281,12 @@
     if (action === 'switch-view') {
       state.view = btn.dataset.view;
       state.drillFolder = null;
+      state.windowStartGroup = 0;
       scrollStage.scrollTop = 0;
       await loadFeed();
     } else if (action === 'set-gran') {
       state.granularity = btn.dataset.gran;
+      state.windowStartGroup = 0;
       scrollStage.scrollTop = 0;
       renderAll();
     } else if (action === 'toggle-theme') {
@@ -2007,8 +2347,18 @@
       $('clearSearchBtn').classList.add('hidden');
       await loadFeed();
     } else if (action === 'load-more') {
-      state.renderLimit = Math.min(state.items.length, state.renderLimit + 400);
-      renderTimeline();
+      appendMoreGroups(360);
+    } else if (action === 'jump-top') {
+      state.windowStartGroup = 0;
+      renderTimeline(0);
+      scrollStage.scrollTop = 0;
+    } else if (action === 'load-prev-window') {
+      const prevStart = Math.max(0, state.windowStartGroup - 12);
+      renderTimeline(prevStart);
+      scrollStage.scrollTop = 0;
+    } else if (action === 'lb-retry-orig') {
+      const it = state.lb.items[state.lb.index];
+      if (it && !it.is_video) loadLightboxOriginal(it, 1);
     } else if (action === 'toggle-select-mode') {
       state.selectMode = !state.selectMode;
       if (!state.selectMode) {
@@ -2033,7 +2383,7 @@
       syncSelectionBarOnly();
     } else if (action === 'select-group') {
       const key = btn.dataset.gkey;
-      const grp = groupItems(state.items.slice(0, state.renderLimit)).find(g => g.key === key);
+      const grp = state.allGroups.find(g => g.key === key);
       if (grp) {
         const allSel = grp.items.every(i => state.selected.has(i.id));
         grp.items.forEach(i => allSel ? state.selected.delete(i.id) : state.selected.add(i.id));

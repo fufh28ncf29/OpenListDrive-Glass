@@ -43,10 +43,23 @@ var (
 	photosDirectHTTP = &http.Client{
 		Timeout: 25 * time.Second,
 		Transport: &http.Transport{
-			Proxy:               proxyUnlessLocalhostOrLAN,
-			MaxIdleConns:        32,
-			MaxIdleConnsPerHost: 16,
-			IdleConnTimeout:     60 * time.Second,
+			Proxy:                 proxyUnlessLocalhostOrLAN,
+			MaxIdleConns:          32,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       60 * time.Second,
+			ResponseHeaderTimeout: 20 * time.Second,
+		},
+	}
+
+	// Dedicated streaming client for full-resolution original photos (NO total body timeout so 20MB+ files never abort mid-stream!)
+	photosStreamHTTP = &http.Client{
+		Timeout: 0,
+		Transport: &http.Transport{
+			Proxy:                 proxyUnlessLocalhostOrLAN,
+			MaxIdleConns:          24,
+			MaxIdleConnsPerHost:   12,
+			IdleConnTimeout:       60 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
 		},
 	}
 
@@ -872,15 +885,21 @@ func (s *Server) registerPhotosHub() {
 		var outBytes []byte
 
 		if isVid {
-			// Video: try bundled ffmpeg keyframe first (real 420px JPEG frame), fallback to OpenList server thumb
+			// Video: try bundled ffmpeg keyframe first (1.5s then 0s fallback for short Live/iPhone clips!), fallback to OpenList server thumb
 			if ff := findBundledFFmpeg(); ff != "" {
 				streamSrc := rawURL
 				if streamSrc == "" {
 					streamSrc = proxyURL
 				}
 				outBytes = extractFrameViaFFmpeg(r.Context(), ff, streamSrc, olURL, olTok, width, true)
-				if len(outBytes) < 128 && streamSrc != proxyURL {
+				if len(outBytes) < 128 && r.Context().Err() == nil {
+					outBytes = extractFrameViaFFmpeg(r.Context(), ff, streamSrc, olURL, olTok, width, false)
+				}
+				if len(outBytes) < 128 && streamSrc != proxyURL && r.Context().Err() == nil {
 					outBytes = extractFrameViaFFmpeg(r.Context(), ff, proxyURL, olURL, olTok, width, true)
+					if len(outBytes) < 128 && r.Context().Err() == nil {
+						outBytes = extractFrameViaFFmpeg(r.Context(), ff, proxyURL, olURL, olTok, width, false)
+					}
 				}
 			}
 			if len(outBytes) < 128 && freshThumb != "" {
@@ -941,6 +960,9 @@ func (s *Server) registerPhotosHub() {
 		}
 
 		if len(outBytes) < 64 {
+			if r.Context().Err() != nil {
+				return
+			}
 			s.logDiag("WARN", "PhotosThumb", fmt.Sprintf("thumb failed path=%s video=%v has_raw=%v has_thumb=%v", remotePath, isVid, rawURL != "", freshThumb != ""))
 			http.Error(w, "thumbnail unavailable", http.StatusBadGateway)
 			return
@@ -987,46 +1009,76 @@ func (s *Server) registerPhotosHub() {
 		rawURL, _, sign := s.fetchOpenListFileMeta(r.Context(), olURL, olTok, remotePath)
 		proxyURL := buildOpenListProxyURL(olURL, remotePath, sign)
 
-		// HEIC/HEIF full-res transcode cache for Windows WebView2 / Chromium compatibility
+		// HEIC/HEIF/DNG full-res transcode cache for Windows WebView2 / Android Chromium compatibility
 		if needJpeg && photosHeifExtSet[ext] {
-			if ff := findBundledFFmpeg(); ff != "" {
-				cacheDir := filepath.Join(s.Store.DataDir(), "photos-full-cache")
-				sum := sha256.Sum256([]byte("heif2jpg|" + siteID + "|" + remotePath))
-				cacheFile := filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".jpg")
-				if data, err := os.ReadFile(cacheFile); err == nil && len(data) > 128 {
-					w.Header().Set("Content-Type", "image/jpeg")
-					w.Header().Set("Cache-Control", "public, max-age=86400")
-					_, _ = w.Write(data)
+			cacheDir := filepath.Join(s.Store.DataDir(), "photos-full-cache")
+			sum := sha256.Sum256([]byte("heif2jpg|" + siteID + "|" + remotePath))
+			cacheFile := filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".jpg")
+			if data, err := os.ReadFile(cacheFile); err == nil && len(data) > 128 {
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+				_, _ = w.Write(data)
+				return
+			}
+			candidates := uniqueNonEmpty(rawURL, proxyURL, buildOpenListDirectURL(olURL, remotePath, sign))
+			ff := findBundledFFmpeg()
+			for _, u := range candidates {
+				if r.Context().Err() != nil {
 					return
 				}
-				for _, u := range uniqueNonEmpty(rawURL, proxyURL) {
-					if jpg := extractFrameViaFFmpeg(r.Context(), ff, u, olURL, olTok, 2400, false); len(jpg) > 128 {
-						_ = os.MkdirAll(cacheDir, 0o755)
-						_ = os.WriteFile(cacheFile, jpg, 0o644)
-						w.Header().Set("Content-Type", "image/jpeg")
-						w.Header().Set("Cache-Control", "public, max-age=86400")
-						_, _ = w.Write(jpg)
-						return
+				var jpg []byte
+				if ff != "" {
+					jpg = extractFrameViaFFmpeg(r.Context(), ff, u, olURL, olTok, 2400, false)
+				}
+				if len(jpg) <= 128 {
+					if raw, ok := downloadPhotoBytes(r.Context(), u, olURL, olTok, 48<<20); ok {
+						if ff != "" {
+							jpg = transcodeBytesViaFFmpeg(r.Context(), ff, raw, 2400)
+						}
+						if len(jpg) <= 128 {
+							if resized, _, _, ok2 := buildResizedJpegThumbnail(raw, 2400); ok2 {
+								jpg = resized
+							}
+						}
 					}
+				}
+				if len(jpg) > 128 {
+					_ = os.MkdirAll(cacheDir, 0o755)
+					tmp := cacheFile + "." + strconv.FormatInt(time.Now().UnixNano(), 36) + ".tmp"
+					if os.WriteFile(tmp, jpg, 0o644) == nil {
+						_ = os.Rename(tmp, cacheFile)
+					}
+					w.Header().Set("Content-Type", "image/jpeg")
+					w.Header().Set("Cache-Control", "public, max-age=86400")
+					_, _ = w.Write(jpg)
+					return
 				}
 			}
 		}
 
-		// Stream directly without buffering 64MB in RAM
+		// Stream directly without buffering 64MB in RAM (using timeout-free streaming HTTP client!)
 		candidates := uniqueNonEmpty(rawURL, proxyURL, buildOpenListDirectURL(olURL, remotePath, sign))
+		var lastStatus int
+		var lastErr string
 		for _, u := range candidates {
+			if r.Context().Err() != nil {
+				return
+			}
 			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u, nil)
 			if err != nil {
+				lastErr = err.Error()
 				continue
 			}
 			req.Header.Set("User-Agent", photosBrowserUA)
 			if olTok != "" && strings.HasPrefix(u, olURL) {
 				req.Header.Set("Authorization", olTok)
 			}
-			resp, err := photosDirectHTTP.Do(req)
+			resp, err := photosStreamHTTP.Do(req)
 			if err != nil {
+				lastErr = err.Error()
 				continue
 			}
+			lastStatus = resp.StatusCode
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				defer resp.Body.Close()
 				ct := resp.Header.Get("Content-Type")
@@ -1043,7 +1095,10 @@ func (s *Server) registerPhotosHub() {
 			}
 			resp.Body.Close()
 		}
-		http.Error(w, "full photo unavailable", http.StatusBadGateway)
+		if r.Context().Err() == nil {
+			s.logDiag("WARN", "PhotosFull", fmt.Sprintf("full photo failed path=%s ext=%s status=%d err=%s", remotePath, ext, lastStatus, lastErr))
+			http.Error(w, "full photo unavailable", http.StatusBadGateway)
+		}
 	})
 
 	// 9. On-Demand 64 KiB HTTP Range EXIF & GPS Extractor (`/v1/photos/exif`)

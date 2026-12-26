@@ -82,10 +82,6 @@ public static class MediaSidecarMatcher
 
         var files = items.Where(i => !i.IsDir).ToList();
         var videos = files.Where(i => IsVideoFileName(i.Name)).ToList();
-        if (videos.Count == 0)
-        {
-            return new MediaSidecarAnalysis(items, new Dictionary<string, MediaSidecarPairing>(), new HashSet<string>());
-        }
 
         var nfoByStem = new Dictionary<string, RemoteFileItem>(StringComparer.OrdinalIgnoreCase);
         var imagesByStem = new Dictionary<string, List<RemoteFileItem>>(StringComparer.OrdinalIgnoreCase);
@@ -109,9 +105,37 @@ public static class MediaSidecarMatcher
             }
         }
 
-        var singleVideoDir = videos.Count == 1;
         var pairings = new Dictionary<string, MediaSidecarPairing>(StringComparer.Ordinal);
         var hiddenPaths = new HashSet<string>(StringComparer.Ordinal);
+
+        // Hide Kodi/Emby/Jellyfin show-root metadata files (`tvshow.nfo`, `poster.*`, `fanart.*`, `backdrop.*`, `clearlogo.*`)
+        // when Cinema Hub wrote them back to a TV series or movie folder so File Management stays spotless!
+        var hasSeriesRootNfo = nfoByStem.ContainsKey("tvshow") || nfoByStem.ContainsKey("movie");
+        if (hasSeriesRootNfo && (videos.Count > 0 || items.Any(i => i.IsDir)))
+        {
+            if (nfoByStem.TryGetValue("tvshow", out var tvNfo)) hiddenPaths.Add(tvNfo.Path);
+            if (nfoByStem.TryGetValue("movie", out var mvNfo)) hiddenPaths.Add(mvNfo.Path);
+            foreach (var img in CollectImages(imagesByStem, ["poster", "folder", "cover", "fanart", "backdrop", "clearlogo", "logo", "banner"]))
+                hiddenPaths.Add(img.Path);
+            foreach (var kv in imagesByStem)
+            {
+                if (kv.Key.StartsWith("season", StringComparison.OrdinalIgnoreCase) &&
+                    kv.Key.EndsWith("-poster", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var img in kv.Value) hiddenPaths.Add(img.Path);
+                }
+            }
+        }
+
+        if (videos.Count == 0)
+        {
+            IReadOnlyList<RemoteFileItem> rootVisible = (hideMatchedSidecars && hiddenPaths.Count > 0)
+                ? items.Where(i => !hiddenPaths.Contains(i.Path)).ToList()
+                : items;
+            return new MediaSidecarAnalysis(rootVisible, pairings, hiddenPaths);
+        }
+
+        var singleVideoDir = videos.Count == 1;
 
         foreach (var video in videos)
         {

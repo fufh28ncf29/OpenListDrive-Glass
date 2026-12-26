@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"path"
 	"strings"
@@ -40,6 +39,7 @@ func (s *Server) registerRenamer() {
 		cfg := s.effectiveScraperConfig(r.Context(), req.TmdbAPIKey, req.TmdbAPIBase, "", "")
 		sc := scraper.New(cfg)
 		ol := renamer.NewOpenListClient(olURL, olTok)
+		ol.HTTP = photosDirectHTTP
 		items, err := renamer.PlanDirectoryRenames(r.Context(), ol, sc, req.DirPath, req.Kind, req.ResolveOnline)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -76,7 +76,23 @@ func (s *Server) registerRenamer() {
 		}
 		olURL, olTok := s.resolveOpenListSession(req.SiteID, req.OpenListURL, req.OpenListToken)
 		ol := renamer.NewOpenListClient(olURL, olTok)
+		ol.HTTP = photosDirectHTTP
 		res := renamer.ApplyPlan(r.Context(), ol, req.Items)
+
+		// Immediately migrate renamed paths in SQLite so zero ghost old paths remain & watch progress is preserved!
+		affectedDirSet := map[string]bool{}
+		if req.SiteID != "" && res.Renamed > 0 {
+			for _, it := range req.Items {
+				if it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
+					_ = s.Store.MigrateRenamedPath(r.Context(), req.SiteID, it.OldPath, it.NewPath, it.NewName)
+					affectedDirSet[db.NormalizePath(it.DirPath)] = true
+				}
+			}
+		}
+		affectedDirs := make([]string, 0, len(affectedDirSet))
+		for d := range affectedDirSet {
+			affectedDirs = append(affectedDirs, d)
+		}
 
 		scraped := 0
 		if req.ScrapeAfter && res.Renamed > 0 {
@@ -89,23 +105,11 @@ func (s *Server) registerRenamer() {
 				if enr != nil {
 					if req.SiteID != "" {
 						_ = s.Store.UpsertEnrichment(r.Context(), *enr)
-						_ = s.Store.UpsertIndexedFiles(r.Context(), []db.IndexedFile{{
-							SiteID: req.SiteID, DirPath: it.DirPath, RemotePath: it.NewPath, Name: it.NewName,
-						}})
 					}
 					scraped++
 					if req.WritebackNfo && enr.Title != "" {
 						nfoName := strings.TrimSuffix(it.NewName, path.Ext(it.NewName)) + ".nfo"
-						tag := "movie"
-						if it.MediaType != "movie" {
-							tag = "episodedetails"
-						}
-						yr := ""
-						if enr.Year != nil && *enr.Year > 0 {
-							yr = fmt.Sprintf("  <year>%d</year>\n", *enr.Year)
-						}
-						xmlDoc := fmt.Sprintf("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<%s>\n  <title>%s</title>\n%s  <plot>%s</plot>\n</%s>\n",
-							tag, escapeXMLText(enr.Title), yr, escapeXMLText(enr.Overview), tag)
+						xmlDoc := scraper.BuildKodiNFO(*enr)
 						_ = ol.WriteFile(r.Context(), path.Join(it.DirPath, nfoName), []byte(xmlDoc))
 					}
 				}
@@ -113,14 +117,11 @@ func (s *Server) registerRenamer() {
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"renamed": res.Renamed,
-			"failed":  res.Failed,
-			"errors":  res.Errors,
-			"scraped": scraped,
+			"renamed":       res.Renamed,
+			"failed":        res.Failed,
+			"errors":        res.Errors,
+			"scraped":       scraped,
+			"affected_dirs": affectedDirs,
 		})
 	})
-}
-
-func escapeXMLText(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;").Replace(s)
 }

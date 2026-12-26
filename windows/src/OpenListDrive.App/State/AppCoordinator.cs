@@ -661,6 +661,22 @@ public sealed class AppCoordinator
         }
     }
 
+    public void InvalidateDirectories(Guid siteId, IEnumerable<string> dirs)
+    {
+        var hitCurrent = false;
+        foreach (var raw in dirs)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var norm = RemotePath.Normalize(raw);
+            _memDirCache.TryRemove($"{siteId:D}::{norm}", out _);
+            _ = Task.Run(() => Database.InvalidateDirectoryCacheAsync(siteId, norm));
+            if (SelectedSiteId == siteId && string.Equals(CurrentPath, norm, StringComparison.OrdinalIgnoreCase))
+                hitCurrent = true;
+        }
+        if (hitCurrent)
+            _ = LoadDirectoryAsync(CurrentPath, recordHistory: false, refresh: true);
+    }
+
     public async Task LoadDirectoryAsync(string path, bool recordHistory = true, bool refresh = false)
     {
         var site = SelectedSite;

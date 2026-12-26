@@ -579,3 +579,323 @@ func BuildKodiNFO(m db.MediaEnrichment) string {
 	b, _ := xml.MarshalIndent(doc, "", "  ")
 	return xml.Header + string(b) + "\n"
 }
+
+type nfoUniqueID struct {
+	Type    string `xml:"type,attr"`
+	Default bool   `xml:"default,attr,omitempty"`
+	Value   string `xml:",chardata"`
+}
+
+type nfoThumb struct {
+	Aspect string `xml:"aspect,attr,omitempty"`
+	Value  string `xml:",chardata"`
+}
+
+type nfoFanart struct {
+	Thumbs []nfoThumb `xml:"thumb"`
+}
+
+type nfoActor struct {
+	Name  string `xml:"name"`
+	Role  string `xml:"role,omitempty"`
+	Thumb string `xml:"thumb,omitempty"`
+}
+
+// BuildRichSeriesNFO builds a full Kodi / Emby / Jellyfin / Infuse compatible `<tvshow>` or `<movie>` NFO XML
+// so other clients & File Management can hydrate all metadata with zero redundant TMDB requests.
+func BuildRichSeriesNFO(d *RichSeriesDetails) string {
+	if d == nil {
+		return ""
+	}
+	type richSeriesXML struct {
+		XMLName       xml.Name
+		Title         string        `xml:"title"`
+		OriginalTitle string        `xml:"originaltitle,omitempty"`
+		Tagline       string        `xml:"tagline,omitempty"`
+		Year          *int          `xml:"year,omitempty"`
+		Rating        *float64      `xml:"rating,omitempty"`
+		Runtime       int           `xml:"runtime,omitempty"`
+		Plot          string        `xml:"plot,omitempty"`
+		TmdbID        *int          `xml:"tmdbid,omitempty"`
+		BangumiID     *int          `xml:"bangumiid,omitempty"`
+		UniqueIDs     []nfoUniqueID `xml:"uniqueid,omitempty"`
+		Genres        []string      `xml:"genre,omitempty"`
+		Thumbs        []nfoThumb    `xml:"thumb,omitempty"`
+		Fanart        *nfoFanart    `xml:"fanart,omitempty"`
+		Actors        []nfoActor    `xml:"actor,omitempty"`
+	}
+	root := "tvshow"
+	if d.Kind == "movie" {
+		root = "movie"
+	}
+	var uids []nfoUniqueID
+	if d.TmdbID != nil && *d.TmdbID > 0 {
+		uids = append(uids, nfoUniqueID{Type: "tmdb", Default: true, Value: strconv.Itoa(*d.TmdbID)})
+	}
+	if d.BangumiID != nil && *d.BangumiID > 0 {
+		uids = append(uids, nfoUniqueID{Type: "bangumi", Default: len(uids) == 0, Value: strconv.Itoa(*d.BangumiID)})
+	}
+	var genres []string
+	for _, g := range strings.Split(d.Genres, "·") {
+		if t := strings.TrimSpace(g); t != "" {
+			genres = append(genres, t)
+		}
+	}
+	var thumbs []nfoThumb
+	if d.PosterURL != "" {
+		thumbs = append(thumbs, nfoThumb{Aspect: "poster", Value: d.PosterURL})
+	}
+	if d.LogoURL != "" {
+		thumbs = append(thumbs, nfoThumb{Aspect: "clearlogo", Value: d.LogoURL})
+	}
+	var fanart *nfoFanart
+	if d.BackdropURL != "" {
+		fanart = &nfoFanart{Thumbs: []nfoThumb{{Value: d.BackdropURL}}}
+	}
+	var actors []nfoActor
+	for i, c := range d.Cast {
+		if i >= 15 {
+			break
+		}
+		actors = append(actors, nfoActor{Name: c.Name, Role: c.Character, Thumb: c.ProfileURL})
+	}
+	doc := richSeriesXML{
+		XMLName:       xml.Name{Local: root},
+		Title:         d.Title,
+		OriginalTitle: d.OriginalTitle,
+		Tagline:       d.Tagline,
+		Year:          d.Year,
+		Rating:        d.Rating,
+		Runtime:       d.RuntimeMin,
+		Plot:          d.Overview,
+		TmdbID:        d.TmdbID,
+		BangumiID:     d.BangumiID,
+		UniqueIDs:     uids,
+		Genres:        genres,
+		Thumbs:        thumbs,
+		Fanart:        fanart,
+		Actors:        actors,
+	}
+	b, _ := xml.MarshalIndent(doc, "", "  ")
+	return xml.Header + string(b) + "\n"
+}
+
+// BuildRichEpisodeNFO builds a full Kodi / Emby / Jellyfin compatible `<episodedetails>` NFO XML.
+func BuildRichEpisodeNFO(showTitle string, showTmdbID, showBgmID *int, ep RichEpisodeDetails) string {
+	type richEpXML struct {
+		XMLName   xml.Name      `xml:"episodedetails"`
+		Title     string        `xml:"title"`
+		ShowTitle string        `xml:"showtitle,omitempty"`
+		Season    int           `xml:"season"`
+		Episode   int           `xml:"episode"`
+		Aired     string        `xml:"aired,omitempty"`
+		Runtime   int           `xml:"runtime,omitempty"`
+		Rating    *float64      `xml:"rating,omitempty"`
+		Plot      string        `xml:"plot,omitempty"`
+		TmdbID    *int          `xml:"tmdbid,omitempty"`
+		BangumiID *int          `xml:"bangumiid,omitempty"`
+		UniqueIDs []nfoUniqueID `xml:"uniqueid,omitempty"`
+		Thumb     string        `xml:"thumb,omitempty"`
+	}
+	var uids []nfoUniqueID
+	if showTmdbID != nil && *showTmdbID > 0 {
+		uids = append(uids, nfoUniqueID{Type: "tmdb", Default: true, Value: strconv.Itoa(*showTmdbID)})
+	}
+	if showBgmID != nil && *showBgmID > 0 {
+		uids = append(uids, nfoUniqueID{Type: "bangumi", Default: len(uids) == 0, Value: strconv.Itoa(*showBgmID)})
+	}
+	title := strings.TrimSpace(ep.Title)
+	if title == "" {
+		title = fmt.Sprintf("第 %d 集", ep.EpisodeNum)
+	}
+	doc := richEpXML{
+		Title:     title,
+		ShowTitle: showTitle,
+		Season:    ep.SeasonNum,
+		Episode:   ep.EpisodeNum,
+		Aired:     ep.AirDate,
+		Runtime:   ep.RuntimeMin,
+		Rating:    ep.Rating,
+		Plot:      ep.Overview,
+		TmdbID:    showTmdbID,
+		BangumiID: showBgmID,
+		UniqueIDs: uids,
+		Thumb:     ep.StillURL,
+	}
+	b, _ := xml.MarshalIndent(doc, "", "  ")
+	return xml.Header + string(b) + "\n"
+}
+
+// ParseRichSeriesNFO parses an existing cloud `tvshow.nfo` or `<movie>.nfo` into full RichSeriesDetails
+// so other devices hydrate instantly with ZERO TMDB requests.
+func ParseRichSeriesNFO(xmlStr, defaultKind string) *RichSeriesDetails {
+	if !strings.Contains(xmlStr, "<") {
+		return nil
+	}
+	type inDoc struct {
+		Title         string        `xml:"title"`
+		OriginalTitle string        `xml:"originaltitle"`
+		Tagline       string        `xml:"tagline"`
+		Year          int           `xml:"year"`
+		Rating        float64       `xml:"rating"`
+		Runtime       int           `xml:"runtime"`
+		Plot          string        `xml:"plot"`
+		TmdbID        int           `xml:"tmdbid"`
+		BangumiID     int           `xml:"bangumiid"`
+		UniqueIDs     []nfoUniqueID `xml:"uniqueid"`
+		Genres        []string      `xml:"genre"`
+		Thumbs        []nfoThumb    `xml:"thumb"`
+		Fanart        *nfoFanart    `xml:"fanart"`
+		Actors        []nfoActor    `xml:"actor"`
+	}
+	var doc inDoc
+	if err := xml.Unmarshal([]byte(xmlStr), &doc); err != nil || strings.TrimSpace(doc.Title) == "" {
+		return nil
+	}
+	tmdbVal := doc.TmdbID
+	bgmVal := doc.BangumiID
+	for _, u := range doc.UniqueIDs {
+		t := strings.ToLower(strings.TrimSpace(u.Type))
+		if t == "tmdb" && tmdbVal == 0 {
+			tmdbVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+		} else if t == "bangumi" && bgmVal == 0 {
+			bgmVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+		}
+	}
+	var yr, tmdbPtr, bgmPtr *int
+	var rat *float64
+	if doc.Year > 1880 {
+		v := doc.Year
+		yr = &v
+	}
+	if doc.Rating > 0 {
+		v := doc.Rating
+		rat = &v
+	}
+	if tmdbVal > 0 {
+		v := tmdbVal
+		tmdbPtr = &v
+	}
+	if bgmVal > 0 {
+		v := bgmVal
+		bgmPtr = &v
+	}
+	posterURL, logoURL, backdropURL := "", "", ""
+	for _, th := range doc.Thumbs {
+		val := strings.TrimSpace(th.Value)
+		if val == "" {
+			continue
+		}
+		asp := strings.ToLower(strings.TrimSpace(th.Aspect))
+		if asp == "clearlogo" || asp == "logo" {
+			if logoURL == "" {
+				logoURL = val
+			}
+		} else if asp == "fanart" || asp == "landscape" {
+			if backdropURL == "" {
+				backdropURL = val
+			}
+		} else if posterURL == "" {
+			posterURL = val
+		}
+	}
+	if doc.Fanart != nil && backdropURL == "" {
+		for _, th := range doc.Fanart.Thumbs {
+			if val := strings.TrimSpace(th.Value); val != "" {
+				backdropURL = val
+				break
+			}
+		}
+	}
+	var cast []CastMember
+	for _, a := range doc.Actors {
+		if strings.TrimSpace(a.Name) == "" {
+			continue
+		}
+		cast = append(cast, CastMember{Name: strings.TrimSpace(a.Name), Character: strings.TrimSpace(a.Role), ProfileURL: strings.TrimSpace(a.Thumb)})
+	}
+	var gClean []string
+	for _, g := range doc.Genres {
+		if t := strings.TrimSpace(g); t != "" {
+			gClean = append(gClean, t)
+		}
+	}
+	return &RichSeriesDetails{
+		Kind:          defaultKind,
+		Title:         strings.TrimSpace(doc.Title),
+		OriginalTitle: strings.TrimSpace(doc.OriginalTitle),
+		Tagline:       strings.TrimSpace(doc.Tagline),
+		Year:          yr,
+		Overview:      strings.TrimSpace(doc.Plot),
+		Rating:        rat,
+		RuntimeMin:    doc.Runtime,
+		TmdbID:        tmdbPtr,
+		BangumiID:     bgmPtr,
+		PosterURL:     posterURL,
+		BackdropURL:   backdropURL,
+		LogoURL:       logoURL,
+		Genres:        strings.Join(gClean, " · "),
+		Cast:          cast,
+		Source:        "cloud_nfo",
+	}
+}
+
+// ParseRichEpisodeNFO parses an existing cloud `<episode>.nfo` into RichEpisodeDetails + parent show IDs.
+func ParseRichEpisodeNFO(xmlStr string) (ep *RichEpisodeDetails, showTitle string, tmdbID *int, bgmID *int) {
+	if !strings.Contains(xmlStr, "<") {
+		return nil, "", nil, nil
+	}
+	type inEp struct {
+		Title     string        `xml:"title"`
+		ShowTitle string        `xml:"showtitle"`
+		Season    int           `xml:"season"`
+		Episode   int           `xml:"episode"`
+		Aired     string        `xml:"aired"`
+		Runtime   int           `xml:"runtime"`
+		Rating    float64       `xml:"rating"`
+		Plot      string        `xml:"plot"`
+		TmdbID    int           `xml:"tmdbid"`
+		BangumiID int           `xml:"bangumiid"`
+		UniqueIDs []nfoUniqueID `xml:"uniqueid"`
+		Thumb     string        `xml:"thumb"`
+	}
+	var doc inEp
+	if err := xml.Unmarshal([]byte(xmlStr), &doc); err != nil {
+		return nil, "", nil, nil
+	}
+	if strings.TrimSpace(doc.Title) == "" && doc.Episode == 0 {
+		return nil, "", nil, nil
+	}
+	tv, bv := doc.TmdbID, doc.BangumiID
+	for _, u := range doc.UniqueIDs {
+		t := strings.ToLower(strings.TrimSpace(u.Type))
+		if t == "tmdb" && tv == 0 {
+			tv, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+		} else if t == "bangumi" && bv == 0 {
+			bv, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+		}
+	}
+	if tv > 0 {
+		v := tv
+		tmdbID = &v
+	}
+	if bv > 0 {
+		v := bv
+		bgmID = &v
+	}
+	var rat *float64
+	if doc.Rating > 0 {
+		v := doc.Rating
+		rat = &v
+	}
+	return &RichEpisodeDetails{
+		SeasonNum:  doc.Season,
+		EpisodeNum: doc.Episode,
+		Title:      strings.TrimSpace(doc.Title),
+		Overview:   strings.TrimSpace(doc.Plot),
+		StillURL:   strings.TrimSpace(doc.Thumb),
+		AirDate:    strings.TrimSpace(doc.Aired),
+		RuntimeMin: doc.Runtime,
+		Rating:     rat,
+	}, strings.TrimSpace(doc.ShowTitle), tmdbID, bgmID
+}

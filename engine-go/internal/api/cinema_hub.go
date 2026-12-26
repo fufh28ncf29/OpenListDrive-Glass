@@ -31,7 +31,15 @@ import (
 //go:embed cinema_ui.html
 var cinemaPage []byte
 
-var cinemaImgHTTP = &http.Client{Timeout: 18 * time.Second}
+var cinemaImgHTTP = &http.Client{
+	Timeout: 18 * time.Second,
+	Transport: &http.Transport{
+		Proxy:               proxyUnlessLocalhostOrLAN,
+		MaxIdleConns:        24,
+		MaxIdleConnsPerHost: 12,
+		IdleConnTimeout:     60 * time.Second,
+	},
+}
 
 func (s *Server) cinemaKey() string {
 	hash := sha256.Sum256([]byte("glass-cinema:" + s.Token))
@@ -1505,6 +1513,7 @@ func (s *Server) registerCinemaHub() {
 			Kind          string `json:"kind"` // movie | tv | anime | video_personal
 			Label         string `json:"label,omitempty"`
 			WritebackNfo  *bool  `json:"writeback_nfo,omitempty"`
+			AutoRename    *bool  `json:"auto_rename,omitempty"`
 			Delete        bool   `json:"delete,omitempty"`
 			OpenListURL   string `json:"openlist_url,omitempty"`
 			OpenListToken string `json:"openlist_token,omitempty"`
@@ -1584,18 +1593,59 @@ func (s *Server) registerCinemaHub() {
 			return
 		}
 		ol := renamer.NewOpenListClient(olURL, olTok)
+		ol.HTTP = photosDirectHTTP
 		totalIndexed := 0
 		dirsVisited := 0
+		totalRenamed := 0
+		totalHydrated := 0
+		affectedDirSet := map[string]bool{}
+		isExplicitNewScope := strings.TrimSpace(req.RootPath) != "" && isCinemaScopeKind(req.Kind)
+
+		// Default: automatically run smart standardized renaming when adding a new Movie/TV/Anime scope!
+		// Self-shot (`video_personal`) is STRICTLY protected and NEVER renamed.
+		shouldAutoRename := false
+		if req.AutoRename != nil {
+			shouldAutoRename = *req.AutoRename
+		} else if isExplicitNewScope && req.Kind != "video_personal" {
+			shouldAutoRename = true
+		}
+
+		var autoRenamerScraper *scraper.Scraper
+		autoResolveOnline := false
+		if shouldAutoRename {
+			cfg := s.effectiveScraperConfig(ctx, "", "", "", "")
+			autoRenamerScraper = scraper.New(cfg)
+			autoResolveOnline = strings.TrimSpace(cfg.TmdbAPIKey) != ""
+		}
 
 		for _, sc := range targets {
+			// Step A: Smart auto-standardize rename BEFORE indexing (MoviePilot + openlist_scraper rules)
+			// Only for Movie/TV/Anime — self-shot (`video_personal`) is NEVER touched!
+			if shouldAutoRename && sc.Kind != "video_personal" {
+				resolveOnline := autoResolveOnline || sc.Kind == "anime"
+				if plan, pErr := renamer.PlanDirectoryRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, resolveOnline); pErr == nil && len(plan) > 0 {
+					res := renamer.ApplyPlan(ctx, ol, plan)
+					totalRenamed += res.Renamed
+					if res.Renamed > 0 {
+						for _, it := range plan {
+							if it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
+								_ = s.Store.MigrateRenamedPath(ctx, req.SiteID, it.OldPath, it.NewPath, it.NewName)
+								affectedDirSet[db.NormalizePath(it.DirPath)] = true
+							}
+						}
+						s.logDiag("INFO", "CinemaAutoRename", fmt.Sprintf("scope=%s renamed=%d failed=%d", sc.RootPath, res.Renamed, res.Failed))
+					}
+				}
+			}
+
+			// Step B: Walk OpenList tree (up to 200 dirs, depth 5) and replace each visited directory cleanly (zero ghost files!)
 			type task struct {
 				dir   string
 				depth int
 			}
 			queue := []task{{dir: db.NormalizePath(sc.RootPath), depth: 0}}
-			var batch []db.IndexedFile
 			scopeDirs := 0
-			for len(queue) > 0 && scopeDirs < 80 {
+			for len(queue) > 0 && scopeDirs < 200 {
 				cur := queue[0]
 				queue = queue[1:]
 				scopeDirs++
@@ -1605,10 +1655,11 @@ func (s *Server) registerCinemaHub() {
 				if err != nil {
 					continue
 				}
+				var dirBatch []db.IndexedFile
 				for _, e := range entries {
 					full := db.NormalizePath(path.Join(cur.dir, e.Name))
 					if e.IsDir {
-						if cur.depth < 4 {
+						if cur.depth < 5 && !strings.HasPrefix(e.Name, ".") && !strings.HasPrefix(e.Name, "@") {
 							queue = append(queue, task{dir: full, depth: cur.depth + 1})
 						}
 						continue
@@ -1620,8 +1671,10 @@ func (s *Server) registerCinemaHub() {
 					var modSec float64
 					if t, err := time.Parse(time.RFC3339, e.Modified); err == nil {
 						modSec = float64(t.Unix())
+					} else if t, err := time.Parse("2006-01-02T15:04:05Z", e.Modified); err == nil {
+						modSec = float64(t.Unix())
 					}
-					batch = append(batch, db.IndexedFile{
+					dirBatch = append(dirBatch, db.IndexedFile{
 						SiteID:     req.SiteID,
 						DirPath:    cur.dir,
 						RemotePath: full,
@@ -1635,19 +1688,29 @@ func (s *Server) registerCinemaHub() {
 						CanWrite:   true,
 					})
 				}
-			}
-			if len(batch) > 0 {
-				if err := s.Store.UpsertIndexedFiles(ctx, batch); err == nil {
-					totalIndexed += len(batch)
+				if err := s.Store.ReplaceDirIndexedFiles(ctx, req.SiteID, cur.dir, dirBatch); err == nil {
+					totalIndexed += len(dirBatch)
 				}
 			}
+
+			// Step C: Hydrate existing cloud tvshow.nfo / <movie>.nfo / <episode>.nfo (zero TMDB calls across devices!)
+			totalHydrated += s.hydrateCloudNFOs(ctx, req.SiteID, sc, ol)
 		}
+
+		affectedDirs := make([]string, 0, len(affectedDirSet))
+		for d := range affectedDirSet {
+			affectedDirs = append(affectedDirs, d)
+		}
+		sort.Strings(affectedDirs)
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":            true,
 			"scopes_synced": len(targets),
 			"dirs_visited":  dirsVisited,
 			"indexed_files": totalIndexed,
+			"renamed_count": totalRenamed,
+			"hydrated_nfos": totalHydrated,
+			"affected_dirs": affectedDirs,
 		})
 	})
 
@@ -1807,8 +1870,10 @@ func (s *Server) registerCinemaHub() {
 				if c.Kind == "video_personal" {
 					continue
 				}
-				// Skip already richly scraped series unless forced (has Poster + Backdrop + Cast/Logo)
-				if !req.Force && c.Source != "" && c.Source != "filename" && c.PosterURL != "" && (c.BackdropURL != "" || len(c.Cast) > 0) {
+				// Skip already richly scraped OR cloud-NFO-hydrated series unless forced!
+				hasPoster := c.PosterURL != "" || c.SidecarPoster != ""
+				hasRich := c.BackdropURL != "" || c.SidecarBackdrop != "" || len(c.Cast) > 0 || c.Source == "cloud_nfo"
+				if !req.Force && c.Source != "" && c.Source != "filename" && hasPoster && hasRich {
 					continue
 				}
 				targets = append(targets, c)
@@ -1818,11 +1883,14 @@ func (s *Server) registerCinemaHub() {
 		scrapedSeries := 0
 		scrapedEpisodes := 0
 		failedSeries := 0
+		writebackFiles := 0
+		affectedDirSet := map[string]bool{}
 		var firstErr string
 		olURL, olTok := s.resolveOpenListSession(req.SiteID, "", "")
 		var ol *renamer.OpenListClient
 		if allowWriteback && olURL != "" {
 			ol = renamer.NewOpenListClient(olURL, olTok)
+			ol.HTTP = photosDirectHTTP
 		}
 
 		for _, card := range targets {
@@ -1832,7 +1900,7 @@ func (s *Server) registerCinemaHub() {
 			var details *scraper.RichSeriesDetails
 			var richEps []scraper.RichEpisodeDetails
 
-			// Resolve external ID if not already matched
+			// Resolve external ID if not already matched (supports dual Chinese/English query fallback!)
 			tmdbID := 0
 			bgmID := 0
 			if card.TmdbID != nil && *card.TmdbID > 0 {
@@ -1847,6 +1915,12 @@ func (s *Server) registerCinemaHub() {
 					q = card.Title
 				}
 				cands := sc.SearchCandidates(ctx, card.Kind, q, card.Year)
+				if len(cands) == 0 && card.RootDir != "" {
+					dirTitle := renamer.CleanTitleFragment(path.Base(card.RootDir))
+					if dirTitle != "" && !strings.EqualFold(dirTitle, q) {
+						cands = sc.SearchCandidates(ctx, card.Kind, dirTitle, card.Year)
+					}
+				}
 				if len(cands) > 0 {
 					if cands[0].Source == "tmdb" {
 						tmdbID = cands[0].ExternalID
@@ -1882,17 +1956,30 @@ func (s *Server) registerCinemaHub() {
 				continue
 			}
 
-			newSeriesKey := s.persistRichSeries(ctx, req.SiteID, card, details, richEps, false, ol)
-			_ = newSeriesKey
+			_, wbCount, wbDirs := s.persistRichSeries(ctx, req.SiteID, card, details, richEps, false, req.Force, ol)
+			writebackFiles += wbCount
+			for _, d := range wbDirs {
+				affectedDirSet[d] = true
+			}
 			scrapedSeries++
 			scrapedEpisodes += len(richEps)
 		}
 
+		affectedDirs := make([]string, 0, len(affectedDirSet))
+		for d := range affectedDirSet {
+			affectedDirs = append(affectedDirs, d)
+		}
+		sort.Strings(affectedDirs)
+
 		diag := ""
 		if scrapedSeries > 0 {
-			diag = fmt.Sprintf("刮削完成：更新 %d 部影视（含 %d 集高清剧照与演职员表）", scrapedSeries, scrapedEpisodes)
+			if writebackFiles > 0 {
+				diag = fmt.Sprintf("刮削完成：更新 %d 部影视（%d 集高清剧照，已自动回传 %d 个 NFO/海报至云盘原目录）", scrapedSeries, scrapedEpisodes, writebackFiles)
+			} else {
+				diag = fmt.Sprintf("刮削完成：更新 %d 部影视（含 %d 集高清剧照与演职员表）", scrapedSeries, scrapedEpisodes)
+			}
 		} else if len(targets) == 0 {
-			diag = "所有电影/剧集均已刮削完成（如需重刮请点「强制刷新」）"
+			diag = "所有电影/剧集均已就绪（已复用云盘 NFO 与海报，如需强制重刮请点「强制刷新」）"
 		} else if strings.TrimSpace(cfg.TmdbAPIKey) == "" {
 			diag = "未配置 TMDB API Key（电影/电视剧需要 TMDB Key；请在右上角「设置」中填入 v3 Key 或 v4 Token 并测试连接）"
 		} else if firstErr != "" {
@@ -1906,6 +1993,8 @@ func (s *Server) registerCinemaHub() {
 			"scraped_series":   scrapedSeries,
 			"scraped_episodes": scrapedEpisodes,
 			"failed_series":    failedSeries,
+			"writeback_files":  writebackFiles,
+			"affected_dirs":    affectedDirs,
 			"skipped_personal": len(lib.Personal),
 			"tmdb_configured":  strings.TrimSpace(cfg.TmdbAPIKey) != "",
 			"diagnostic":       diag,
@@ -1982,14 +2071,17 @@ func (s *Server) registerCinemaHub() {
 		if savedCfg.DefaultWriteback {
 			if olURL, olTok := s.resolveOpenListSession(req.SiteID, "", ""); olURL != "" {
 				ol = renamer.NewOpenListClient(olURL, olTok)
+				ol.HTTP = photosDirectHTTP
 			}
 		}
-		newKey := s.persistRichSeries(ctx, req.SiteID, card, details, richEps, true, ol)
+		newKey, wbCount, wbDirs := s.persistRichSeries(ctx, req.SiteID, card, details, richEps, true, true, ol)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":             true,
-			"new_series_key": newKey,
-			"title":          details.Title,
-			"episodes_meta":  len(richEps),
+			"ok":              true,
+			"new_series_key":  newKey,
+			"title":           details.Title,
+			"episodes_meta":   len(richEps),
+			"writeback_files": wbCount,
+			"affected_dirs":   wbDirs,
 		})
 	})
 
@@ -2075,8 +2167,9 @@ func (s *Server) persistRichSeries(
 	details *scraper.RichSeriesDetails,
 	richEps []scraper.RichEpisodeDetails,
 	manualLocked bool,
+	forceWriteback bool,
 	ol *renamer.OpenListClient,
-) string {
+) (string, int, []string) {
 	newKey := card.SeriesKey
 	if details.TmdbID != nil && *details.TmdbID > 0 {
 		bucket := "tv"
@@ -2175,28 +2268,9 @@ func (s *Server) persistRichSeries(
 		propagateFile(v)
 	}
 
-	// Optional cloud writeback: write ONCE per series/movie (tvshow.nfo or <movie>.nfo) — NEVER spams 40 poster uploads!
-	if ol != nil && card.RootDir != "" && details.Title != "" {
-		sample := db.MediaEnrichment{
-			Title:         details.Title,
-			OriginalTitle: details.OriginalTitle,
-			Year:          details.Year,
-			Overview:      details.Overview,
-			Rating:        details.Rating,
-			TmdbID:        details.TmdbID,
-			BangumiID:     details.BangumiID,
-			Genres:        details.Genres,
-			Kind:          card.Kind,
-		}
-		nfoXML := scraper.BuildKodiNFO(sample)
-		if card.Kind == "movie" && card.PrimaryVideoPath != "" {
-			ext := path.Ext(card.PrimaryVideoPath)
-			nfoPath := strings.TrimSuffix(card.PrimaryVideoPath, ext) + ".nfo"
-			_ = ol.WriteFile(ctx, nfoPath, []byte(nfoXML))
-		} else {
-			_ = ol.WriteFile(ctx, path.Join(card.RootDir, "tvshow.nfo"), []byte(nfoXML))
-		}
-	}
-
-	return newKey
+	// Full cloud writeback: tvshow.nfo + poster.jpg + fanart.jpg + per-episode/movie `<stem>.nfo` & `<stem>-poster.jpg`!
+	// Ensures File Management across all 4 platforms displays TMDB posters immediately with ZERO FFmpeg probes,
+	// and other devices hydrate from cloud NFO with ZERO duplicate TMDB scraping!
+	written, affectedDirs := s.writebackSeriesAssetsToCloud(ctx, siteID, card, details, richEps, forceWriteback, ol)
+	return newKey, written, affectedDirs
 }

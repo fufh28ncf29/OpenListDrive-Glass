@@ -64,6 +64,46 @@ func TestParseMediaItemAndStandardFormat(t *testing.T) {
 	if got := CleanTitleFragment("[好想做一次][全1-4季][英语中字][1080P蓝光][47G]"); got != "好想做一次" {
 		t.Fatalf("expected bracket fallback title '好想做一次', got %q", got)
 	}
+
+	// 8. Real cloud-drive pack + English filename fusion (`无耻之徒11季全/S01/shameless.us.s01e01.2160p.mp4`)
+	sh := ParseMediaItem("/夸克/我的视频/无耻之徒11季全/S01", "shameless.us.s01e01.2160p.mp4", "tv")
+	if sh.Skip || sh.SeriesName != "无耻之徒" || sh.AltTitle != "shameless" || sh.Season != 1 || sh.Episode != 1 {
+		t.Fatalf("unexpected Shameless Chinese-folder + English-file parse: %+v", sh)
+	}
+	if got := FormatStandardName(sh, "", "", ".mp4", 12); got != "无耻之徒 - S01E01.mp4" {
+		t.Fatalf("unexpected Shameless standard name: %s", got)
+	}
+
+	// 9. MoviePilot Chinese collection pack & fansub bilingual rules
+	if got := CleanTitleFragment("狂飙.全39集.未删减版.4K高码"); got != "狂飙" {
+		t.Fatalf("expected '狂飙', got %q", got)
+	}
+	bi := ParseMediaItem("/Anime/葬送的芙莉莲", "[LoliHouse] 葬送的芙莉莲 / Sousou no Frieren - 01 [WebRip 1080p HEVC-10bit].mkv", "anime")
+	if bi.Skip || bi.SeriesName != "葬送的芙莉莲" || bi.Episode != 1 {
+		t.Fatalf("unexpected bilingual fansub parse: %+v", bi)
+	}
+	db := ParseMediaItem("/Anime", "[Nekomoe kissaten][葬送的芙莉莲][05v2][1080p].mkv", "anime")
+	if db.Skip || db.SeriesName != "葬送的芙莉莲" || db.Episode != 5 {
+		t.Fatalf("unexpected double-bracket fansub parse: %+v", db)
+	}
+
+	// 10. Multi-episode, OVA specials & sample/trailer skip
+	me := ParseMediaItem("/TV/Breaking Bad/S01", "Breaking.Bad.S01E01-E02.1080p.WEB-DL-NTb.mkv", "tv")
+	if me.Skip || me.Season != 1 || me.Episode != 1 || me.EndEpisode != 2 {
+		t.Fatalf("unexpected multi-episode parse: %+v", me)
+	}
+	if got := FormatStandardName(me, "", "", ".mkv", 13); got != "Breaking Bad - S01E01-E02.mkv" {
+		t.Fatalf("unexpected multi-episode format: %s", got)
+	}
+	ova := ParseMediaItem("/Anime/葬送的芙莉莲", "[VCB-Studio] 葬送的芙莉莲 OVA01 [1080p].mkv", "anime")
+	if ova.Skip || ova.Season != 0 || ova.Episode != 1 {
+		t.Fatalf("unexpected OVA parse: %+v", ova)
+	}
+	for _, extra := range []string{"sample.mkv", "Trailer.1080p.mp4", "NCOP01.mkv", "预告片.mp4"} {
+		if ex := ParseMediaItem("/TV/Demo/S01", extra, "tv"); !ex.Skip {
+			t.Fatalf("expected extra %q to be skipped, got %+v", extra, ex)
+		}
+	}
 }
 
 func TestPlanAndApplyWithMockOpenList(t *testing.T) {

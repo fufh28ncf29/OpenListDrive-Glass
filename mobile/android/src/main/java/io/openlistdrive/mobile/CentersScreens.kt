@@ -468,7 +468,8 @@ internal fun AndroidPhotosScreen(
 
 private class AndroidCinemaJsBridge(
     private val onPlay: (path: String, name: String, sign: String, size: Long) -> Unit,
-    private val onScraperSaved: (tmdbKey: String, tmdbBase: String) -> Unit
+    private val onScraperSaved: (tmdbKey: String, tmdbBase: String) -> Unit,
+    private val onCloudFilesUpdated: (dirs: Set<String>) -> Unit = {}
 ) {
     @JavascriptInterface
     fun postMessage(rawJson: String) {
@@ -489,6 +490,17 @@ private class AndroidCinemaJsBridge(
                     val key = cfg.optString("tmdb_api_key")
                     val base = cfg.optString("tmdb_api_base", "https://api.themoviedb.org/3")
                     Handler(Looper.getMainLooper()).post { onScraperSaved(key, base) }
+                }
+                "cloud_files_updated" -> {
+                    val arr = obj.optJSONArray("dirs") ?: return
+                    val dirs = mutableSetOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val d = arr.optString(i).trim()
+                        if (d.isNotEmpty()) dirs.add(d)
+                    }
+                    if (dirs.isNotEmpty()) {
+                        onCloudFilesUpdated(dirs)
+                    }
                 }
             }
         }
@@ -597,6 +609,11 @@ internal fun AndroidCinemaScreen(drive: Drive) {
                                         .putString("tmdbKey", k.trim())
                                         .putString("tmdbBase", b.trim().ifEmpty { "https://api.themoviedb.org/3" })
                                         .apply()
+                                },
+                                onCloudFilesUpdated = { dirs ->
+                                    Thread {
+                                        drive.invalidateListings(paths = dirs)
+                                    }.start()
                                 }
                             ),
                             "AndroidCinemaBridge"

@@ -526,6 +526,10 @@ struct MacCinemaCenterView: View {
             if let bg = cfg["bangumi_api_base"] as? String, !bg.isEmpty { store.scraperConfig.bangumiApiBase = bg }
             if let wb = cfg["default_writeback"] as? Bool { store.scraperConfig.defaultWriteback = wb }
             store.save()
+        } else if msgType == "cloud_files_updated", let dirs = payload["dirs"] as? [String], let site = coordinator.selectedSite {
+            for dir in dirs where !dir.isEmpty {
+                coordinator.invalidateDirectoryCache(siteID: site.id, path: dir)
+            }
         }
     }
 }

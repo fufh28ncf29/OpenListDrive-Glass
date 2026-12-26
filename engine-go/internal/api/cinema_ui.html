@@ -628,6 +628,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     pickerKind: 'tv',
     pickerLabel: '',
     pickerWriteback: true,
+    pickerAutoRename: true,
     renamePlan: [],
     renameScopeIdx: 0,
     modal: null
@@ -818,6 +819,9 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         body: { site_id: SITE_ID, series_key: seriesKey || '', force: !!force }
       });
       toast(res.diagnostic || '刮削完成', 5200);
+      if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+        emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+      }
       await loadHome(true);
       if (state.tab === 'detail' && state.detail) {
         // Re-open detail by title/tmdb key if series_key changed after scraping
@@ -1424,6 +1428,10 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
               <input id="pickerLabelInput" type="text" value="${esc(state.pickerLabel || '')}" placeholder="留空自动使用文件夹名">
             </div>
           </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin-top:8px;color:var(--text);">
+            <input id="pickerAutoRenameChk" type="checkbox" ${state.pickerAutoRename !== false ? 'checked' : ''}>
+            <span>添加电影/剧集/番剧目录时自动智能规范重命名（支持 MoviePilot 规则；自摄目录自动跳过）</span>
+          </label>
         </div>`;
       foot = `
         <button class="btn-glass" data-act="close-modal">关闭</button>
@@ -1451,7 +1459,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;margin-top:6px;">
           <input id="cfgWriteback" type="checkbox" ${c.default_writeback !== false ? 'checked' : ''}>
-          <span>刮削后自动写回 tvshow.nfo / movie.nfo 到云盘原目录</span>
+          <span>刮削后自动回传 NFO 与海报/单集剧照至云盘原目录（四端免重刮，文件管理零 FFmpeg）</span>
         </label>
         <div id="cfgTestOut" style="margin-top:12px;font-size:13px;color:var(--gold);min-height:20px;">${esc(m.testMsg || '')}</div>`;
       foot = `
@@ -1742,15 +1750,26 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       const pathVal = (document.getElementById('pickerPathInput') || {}).value || state.pickerDir || '/';
       const kindVal = (document.getElementById('pickerKindSel') || {}).value || 'tv';
       const lblVal = (document.getElementById('pickerLabelInput') || {}).value || '';
+      const autoRenameVal = kindVal !== 'video_personal' && !!(document.getElementById('pickerAutoRenameChk') || { checked: true }).checked;
       state.pickerKind = kindVal;
+      state.pickerAutoRename = autoRenameVal;
       state.syncing = true; renderModal();
+      if (autoRenameVal) {
+        toast('正在智能规范重命名并扫描入库，请稍候…', 6000);
+      }
       try {
         const res = await api('/v1/cinema/sync-scope', {
           method: 'POST',
-          body: { site_id: SITE_ID, root_path: pathVal, kind: kindVal, label: lblVal }
+          body: { site_id: SITE_ID, root_path: pathVal, kind: kindVal, label: lblVal, auto_rename: autoRenameVal }
         });
-        toast(`目录已添加并入库 ${res.indexed_files || 0} 个媒体文件！`, 4200);
+        const parts = [`入库 ${res.indexed_files || 0} 个媒体文件`];
+        if ((res.renamed_count || 0) > 0) parts.unshift(`自动规范重命名 ${res.renamed_count} 项`);
+        if ((res.hydrated_nfos || 0) > 0) parts.push(`复用云盘 ${res.hydrated_nfos} 份 NFO`);
+        toast('目录已添加：' + parts.join(' · '), 4800);
         emitHost({ type: 'scopes_changed' });
+        if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+          emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+        }
         await loadHome(true);
         state.syncing = false;
         closeModal();
@@ -1854,8 +1873,11 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
           body: { site_id: SITE_ID, items: state.renamePlan, scrape_after: false, writeback_nfo: false }
         });
         toast(`重命名完成：成功 ${res.renamed || 0} 项，失败 ${res.failed || 0} 项，正在刷新索引并刮削…`, 4500);
+        if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+          emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+        }
         closeModal();
-        await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID } });
+        await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID, auto_rename: false } });
         await loadHome(true);
         await runRichScrape('', false);
       } catch(err) { toast('执行重命名失败：' + err.message, 4500); }
@@ -1898,7 +1920,11 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       toast('正在绑定整部剧集并拉取高清剧照与演职员表…', 5000);
       try {
         const res = await api('/v1/cinema/fix-match-series', { method: 'POST', body });
-        toast(`已绑定为「${res.title}」（同步 ${res.episodes_meta || 0} 集剧照）`, 4200);
+        const wbMsg = (res.writeback_files || 0) > 0 ? `，已回传 ${res.writeback_files} 个 NFO/海报` : '';
+        toast(`已绑定为「${res.title}」（同步 ${res.episodes_meta || 0} 集剧照${wbMsg}）`, 4500);
+        if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+          emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+        }
         closeModal();
         await loadHome(true);
         await openDetail(res.new_series_key || d.series_key);

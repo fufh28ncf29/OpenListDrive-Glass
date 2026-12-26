@@ -70,7 +70,21 @@
                 </StackPanel>
             </Border>
 
-            <!-- 4. Save & Updates -->
+            <!-- 4. Universal Cross-Platform Config Export & Import -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="跨端配置导出与导入（macOS / Windows / Android / iOS 四端通用）" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <TextBlock Text="一键导出标准 JSON 配置文件（包含远程站点与凭据、三大中心目录、TMDB/Bangumi 刮削设置、时光相册目录、歌词开关及统一引擎收藏/跳过片头片尾/歌单/在线书源），在任意一端导出后即可直接导入另外三端。"
+                               TextWrapping="Wrap" Opacity="0.78" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Content="导出跨端配置文件 (.json)…" Style="{ThemeResource AccentButtonStyle}" Click="ExportConfig_Click" />
+                        <Button Content="导入跨端配置文件 (.json)…" Click="ImportConfig_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="ConfigTransferStatusText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- 5. Save & Updates -->
             <StackPanel Orientation="Horizontal" Spacing="12">
                 <Button Content="保存全部设置" Style="{ThemeResource AccentButtonStyle}" Click="SaveSettings_Click" />
                 <Button Content="检查应用更新" Click="CheckAppUpdate_Click" />

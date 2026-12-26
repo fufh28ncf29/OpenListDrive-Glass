@@ -14,5 +14,6 @@
     <ProjectReference Include="..\..\src\OpenListDrive.SDK\OpenListDrive.SDK.csproj" />
     <ProjectReference Include="..\..\src\OpenListDrive.Service\OpenListDrive.Service.csproj" />
     <ProjectReference Include="..\..\src\OpenListDrive.VirtualDisk\OpenListDrive.VirtualDisk.csproj" />
+    <ProjectReference Include="..\..\src\OpenListDrive.CloudFiles\OpenListDrive.CloudFiles.csproj" />
   </ItemGroup>
 </Project>

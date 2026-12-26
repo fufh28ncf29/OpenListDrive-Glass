@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import UIKit
 import Darwin
 
@@ -7,12 +8,24 @@ import Darwin
 final class MobileDiagnostics: @unchecked Sendable {
     static let shared = MobileDiagnostics()
 
+    private let osLogger = Logger(subsystem: "io.openlistdrive.mobile", category: "Diagnostics")
     private let queue = DispatchQueue(label: "io.openlistdrive.mobile.diag", qos: .utility)
     private let logsDir: URL
     private let logFileURL: URL
     private let sessionMarkerURL: URL
     private var ringLines: [String] = []
     private(set) var detectedPreviousCrashReport: String?
+
+    var verboseEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: "openlist.ios.verbose_logs") == nil { return true }
+            return UserDefaults.standard.bool(forKey: "openlist.ios.verbose_logs")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "openlist.ios.verbose_logs")
+            info("Diagnostics", "Verbose debug logging \(newValue ? "ENABLED" : "DISABLED")")
+        }
+    }
 
     private(set) var previousStage: String?
 
@@ -72,6 +85,10 @@ final class MobileDiagnostics: @unchecked Sendable {
         info("Engine", stage)
     }
 
+    func debug(_ tag: String, _ message: String) {
+        guard verboseEnabled else { return }
+        append(level: "DEBUG", tag: tag, message: message)
+    }
     func info(_ tag: String, _ message: String) { append(level: "INFO", tag: tag, message: message) }
     func warn(_ tag: String, _ message: String) { append(level: "WARN", tag: tag, message: message) }
     func error(_ tag: String, _ message: String) { append(level: "ERROR", tag: tag, message: message) }
@@ -85,14 +102,20 @@ final class MobileDiagnostics: @unchecked Sendable {
             compactMsg = message
         }
         let safe = Self.redact(compactMsg)
+        switch level {
+        case "ERROR": osLogger.error("[\(tag, privacy: .public)] \(safe, privacy: .public)")
+        case "WARN": osLogger.warning("[\(tag, privacy: .public)] \(safe, privacy: .public)")
+        case "DEBUG": osLogger.debug("[\(tag, privacy: .public)] \(safe, privacy: .public)")
+        default: osLogger.info("[\(tag, privacy: .public)] \(safe, privacy: .public)")
+        }
         let ts = Self.logTimestamp()
         let line = "\(ts) [\(level)] [\(tag)] \(safe)"
         queue.async {
             self.ringLines.append(line)
-            if self.ringLines.count > 1200 { self.ringLines.removeFirst(self.ringLines.count - 1200) }
-            // Roll log file if > 2 MB
+            if self.ringLines.count > 2500 { self.ringLines.removeFirst(self.ringLines.count - 2500) }
+            // Roll log file if > 4 MB
             if let attrs = try? FileManager.default.attributesOfItem(atPath: self.logFileURL.path),
-               let sz = attrs[.size] as? Int64, sz > 2 * 1024 * 1024 {
+               let sz = attrs[.size] as? Int64, sz > 4 * 1024 * 1024 {
                 let backup = self.logsDir.appendingPathComponent("openlistdrive-ios.prev.log")
                 try? FileManager.default.removeItem(at: backup)
                 try? FileManager.default.moveItem(at: self.logFileURL, to: backup)

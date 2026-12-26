@@ -324,6 +324,7 @@
                                         <Button Content="启动" Height="34" CornerRadius="17" Tag="{Binding}" Click="StartContainer_Click" />
                                         <Button Content="停止" Height="34" CornerRadius="17" Tag="{Binding}" Click="StopContainer_Click" />
                                         <Button Content="重启" Height="34" CornerRadius="17" Tag="{Binding}" Click="RestartContainer_Click" />
+                                        <Button Content="详情" Height="34" CornerRadius="17" Tag="{Binding}" Click="ContainerDetail_Click" />
                                         <Button Content="日志" Height="34" CornerRadius="17" Tag="{Binding}" Click="ContainerLogs_Click" />
                                         <Button Content="删除" Height="34" CornerRadius="17" Tag="{Binding}" Click="DeleteContainer_Click" />
                                     </StackPanel>

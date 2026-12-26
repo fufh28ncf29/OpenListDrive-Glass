@@ -10,6 +10,35 @@ namespace OpenListDrive.CloudFiles;
 public static unsafe class CfApiNative
 {
     public const int S_OK = 0;
+    public const int STATUS_SUCCESS = 0x00000000;
+    public const int STATUS_ACCESS_DENIED = unchecked((int)0xC0000022);
+    public const int STATUS_CLOUD_FILE_UNSUCCESSFUL = unchecked((int)0xC000CF04);
+
+    [Flags]
+    public enum CF_CALLBACK_RENAME_FLAGS : uint
+    {
+        NONE = 0x00000000,
+        IS_DIRECTORY = 0x00000001,
+        SOURCE_IN_SCOPE = 0x00000002,
+        TARGET_IN_SCOPE = 0x00000004
+    }
+
+    [Flags]
+    public enum CF_UPDATE_FLAGS : uint
+    {
+        NONE = 0x00000000,
+        VERIFY_IN_SYNC = 0x00000001,
+        MARK_IN_SYNC = 0x00000002,
+        DEHYDRATE = 0x00000004,
+        ENABLE_ON_DEMAND_POPULATION = 0x00000008,
+        DISABLE_ON_DEMAND_POPULATION = 0x00000010,
+        REMOVE_FILE_IDENTITY = 0x00000020,
+        CLEAR_IN_SYNC = 0x00000040,
+        REMOVE_PROPERTY = 0x00000080,
+        PASSTHROUGH_FS_METADATA = 0x00000100,
+        ALWAYS_FULL = 0x00000200,
+        ALLOW_PARTIAL = 0x00000400
+    }
 
     [Flags]
     public enum CF_REGISTER_FLAGS : uint
@@ -403,11 +432,44 @@ public static unsafe class CfApiNative
         IntPtr overlapped);
 
     [DllImport("cldapi.dll")]
+    public static extern int CfUpdatePlaceholder(
+        IntPtr fileHandle,
+        IntPtr fsMetadata,
+        IntPtr fileIdentity,
+        uint fileIdentityLength,
+        IntPtr dehydrateRangeArray,
+        uint dehydrateRangeCount,
+        CF_UPDATE_FLAGS updateFlags,
+        out long updateUsn,
+        IntPtr overlapped);
+
+    [DllImport("cldapi.dll")]
     public static extern int CfSetInSyncState(
         IntPtr fileHandle,
         CF_IN_SYNC_STATE inSyncState,
         CF_SET_IN_SYNC_FLAGS inSyncFlags,
         IntPtr inSyncUsn);
+
+    [DllImport("cldapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern int CfOpenFileWithOplock(string filePath, uint flags, out IntPtr protectedHandle);
+
+    [DllImport("cldapi.dll")]
+    public static extern void CfCloseHandle(IntPtr protectedHandle);
+
+    [DllImport("cldapi.dll")]
+    private static extern int CfGetPlaceholderInfo(IntPtr handle, uint infoClass,
+        [Out] byte[] buffer, uint length, out uint returned);
+
+    // CF_PLACEHOLDER_STANDARD_INFO has a variable-length FileIdentity after its fixed prefix.
+    public static (long OnDisk, long Dirty, CF_PIN_STATE Pin, bool Synced) ReadStorage(IntPtr handle)
+    {
+        var buffer = new byte[8192];
+        var hr = CfGetPlaceholderInfo(handle, 1, buffer, (uint)buffer.Length, out var size);
+        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+        if (size < 40) throw new IOException("Windows 返回的占位符信息不完整");
+        return (BitConverter.ToInt64(buffer, 0), BitConverter.ToInt64(buffer, 16),
+            (CF_PIN_STATE)BitConverter.ToUInt32(buffer, 32), BitConverter.ToUInt32(buffer, 36) == 1);
+    }
 
     [DllImport("cldapi.dll")]
     public static extern int CfSetPinState(

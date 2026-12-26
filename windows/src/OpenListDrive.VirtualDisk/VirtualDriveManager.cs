@@ -47,6 +47,7 @@ public sealed class VirtualDriveManager : IDisposable
 
     public event Action? MountsChanged;
     public event Action<CloudActivityEvent>? ActivityRecorded;
+    public Action<Guid, string, string?>? CredentialsResynced { get; set; }
     public Func<string, Guid, string, TransferOrigin, string?, bool, Func<RemoteFileItem?, Task>?, Task>? EnqueueUploadTaskAsync { get; set; }
 
     public VirtualDriveManager(
@@ -148,6 +149,27 @@ public sealed class VirtualDriveManager : IDisposable
     {
         var letter = char.ToUpperInvariant(config.DriveLetter);
         var password = _passwordResolver?.Invoke(config.SiteId);
+
+        // Preflight WebDAV auth + `webdav_manage` permission bit before launching rclone so MKCOL/MOVE never hit 403!
+        if (!site.IsWebDav && site.WebDavEndpointUri is { } davUri && _clientResolver(config.SiteId) is { } client)
+        {
+            var (ready, effectivePass, diag) = await client.EnsureWebDavWriteAccessAsync(
+                davUri,
+                site.Username,
+                password,
+                allowLocalAdminPasswordSync: site.IsLocal,
+                ct);
+            if (!string.IsNullOrEmpty(effectivePass) && !string.Equals(effectivePass, password, StringComparison.Ordinal))
+            {
+                password = effectivePass;
+                CredentialsResynced?.Invoke(site.Id, effectivePass, client.CurrentToken);
+            }
+            if (ready)
+                DiagnosticLogger.Shared.Info("VirtualDisk", $"WebDAV preflight OK for {letter}: -> {diag}");
+            else
+                DiagnosticLogger.Shared.Warn("VirtualDisk", $"WebDAV preflight warning for {letter}: -> {diag}");
+        }
+
         var rcloneProc = await RcloneMountProcess.StartAsync(
             RcloneExecutablePath!,
             config,

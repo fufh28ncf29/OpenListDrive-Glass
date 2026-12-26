@@ -27,6 +27,7 @@ final class MobileAudioPlayerController: ObservableObject {
     @Published private(set) var repeatMode: MobileAudioRepeatMode = .all
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
+    @Published private(set) var volume: Float = 0.9
     @Published private(set) var lyrics: [SharedCoreBridge.LyricLine] = []
     @Published private(set) var activeLyricIndex: Int = -1
     @Published var lrclibAutoFetchEnabled: Bool = true
@@ -157,6 +158,12 @@ final class MobileAudioPlayerController: ObservableObject {
         else { shuffleOrder = [] }
     }
 
+    func setVolume(_ value: Double) {
+        let clamped = Float(max(0.0, min(1.0, value)))
+        volume = clamped
+        player?.volume = clamped
+    }
+
     func cycleRepeat() {
         switch repeatMode {
         case .off: repeatMode = .all
@@ -198,6 +205,7 @@ final class MobileAudioPlayerController: ObservableObject {
         let asset = AVURLAsset(url: streamURL, options: options)
         let playerItem = AVPlayerItem(asset: asset)
         let p = AVPlayer(playerItem: playerItem)
+        p.volume = volume
         player = p
         attachObservers(to: p, item: playerItem, expectedGeneration: expectedGeneration)
         p.play()
@@ -399,182 +407,346 @@ final class MobileAudioPlayerController: ObservableObject {
     }
 }
 
-/// Floating Apple Liquid Glass mini-player capsule for iOS & LiveContainer.
+/// Floating Apple Liquid Glass mini-player capsule + Full-Screen Apple Music / OuterTune Immersive Stage for iOS & LiveContainer.
 struct MobileLiquidGlassMiniPlayer: View {
     @ObservedObject var controller = MobileAudioPlayerController.shared
-    @State private var sheetTab = 0
+    @State private var showLyrics = false
+    @State private var showQueueSheet = false
+
+    private func paletteColors(for title: String) -> [Color] {
+        let palettes: [[Color]] = [
+            [Color(red: 0.11, green: 0.21, blue: 0.34), Color(red: 0.27, green: 0.48, blue: 0.62), Color(red: 0.05, green: 0.08, blue: 0.13)],
+            [Color(red: 0.29, green: 0.10, blue: 0.26), Color(red: 0.54, green: 0.19, blue: 0.41), Color(red: 0.07, green: 0.05, blue: 0.09)],
+            [Color(red: 0.11, green: 0.26, blue: 0.20), Color(red: 0.18, green: 0.42, blue: 0.31), Color(red: 0.04, green: 0.09, blue: 0.07)],
+            [Color(red: 0.36, green: 0.13, blue: 0.09), Color(red: 0.65, green: 0.26, blue: 0.27), Color(red: 0.10, green: 0.05, blue: 0.05)],
+            [Color(red: 0.17, green: 0.18, blue: 0.26), Color(red: 0.31, green: 0.36, blue: 0.46), Color(red: 0.06, green: 0.07, blue: 0.10)]
+        ]
+        let idx = abs(title.hashValue) % palettes.count
+        return palettes[idx]
+    }
 
     var body: some View {
         if let track = controller.currentEntry {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.gradient)
-                        .frame(width: 36, height: 36)
-                    Image(systemName: "music.note")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+            let progress = controller.duration > 0 ? min(1, max(0, controller.currentTime / controller.duration)) : 0
+            let colors = paletteColors(for: track.title)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(LinearGradient(colors: Array(colors.prefix(2)), startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "music.note")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if controller.activeLyricIndex >= 0 && controller.activeLyricIndex < controller.lyrics.count {
-                        Text(controller.lyrics[controller.activeLyricIndex].text)
-                            .font(.caption2)
-                            .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                    } else {
-                        Text("\(max(controller.currentIndex + 1, 0))/\(controller.queue.count) · \(track.folderPath)")
-                            .font(.caption2)
+                        if controller.activeLyricIndex >= 0 && controller.activeLyricIndex < controller.lyrics.count {
+                            Text(controller.lyrics[controller.activeLyricIndex].text)
+                                .font(.caption2)
+                                .foregroundStyle(Color.accentColor)
+                                .lineLimit(1)
+                        } else {
+                            Text("\(max(controller.currentIndex + 1, 0))/\(controller.queue.count) · \(track.folderPath)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { controller.showExpandedSheet = true }
+
+                    Spacer(minLength: 4)
+
+                    Button { controller.togglePlayPause() } label: {
+                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { controller.next(userInitiated: true) } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.subheadline)
+                            .frame(width: 28, height: 32)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { controller.stopAndClose() } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .frame(width: 26, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.primary.opacity(0.08))
+                        Rectangle().fill(Color.accentColor)
+                            .frame(width: geo.size.width * progress)
                     }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { controller.showExpandedSheet = true }
-
-                Spacer(minLength: 4)
-
-                Button { controller.togglePlayPause() } label: {
-                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-
-                Button { controller.next(userInitiated: true) } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.subheadline)
-                        .frame(width: 28, height: 32)
-                }
-                .buttonStyle(.plain)
-
-                Button { controller.stopAndClose() } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 32)
-                }
-                .buttonStyle(.plain)
+                .frame(height: 2.5)
+                .clipShape(Capsule())
+                .padding(.horizontal, 14)
+                .padding(.bottom, 2)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
             .liquidGlassCapsule(interactive: true)
             .shadow(color: .black.opacity(0.16), radius: 14, x: 0, y: 6)
             .padding(.horizontal, 14)
-            .sheet(isPresented: $controller.showExpandedSheet) {
-                expandedPlayerSheet(track: track)
+            .fullScreenCover(isPresented: $controller.showExpandedSheet) {
+                immersiveNowPlayingStage(track: track)
             }
         }
     }
 
-    private func expandedPlayerSheet(track: MobileAudioQueueEntry) -> some View {
-        NavigationStack {
+    private func immersiveNowPlayingStage(track: MobileAudioQueueEntry) -> some View {
+        let colors = paletteColors(for: track.title)
+        return ZStack {
+            // Dynamic luminous Apple Music / OuterTune backdrop
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            RadialGradient(
+                colors: [colors[1].opacity(0.55), Color.clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 340
+            )
+            .ignoresSafeArea()
+            Color.black.opacity(showLyrics ? 0.34 : 0.18).ignoresSafeArea()
+
             VStack(spacing: 16) {
-                VStack(spacing: 4) {
-                    Text(track.title)
-                        .font(.title3.weight(.bold))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                    Text(track.folderPath)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 8)
-
-                VStack(spacing: 4) {
-                    Slider(
-                        value: Binding(get: { controller.currentTime }, set: { controller.seek(to: $0) }),
-                        in: 0...max(controller.duration, 1)
-                    )
-                    HStack {
-                        Text(formatClock(controller.currentTime))
-                        Spacer()
-                        Text(formatClock(controller.duration))
+                // Top bar
+                HStack {
+                    Button { controller.showExpandedSheet = false } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
                     }
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 28) {
-                    Button { controller.toggleShuffle() } label: {
-                        Image(systemName: "shuffle")
-                            .foregroundStyle(controller.isShuffle ? Color.accentColor : .secondary)
-                    }
-                    Button { controller.previous() } label: {
-                        Image(systemName: "backward.fill").font(.title3)
-                    }
-                    Button { controller.togglePlayPause() } label: {
-                        Image(systemName: controller.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 46))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    Button { controller.next(userInitiated: true) } label: {
-                        Image(systemName: "forward.fill").font(.title3)
-                    }
-                    Button { controller.cycleRepeat() } label: {
-                        Image(systemName: controller.repeatMode == .one ? "repeat.1" : "repeat")
-                            .foregroundStyle(controller.repeatMode == .off ? .secondary : Color.accentColor)
-                    }
-                }
-                .buttonStyle(.plain)
-
-                Picker("", selection: $sheetTab) {
-                    Text("播放队列 (\(controller.queue.count))").tag(0)
-                    Text("歌词").tag(1)
-                }
-                .pickerStyle(.segmented)
-
-                if sheetTab == 0 {
-                    List(controller.queue) { entry in
-                        Button {
-                            controller.selectEntry(entry.id)
-                        } label: {
-                            HStack {
-                                Image(systemName: entry.id == controller.currentEntryID ? "speaker.wave.2.fill" : "music.note")
-                                    .foregroundStyle(entry.id == controller.currentEntryID ? Color.accentColor : .secondary)
-                                Text(entry.title)
-                                    .fontWeight(entry.id == controller.currentEntryID ? .semibold : .regular)
-                                    .lineLimit(1)
-                            }
+                    Spacer()
+                    VStack(spacing: 2) {
+                        Text("正在播放")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.72))
+                        if !controller.lyricSourceLabel.isEmpty {
+                            Text(controller.lyricSourceLabel)
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.55))
                         }
-                        .buttonStyle(.plain)
                     }
-                    .listStyle(.plain)
-                } else if controller.lyrics.isEmpty {
                     Spacer()
-                    Text("同目录未找到同名 .lrc 歌词文件")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
+                    Button { showQueueSheet = true } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.title3)
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                    }
+                }
+                .padding(.horizontal, 14)
+
+                // Main Artwork <-> Auto-Scrolling Bilingual Lyrics Crossfade
+                if showLyrics {
+                    immersiveLyricsScroll
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(controller.lyrics) { line in
-                                let active = line.id == controller.activeLyricIndex
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(line.text)
-                                        .font(active ? .body.weight(.semibold) : .callout)
-                                        .foregroundStyle(active ? Color.accentColor : .secondary)
-                                    if let tr = line.translation {
-                                        Text(tr).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
+                    Spacer(minLength: 4)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(LinearGradient(colors: Array(colors.prefix(2)), startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: 320)
+                            .shadow(color: .black.opacity(0.45), radius: 28, x: 0, y: 16)
+                        VStack(spacing: 12) {
+                            Image(systemName: "opticaldisc.fill")
+                                .font(.system(size: 92))
+                                .foregroundStyle(.white.opacity(0.84))
+                            Text("轻触切换同步歌词")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.62))
                         }
-                        .padding(.vertical, 8)
+                    }
+                    .scaleEffect(controller.isPlaying ? 1.0 : 0.88)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.72), value: controller.isPlaying)
+                    .padding(.horizontal, 28)
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.25)) { showLyrics = true }
+                    }
+                    Spacer(minLength: 4)
+                }
+
+                // Title + Lyrics / Queue Controls
+                VStack(spacing: 12) {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(track.title)
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(track.folderPath)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.70))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.25)) { showLyrics.toggle() }
+                        } label: {
+                            Image(systemName: "quote.bubble.fill")
+                                .font(.title3)
+                                .foregroundStyle(showLyrics ? Color(red: 0.45, green: 0.72, blue: 1.0) : .white.opacity(0.85))
+                                .padding(10)
+                                .background(.white.opacity(showLyrics ? 0.18 : 0.08), in: Circle())
+                        }
+                    }
+
+                    // Progress Scrubber
+                    VStack(spacing: 4) {
+                        Slider(
+                            value: Binding(get: { controller.currentTime }, set: { controller.seek(to: $0) }),
+                            in: 0...max(controller.duration, 1)
+                        )
+                        .tint(.white)
+                        HStack {
+                            Text(formatClock(controller.currentTime))
+                            Spacer()
+                            Text(formatClock(controller.duration))
+                        }
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.72))
+                    }
+
+                    // 5-Button OuterTune / Apple Music Transport Bar
+                    HStack(spacing: 26) {
+                        Button { controller.toggleShuffle() } label: {
+                            Image(systemName: "shuffle")
+                                .font(.title3)
+                                .foregroundStyle(controller.isShuffle ? Color(red: 0.45, green: 0.72, blue: 1.0) : .white.opacity(0.65))
+                        }
+                        Button { controller.previous() } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.title2)
+                                .foregroundStyle(.white)
+                        }
+                        Button { controller.togglePlayPause() } label: {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: controller.isPlaying ? 22 : 34, style: .continuous)
+                                    .fill(Color.white)
+                                    .frame(width: 68, height: 68)
+                                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.title.weight(.bold))
+                                    .foregroundStyle(Color.black.opacity(0.9))
+                            }
+                            .animation(.easeInOut(duration: 0.2), value: controller.isPlaying)
+                        }
+                        Button { controller.next(userInitiated: true) } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.title2)
+                                .foregroundStyle(.white)
+                        }
+                        Button { controller.cycleRepeat() } label: {
+                            Image(systemName: controller.repeatMode == .one ? "repeat.1" : "repeat")
+                                .font(.title3)
+                                .foregroundStyle(controller.repeatMode == .off ? .white.opacity(0.65) : Color(red: 0.45, green: 0.72, blue: 1.0))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 6)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+            }
+        }
+        .sheet(isPresented: $showQueueSheet) {
+            NavigationStack {
+                List(controller.queue) { entry in
+                    Button {
+                        controller.selectEntry(entry.id)
+                    } label: {
+                        HStack {
+                            Image(systemName: entry.id == controller.currentEntryID ? "waveform" : "music.note")
+                                .foregroundStyle(entry.id == controller.currentEntryID ? Color.accentColor : .secondary)
+                            Text(entry.title)
+                                .fontWeight(entry.id == controller.currentEntryID ? .semibold : .regular)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listStyle(.plain)
+                .navigationTitle("播放队列 (\(controller.queue.count))")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { showQueueSheet = false }
                     }
                 }
             }
-            .padding(.horizontal, 18)
-            .navigationTitle("正在播放")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { controller.showExpandedSheet = false }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var immersiveLyricsScroll: some View {
+        Group {
+            if controller.lyrics.isEmpty {
+                VStack(spacing: 10) {
+                    Spacer()
+                    Image(systemName: "quote.bubble").font(.largeTitle).foregroundStyle(.white.opacity(0.45))
+                    Text("暂无同步歌词").font(.headline).foregroundStyle(.white.opacity(0.8))
+                    Text("自动读取同目录 .lrc 及网易云 / LRCLIB 双语歌词")
+                        .font(.caption).foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                }
+                .padding()
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 18) {
+                            Spacer().frame(height: 110)
+                            ForEach(Array(controller.lyrics.enumerated()), id: \.offset) { idx, line in
+                                let active = idx == controller.activeLyricIndex
+                                Button {
+                                    controller.seek(to: Double(line.timeMs) / 1000.0)
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Text(line.text)
+                                            .font(active ? .title2.weight(.bold) : .title3.weight(.medium))
+                                            .foregroundStyle(.white.opacity(active ? 1.0 : 0.38))
+                                            .multilineTextAlignment(.center)
+                                        if let tr = line.translation, !tr.isEmpty {
+                                            Text(tr)
+                                                .font(active ? .callout : .footnote)
+                                                .foregroundStyle(Color(red: 0.75, green: 0.87, blue: 1.0).opacity(active ? 0.95 : 0.35))
+                                                .multilineTextAlignment(.center)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.horizontal, 24)
+                                    .scaleEffect(active ? 1.04 : 0.96)
+                                    .animation(.easeOut(duration: 0.24), value: active)
+                                }
+                                .buttonStyle(.plain)
+                                .id(idx)
+                            }
+                            Spacer().frame(height: 140)
+                        }
+                    }
+                    .onChange(of: controller.activeLyricIndex) { _, newIdx in
+                        if newIdx >= 0 && newIdx < controller.lyrics.count {
+                            withAnimation(.easeInOut(duration: 0.32)) {
+                                proxy.scrollTo(newIdx, anchor: .center)
+                            }
+                        }
+                    }
                 }
             }
         }

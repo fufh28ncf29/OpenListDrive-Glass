@@ -78,11 +78,43 @@
                         <TextBlock Text="列表" />
                     </StackPanel>
                 </Button>
+                <ToggleButton x:Name="MultiSelectToggleBtn" Click="MultiSelectToggle_Click" ToolTipService.ToolTip="开启触屏/复选框多选模式（桌面端亦可直接按住 Ctrl / Shift 点击多选）">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE762;" FontSize="14" />
+                        <TextBlock Text="多选" />
+                    </StackPanel>
+                </ToggleButton>
+                <Button Content="移动到…" Click="MoveSelected_Click" ToolTipService.ToolTip="将选中的文件夹或文件移动到指定云盘目录（同盘秒速移动，跨盘自动迁移）" />
+                <Button Content="复制到…" Click="CopySelected_Click" ToolTipService.ToolTip="将选中的文件夹或文件复制到指定云盘目录" />
                 <Button Content="下载" Click="DownloadSelected_Click" />
                 <Button Content="分享" Click="ShareSelected_Click" />
                 <Button Content="重命名" Click="RenameSelected_Click" />
                 <Button Content="删除" Click="DeleteSelected_Click" />
             </views:CommandWrapPanel>
+            <!-- Liquid Glass Multi-Select Batch Action Bar (auto-appears when 1+ items selected) -->
+            <Border x:Name="MultiSelectActionBar"
+                    Visibility="Collapsed"
+                    Style="{StaticResource LiquidGlassCapsuleStyle}"
+                    Padding="12,6">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE73A;" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="MultiSelectCountText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button Content="移动到…" Style="{ThemeResource AccentButtonStyle}" Click="MoveSelected_Click" Padding="12,4" />
+                        <Button Content="复制到…" Click="CopySelected_Click" Padding="12,4" />
+                        <Button Content="下载" Click="DownloadSelected_Click" Padding="10,4" />
+                        <Button Content="删除" Click="DeleteSelected_Click" Padding="10,4" />
+                        <Button Content="全选" Click="SelectAll_Click" Padding="10,4" />
+                        <Button Content="取消" Click="ClearSelection_Click" Padding="10,4" />
+                    </StackPanel>
+                </Grid>
+            </Border>
             <Grid ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -135,6 +167,7 @@
                 <!-- 1. Gorgeous Large-Card Grid View (Default! Virtualized on-demand thumbnails) -->
                 <GridView x:Name="FilesGridView" SizeChanged="ResizeTiles" Loaded="TilesLoaded"
                           SelectionMode="Extended"
+                          SelectionChanged="FilesContainer_SelectionChanged"
                           IsDoubleTapEnabled="True"
                           ContainerContentChanging="FilesContainer_ContainerContentChanging"
                           Tapped="FilesContainer_Tapped"
@@ -165,11 +198,14 @@
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="复制到其他云盘…" Click="CopyToCloudDrive_Click">
+                            <MenuFlyoutItem Text="移动到目录…" Click="MoveSelected_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="复制到目录…" Click="CopySelected_Click">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem Text="移动到其他云盘…" Click="MoveToCloudDrive_Click">
-                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                            <MenuFlyoutItem Text="跨云盘任务迁移…" Click="MoveToCloudDrive_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE753;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="重命名" Click="RenameSelected_Click" />
@@ -285,6 +321,7 @@
                 <ListView x:Name="FilesListView"
                           Visibility="Collapsed"
                           SelectionMode="Extended"
+                          SelectionChanged="FilesContainer_SelectionChanged"
                           IsDoubleTapEnabled="True"
                           ContainerContentChanging="FilesContainer_ContainerContentChanging"
                           Tapped="FilesContainer_Tapped"
@@ -312,11 +349,14 @@
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="复制到其他云盘…" Click="CopyToCloudDrive_Click">
+                            <MenuFlyoutItem Text="移动到目录…" Click="MoveSelected_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="复制到目录…" Click="CopySelected_Click">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem Text="移动到其他云盘…" Click="MoveToCloudDrive_Click">
-                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                            <MenuFlyoutItem Text="跨云盘任务迁移…" Click="MoveToCloudDrive_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE753;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="重命名" Click="RenameSelected_Click" />
@@ -369,5 +409,6 @@
         <Grid Grid.Row="4">
             <TextBlock x:Name="FooterIndexText" FontSize="12" Opacity="0.68" />
         </Grid>
+        <Grid x:Name="ReaderHost" Grid.RowSpan="5" Visibility="Collapsed" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
     </Grid>
 </Page>

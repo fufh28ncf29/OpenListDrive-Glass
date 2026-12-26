@@ -17,9 +17,16 @@ def run(*args, **opts):
     subprocess.run([str(x) for x in args], check=True, **opts)
 
 def download(url, target, sha):
-    run('curl' if mac else 'curl.exe','-fsSL','--retry','4','--max-time','240',url,'-o',target)
+    run('curl' if mac else 'curl.exe','-fsSL','--retry','6','--retry-delay','3','--retry-all-errors','--max-time','240',url,'-o',target)
     if sha and hashlib.sha256(target.read_bytes()).hexdigest() != sha:
         raise RuntimeError('Digest mismatch for '+target.name)
+
+def bundled(name, target, sha):
+    # Copy byte-for-byte on Windows too. All digests are from the originally pinned releases.
+    source = root/'shared/cinema/vendor'/name
+    if hashlib.sha256(source.read_bytes()).hexdigest() != sha:
+        raise RuntimeError('Digest mismatch for '+name)
+    shutil.copyfile(source, target)
 
 version = 'v24.14.1'
 base = f'https://nodejs.org/dist/{version}/'
@@ -62,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
         exe = ff/(tool if mac else tool+'.exe')
         if not exe.exists(): raise RuntimeError('Missing '+str(exe))
         if can_exec: run(exe,'-version',timeout=20)
-    download('https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3',ff/'GPLv3.txt',
+    bundled('COPYING.GPLv3',ff/'GPLv3.txt',
              '8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903')
     ui = dest/'ui'
     ui.mkdir(exist_ok=True)
@@ -71,15 +78,15 @@ with tempfile.TemporaryDirectory() as tmp:
     run('tar','-xf',tmp/'uosc.zip','-C',ui)
     for asset in ('fonts/uosc_icons.otf','scripts/uosc/main.lua','scripts/uosc/intl/zh-hans.json'):
         if not (ui/asset).exists(): raise RuntimeError('Missing '+asset)
-    download('https://raw.githubusercontent.com/tomasklaen/uosc/5.13.0/LICENSE.LGPL',ui/'LGPLv2.1.txt',
+    bundled('LICENSE.LGPL',ui/'LGPLv2.1.txt',
              'dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551')
     (ui/'script-opts').mkdir(exist_ok=True)
     shutil.copy2(root/'shared/cinema/uosc.conf',ui/'script-opts/uosc.conf')
-    tf_sha = '330d25ff55c749046051370a2afe5cd045e8f9fe'
-    download(f'https://raw.githubusercontent.com/po5/thumbfast/{tf_sha}/thumbfast.lua',
+    # po5/thumbfast @ 330d25ff55c749046051370a2afe5cd045e8f9fe
+    bundled('thumbfast.lua',
              ui/'scripts/thumbfast.lua',
              'ff7ce48f324044af84d3e351bdba3b26507260d0057368e532175db142b99d99')
-    download(f'https://raw.githubusercontent.com/po5/thumbfast/{tf_sha}/LICENSE',
+    bundled('LICENSE.thumbfast',
              ui/'MPL-2.0-thumbfast.txt',
              '3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04')
     shutil.copy2(root/'shared/cinema/thumbfast.conf',ui/'script-opts/thumbfast.conf')
@@ -104,6 +111,26 @@ with tempfile.TemporaryDirectory() as tmp:
         exe = app/'Contents/MacOS/mpv'
     else:
         exe = next(player.rglob('mpv.exe'))
+        # Some "full" archives also include the client DLL. Prefer the same pinned build.
+        dll = next(player.rglob('libmpv-2.dll'), None)
+        if not dll:
+            lib_url, lib_sha = {
+                'arm64': ('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-aarch64-20261210-git-afd386480c.7z',
+                          '2d6c2be4386b90a7f93340df0382272b16769849e1002a055a85dbc7a31786d9'),
+                'x64': ('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z',
+                          '9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5'),
+            }[arch]
+            download(lib_url, tmp/'mpv-dev.7z', lib_sha)
+            libdir = tmp/'mpv-dev'
+            run('7z.exe','x','-y',tmp/'mpv-dev.7z','-o'+str(libdir))
+            dll = next(libdir.rglob('libmpv-2.dll'))
+            for notice in libdir.rglob('*'):
+                if notice.is_file() and notice.name.lower().startswith(('copying','license')):
+                    shutil.copy2(notice, dest/('libmpv-'+notice.name))
+        target = dest.parent/'libmpv-2.dll'
+        shutil.copy2(dll, target)
+        run(sys.executable,root/'scripts/check-libmpv.py',target,arch,timeout=50)
+        shutil.copy2(root/'engine-go/internal/api/workbench/LICENSE.react.txt',dest.parent/'LICENSE.react.txt')
     (dest/'player-path.txt').write_text(exe.relative_to(dest).as_posix(),encoding='utf-8')
     if can_exec:
         run(exe,'--no-config','--version',timeout=30)

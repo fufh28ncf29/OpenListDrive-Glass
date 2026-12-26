@@ -645,14 +645,25 @@ public final class LocalWebDAVBridge: @unchecked Sendable {
     }
 
     private func rewriteDestinationHeader(_ raw: String) -> String? {
-        guard var dest = URLComponents(string: raw),
-              let upComps = URLComponents(url: upstreamBaseURL, resolvingAgainstBaseURL: false) else {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let upComps = URLComponents(url: upstreamBaseURL, resolvingAgainstBaseURL: false),
+              let scheme = upComps.scheme,
+              let host = upComps.host else {
             return nil
         }
-        dest.scheme = upComps.scheme
-        dest.host = upComps.host
-        dest.port = upComps.port
-        return dest.url?.absoluteString
+        let authority = upComps.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+        // Preserve already-percent-encoded UTF-8 paths verbatim so WebDAV MOVE on Chinese folder names never double-encodes!
+        if let schemeEnd = trimmed.range(of: "://") {
+            let afterScheme = trimmed[schemeEnd.upperBound...]
+            if let slashIdx = afterScheme.firstIndex(of: "/") {
+                return authority + String(afterScheme[slashIdx...])
+            }
+            return authority + "/"
+        }
+        if trimmed.hasPrefix("/") {
+            return authority + trimmed
+        }
+        return nil
     }
 
     // MARK: - Low-Level NWConnection I/O

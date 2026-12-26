@@ -153,6 +153,96 @@ public actor OpenListClient {
         return data.toDomain()
     }
 
+    public static let fullWebDAVPermissionMask = 0x3FF
+
+    /// Verifies Basic Auth against `/dav/` and ensures admin users carry `webdav_read` (256) + `webdav_manage` (512)
+    /// so rclone `MKCOL` / `MOVE` / `PUT` / `DELETE` never fail with `403 Forbidden`.
+    public func ensureWebDAVWriteAccess(
+        webDAVURL: URL,
+        username: String,
+        password: String,
+        allowLocalAdminPasswordSync: Bool
+    ) async -> (ready: Bool, effectivePassword: String, diagnostic: String) {
+        let normalizedDAV = webDAVURL.absoluteString.hasSuffix("/")
+            ? webDAVURL
+            : (URL(string: webDAVURL.absoluteString + "/") ?? webDAVURL)
+        var effectiveUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if effectiveUser.isEmpty { effectiveUser = "admin" }
+        var effectivePass = password
+
+        let meInfo = try? await me()
+        if let me = meInfo, !me.username.isEmpty {
+            effectiveUser = me.username
+        }
+
+        if let me = meInfo, me.isAdmin, (me.permission & Self.fullWebDAVPermissionMask) != Self.fullWebDAVPermissionMask {
+            let body: [String: Any] = [
+                "id": me.id,
+                "username": me.username,
+                "password": "",
+                "base_path": me.basePath,
+                "role": me.role,
+                "permission": me.permission | Self.fullWebDAVPermissionMask,
+                "disabled": me.disabled
+            ]
+            let _: EmptyResponseData? = try? await requestOptionalJSON(method: "POST", path: "/api/admin/user/update", bodyObject: body, requiresAuth: true)
+        }
+
+        var status = await probeWebDAVAuth(url: normalizedDAV, username: effectiveUser, password: effectivePass)
+        if status == 207 || status == 200 {
+            let canManage = meInfo.map { $0.isAdmin || ($0.permission & (1 << 9)) != 0 } ?? true
+            if !canManage {
+                return (false, effectivePass, "账号 \(effectiveUser) 缺少 OpenList「WebDAV 管理」权限，请在后台开启 WebDAV 管理。")
+            }
+            return (true, effectivePass, "WebDAV Basic Auth verified (\(status)) as \(effectiveUser)")
+        }
+
+        if allowLocalAdminPasswordSync, let me = meInfo, me.isAdmin {
+            if effectivePass.isEmpty {
+                effectivePass = "OpenList-" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8))
+            }
+            let body: [String: Any] = [
+                "id": me.id,
+                "username": me.username,
+                "password": effectivePass,
+                "base_path": me.basePath,
+                "role": me.role,
+                "permission": me.permission | Self.fullWebDAVPermissionMask,
+                "disabled": false
+            ]
+            let updated: EmptyResponseData?? = try? await requestOptionalJSON(method: "POST", path: "/api/admin/user/update", bodyObject: body, requiresAuth: true)
+            if updated != nil {
+                _ = try? await login(username: me.username, password: effectivePass)
+                status = await probeWebDAVAuth(url: normalizedDAV, username: effectiveUser, password: effectivePass)
+                if status == 207 || status == 200 {
+                    return (true, effectivePass, "Local WebDAV password resynced & verified (\(status))")
+                }
+            }
+        }
+        return (false, effectivePass, "WebDAV 凭据预检返回 HTTP \(status)（user=\(effectiveUser)）")
+    }
+
+    private func probeWebDAVAuth(url: URL, username: String, password: String) async -> Int {
+        var req = URLRequest(url: url)
+        req.httpMethod = "PROPFIND"
+        req.timeoutInterval = 8
+        req.setValue("0", forHTTPHeaderField: "Depth")
+        req.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+        if !username.isEmpty && !password.isEmpty {
+            let b64 = Data("\(username):\(password)".utf8).base64EncodedString()
+            req.setValue("Basic \(b64)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = Data("""
+        <?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>
+        """.utf8)
+        do {
+            let (_, resp) = try await session.data(for: req)
+            return (resp as? HTTPURLResponse)?.statusCode ?? 503
+        } catch {
+            return 503
+        }
+    }
+
     // MARK: - File System APIs
 
     public func listDirectory(

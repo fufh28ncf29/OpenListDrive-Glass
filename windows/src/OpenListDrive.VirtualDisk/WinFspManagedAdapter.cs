@@ -15,8 +15,8 @@ namespace OpenListDrive.VirtualDisk;
 /// </summary>
 internal sealed class OpenListWinFspAdapter : FileSystemBase
 {
-    private const uint FILE_DIRECTORY_FILE = 0x00000001;
-    private const uint CleanupDelete = 0x01;
+    private new const uint FILE_DIRECTORY_FILE = 0x00000001;
+    private new const uint CleanupDelete = 0x01;
     private const int StatusMediaWriteProtected = unchecked((int)0xC00000A2);
     private const int StatusIoDeviceError = unchecked((int)0xC0000185);
 

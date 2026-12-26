@@ -38,8 +38,9 @@ data class ParsedMediaIdentity(
 )
 
 object MediaTitleParser {
-    private val sxeRegex = Regex("""(?i)\bS(\d{1,2})[\s._-]*E(\d{1,3})\b""")
-    private val xFormatRegex = Regex("""(?i)\b(\d{1,2})x(\d{2,3})\b""")
+    // Use ASCII-alphanumeric boundary instead of \b so CJK-glued titles like `好想做一次S01E02.mp4` match cleanly!
+    private val sxeRegex = Regex("""(?i)(?<![A-Za-z0-9])S(\d{1,2})[\s._-]*E(\d{1,4})(?![A-Za-z0-9])""")
+    private val xFormatRegex = Regex("""(?i)(?<![A-Za-z0-9])(\d{1,2})x(\d{2,3})(?![A-Za-z0-9])""")
     private val cnEpisodeRegex = Regex("""第\s*(\d{1,3})\s*[集话話]""")
     private val cnSeasonRegex = Regex("""第\s*(\d{1,2})\s*季""")
     private val bracketEpRegex = Regex("""[\[\(【]\s*(?:EP?|OVA|SP)?\s*(\d{2,3})(?:v\d)?\s*[\]\)】]""", RegexOption.IGNORE_CASE)
@@ -51,6 +52,8 @@ object MediaTitleParser {
     private val noiseRegex = Regex(
         """(?i)(\b(2160p|4k|1080p|720p|480p|uhd|remux|bluray|bdrip|web-dl|webrip|hdtv|x264|x265|h264|h265|hevc|av1|10bit|hdr10\+?|hdr|dv|dovi|aac|ac3|eac3|dts|dts-hd|truehd|atmos|flac|chs|cht|gb|big5|ass|srt|mp4|mkv|avi|mov|ts|m2ts)\b|\[[^\]]*\]|【[^】]*】|\([^\)]*\))"""
     )
+    private val bracketTitleRegex = Regex("""(?:\[([^\]]+)\]|【([^】]+)】)""")
+    private val bracketNoiseRegex = Regex("""(?i)^(全\d|第?\d+[-~]\d+季|中字|中英|双语|国语|英语|日语|韩语|蓝光|高码|内封|特效|字幕|1080p|2160p|4k|720p|\d+(\.\d+)?[gm]b?$|hdr|sdr|dv|remux|web-dl)""")
 
     fun parse(fileName: String, parentFolderName: String = ""): ParsedMediaIdentity {
         val stem = fileName.substringBeforeLast('.')
@@ -112,6 +115,12 @@ object MediaTitleParser {
                 .replace('_', ' ')
                 .replace(Regex("""\s+"""), " ")
                 .trim(' ', '-', '—', '·')
+            if (rawTitle.isBlank()) {
+                rawTitle = bracketTitleRegex.findAll(parentFolderName)
+                    .map { (it.groupValues[1].ifBlank { it.groupValues[2] }).trim() }
+                    .firstOrNull { it.isNotBlank() && !bracketNoiseRegex.containsMatchIn(it) }
+                    .orEmpty()
+            }
         }
         if (rawTitle.isBlank()) rawTitle = stem
 

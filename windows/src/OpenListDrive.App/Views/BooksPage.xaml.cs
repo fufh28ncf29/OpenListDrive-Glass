@@ -1,187 +1,283 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 using OpenListDrive.App.State;
-using OpenListDrive.App.Views.Dialogs;
+using OpenListDrive.Core.Logging;
 using OpenListDrive.Core.Models;
 using OpenListDrive.Core.Storage;
 
 namespace OpenListDrive.App.Views;
 
-public sealed record BookTileVm(RemoteFileItem File, string Kind, string FormatBadge, double ProgressPercent, string SavedCfi, SolidColorBrush SpineBrush)
-{
-    public string DisplayTitle => Path.GetFileNameWithoutExtension(File.Name);
-    public string Subtitle => ProgressPercent > 0.5
-        ? $"已读 {ProgressPercent:0}% · {UiHelpers.FormatBytes(File.Size)}"
-        : UiHelpers.FormatBytes(File.Size);
-}
-
+/// <summary>
+/// Unified Legado-iOS × Apple Books Liquid Glass Books Hub + Zero-Top-Bar Full-Screen
+/// foliate-js & PDF Immersive Reader for Windows (including ROG Flow Z13 touch/stylus).
+/// Preserves <see cref="PreviewOnly"/>, <see cref="ReturnToFiles"/>, <see cref="SupportsInline"/>,
+/// and <see cref="OpenDocumentAsync"/> for direct FileBrowserPage & DevicesPage document reading.
+/// </summary>
 public sealed partial class BooksPage : Page
 {
     private readonly AppCoordinator _coordinator = App.Coordinator;
-    private List<BookTileVm> _allBooks = new();
-    private string _filter = "all";
     private RemoteFileItem? _activeBook;
-    private bool _webViewInitialized;
+    private bool _hubWebViewReady;
+    private bool _readerWebViewReady;
+    private Guid? _bootstrappedSiteId;
+    private Guid? _readerSite;
+    private bool _readerImmersive;
 
-    private static readonly Windows.UI.Color[] SpinePalette =
-    {
-        Windows.UI.Color.FromArgb(255, 32, 74, 135),
-        Windows.UI.Color.FromArgb(255, 92, 53, 102),
-        Windows.UI.Color.FromArgb(255, 29, 107, 89),
-        Windows.UI.Color.FromArgb(255, 138, 62, 43),
-        Windows.UI.Color.FromArgb(255, 45, 62, 86),
-        Windows.UI.Color.FromArgb(255, 118, 82, 34)
-    };
+    public bool PreviewOnly { get; set; }
+    public Action? ReturnToFiles { get; set; }
+
+    public static bool SupportsInline(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".pdf" or ".epub" or ".txt" or ".md" or ".markdown" or ".mobi" or ".azw3" or ".fb2" or ".cbz";
 
     public BooksPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => _ = LoadBookshelfAsync();
+        Loaded += BooksPage_Loaded;
+        Unloaded += BooksPage_Unloaded;
+        ActualThemeChanged += BooksPage_ActualThemeChanged;
     }
 
-    private void ShowAllBooksToggle_Click(object sender, RoutedEventArgs e) => _ = LoadBookshelfAsync();
-
-    private void EnableShowAllBooks_Click(object sender, RoutedEventArgs e)
+    private void BooksPage_Loaded(object sender, RoutedEventArgs e)
     {
-        BooksShowAllToggle.IsChecked = true;
-        _ = LoadBookshelfAsync();
+        if (PreviewOnly)
+        {
+            BookshelfView.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _coordinator.StateChanged += OnCoordinatorStateChanged;
+        _ = InitializeBooksHubAsync();
     }
 
-    private async Task LoadBookshelfAsync()
+    private void BooksPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        _coordinator.StateChanged -= OnCoordinatorStateChanged;
+    }
+
+    private void OnCoordinatorStateChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var curSiteId = _coordinator.SelectedSite?.Id;
+            if (!PreviewOnly && curSiteId is not null && curSiteId != _bootstrappedSiteId)
+                _ = InitializeBooksHubAsync(force: true);
+        });
+    }
+
+    private void BooksPage_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!_hubWebViewReady || BooksHubWebView.CoreWebView2 is null) return;
+        var theme = ActualTheme == ElementTheme.Dark ? "dark" : "light";
+        _ = BooksHubWebView.ExecuteScriptAsync($"window.__glassBooksSetTheme && window.__glassBooksSetTheme('{theme}');");
+    }
+
+    private void RetryBoot_Click(object sender, RoutedEventArgs e) => _ = InitializeBooksHubAsync(force: true);
+
+    private async Task InitializeBooksHubAsync(bool force = false)
+    {
+        if (PreviewOnly) return;
         var site = _coordinator.SelectedSite;
-        if (site is null) return;
-        bool includeAllIndexed = BooksShowAllToggle.IsChecked == true;
+        var client = site is null ? null : _coordinator.GetClient(site.Id);
+        if (site is null || client is null)
+        {
+            BootProgressRing.IsActive = false;
+            BootStatusText.Text = "请先在左侧连接一个 OpenList 站点";
+            RetryBootButton.Visibility = Visibility.Visible;
+            BooksBootOverlay.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (!force && _hubWebViewReady && _bootstrappedSiteId == site.Id)
+        {
+            BooksBootOverlay.Visibility = Visibility.Collapsed;
+            _ = BooksHubWebView.ExecuteScriptAsync("window.__glassBooksRefresh && window.__glassBooksRefresh();");
+            return;
+        }
+
+        BootProgressRing.IsActive = true;
+        BootStatusText.Text = "正在启动 Legado 统一图书中心…";
+        RetryBootButton.Visibility = Visibility.Collapsed;
+        BooksBootOverlay.Visibility = Visibility.Visible;
 
         try
         {
-            var (scopes, rawRows) = await Task.Run(() =>
+            var engine = _coordinator.GlassEngine;
+            if (!await engine.EnsureStartedAsync())
+            {
+                BootProgressRing.IsActive = false;
+                BootStatusText.Text = "未能启动本机统一引擎（glass-engine.exe），请点击重试";
+                RetryBootButton.Visibility = Visibility.Visible;
+                return;
+            }
+
+            var siteIdStr = site.Id.ToString();
+            var olBaseUrl = client.BaseUri.ToString().TrimEnd('/');
+            var olToken = client.CurrentToken ?? "";
+
+            var bootstrapPayload = await Task.Run(() =>
             {
                 var db = _coordinator.Database;
-                var bookExts = new[] { "epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr" };
-                var scList = db.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
-                if (scList.Count == 0 && !includeAllIndexed)
-                    return (scList, new List<(RemoteFileItem File, string Kind, string Badge, double Progress, string Cfi, int PaletteIdx)>());
+                var scopes = db.ListLibraryScopes("books")
+                    .Where(s => s.SiteId == site.Id)
+                    .ToList();
+                var exts = new[] { "epub", "mobi", "azw3", "azw", "kf8", "fb2", "pdf", "txt", "md", "markdown", "cbz", "cbr", "jpg", "jpeg", "png", "webp" };
+                var files = scopes.Count > 0
+                    ? db.ReadCenterFiles(site.Id, scopes.Select(s => s.RootPath), exts, false)
+                    : new List<RemoteFileItem>();
 
-                var progressMap = db.ListRecentProgress(site.Id, "book", 500).ToDictionary(r => r.RemotePath, StringComparer.Ordinal);
-                var fileList = new List<RemoteFileItem>();
-                foreach (var sc in scList)
-                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, sc.RootPath, bookExts, 5000));
-                if (includeAllIndexed)
-                    fileList.AddRange(db.QueryIndexedFilesByExtensions(site.Id, "/", bookExts, 5000));
-
-                var files = fileList.DistinctBy(f => f.Path, StringComparer.Ordinal).ToList();
-                var rows = files.Select(f =>
+                return new
                 {
-                    var ext = Path.GetExtension(f.Name).TrimStart('.').ToLowerInvariant();
-                    var kind = ext switch
+                    site_id = siteIdStr,
+                    openlist_url = olBaseUrl,
+                    openlist_token = olToken,
+                    scopes = scopes.Select(sc => new
                     {
-                        "pdf" => "pdf",
-                        "cbz" or "cbr" => "comic",
-                        "txt" or "md" or "markdown" => "text",
-                        _ => "ebook"
-                    };
-                    progressMap.TryGetValue(f.Path, out var prog);
-                    return (File: f, Kind: kind, Badge: ext.ToUpperInvariant(), Progress: (prog?.PositionSec ?? 0) * 100.0, Cfi: prog?.CfiOrPage ?? "", PaletteIdx: Math.Abs(f.Name.GetHashCode()) % SpinePalette.Length);
-                }).OrderByDescending(b => b.Progress > 0).ThenBy(b => Path.GetFileNameWithoutExtension(b.File.Name)).ToList();
-                return (scList, rows);
+                        scope_id = sc.ScopeId,
+                        site_id = siteIdStr,
+                        root_path = sc.RootPath,
+                        kind = "books",
+                        label = sc.Label
+                    }).ToList(),
+                    files = files.Select(f => new
+                    {
+                        site_id = siteIdStr,
+                        dir_path = f.ParentPath,
+                        remote_path = f.Path,
+                        name = f.Name,
+                        is_dir = f.IsDir,
+                        size = f.Size,
+                        modified = f.Modified?.ToUnixTimeSeconds() ?? 0,
+                        sign = f.Sign ?? "",
+                        thumb = f.Thumb ?? "",
+                        file_type = f.FileType,
+                        provider = f.Provider ?? "",
+                        can_write = f.CanWrite
+                    }).ToList()
+                };
             });
 
-            // Reuse 6 cached SolidColorBrushes instead of allocating thousands on UI thread!
-            var cachedBrushes = SpinePalette.Select(c => new SolidColorBrush(c)).ToArray();
-            _allBooks = rawRows.Select(r => new BookTileVm(r.File, r.Kind, r.Badge, r.Progress, r.Cfi, cachedBrushes[r.PaletteIdx])).ToList();
+            await engine.BootstrapBooksAsync(bootstrapPayload);
 
-            BooksCountBadge.Text = $"{_allBooks.Count} 本图书";
-            bool showEmpty = scopes.Count == 0 && !includeAllIndexed;
-            BooksEmptyPanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
-            BooksGrid.Visibility = showEmpty ? Visibility.Collapsed : Visibility.Visible;
-            if (!showEmpty) ApplyFilter();
-            else BooksGrid.ItemsSource = null;
+            await BooksHubWebView.EnsureCoreWebView2Async();
+            if (!_hubWebViewReady)
+            {
+                BooksHubWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                BooksHubWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                BooksHubWebView.WebMessageReceived += BooksHubWebView_WebMessageReceived;
+                _hubWebViewReady = true;
+            }
+
+            var keyBytes = Encoding.UTF8.GetBytes("glass-books:" + engine.Token);
+            var key = Convert.ToHexString(SHA256.HashData(keyBytes)).ToLowerInvariant();
+            var theme = ActualTheme == ElementTheme.Dark ? "dark" : "light";
+            var hubUri = new Uri($"{engine.BaseUrl}/v1/books-ui#key={key}&site_id={Uri.EscapeDataString(siteIdStr)}&platform=windows&theme={theme}");
+            _bootstrappedSiteId = site.Id;
+            BooksHubWebView.Source = hubUri;
+            BooksBootOverlay.Visibility = Visibility.Collapsed;
+            DiagnosticLogger.Shared.Info("Books", $"Loaded unified Legado Books Hub for site={site.Name}");
         }
         catch (Exception ex)
         {
-            _coordinator.PostError($"加载图书中心失败：{ex.Message}");
+            DiagnosticLogger.Shared.Error("Books", $"InitializeBooksHubAsync failed: {ex.Message}");
+            BootProgressRing.IsActive = false;
+            BootStatusText.Text = $"图书中心初始化失败：{ex.Message}";
+            RetryBootButton.Visibility = Visibility.Visible;
         }
     }
 
-    private async void ManageBookScopes_Click(object sender, RoutedEventArgs e)
+    private void BooksHubWebView_WebMessageReceived(WebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        var site = _coordinator.SelectedSite;
-        if (site is null) return;
-        var scopes = _coordinator.Database.ListLibraryScopes("books").Where(s => s.SiteId == site.Id).ToList();
-        var p = new StackPanel { Spacing = 8, MinWidth = 420 };
-        if (scopes.Count == 0) p.Children.Add(new TextBlock { Text = "尚未添加任何书库目录。", Opacity = 0.72 });
-        foreach (var sc in scopes)
+        var baseUrl = _coordinator.GlassEngine.BaseUrl;
+        if (string.IsNullOrEmpty(baseUrl) || !args.Source.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        try
         {
-            var row = new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = $"{sc.Label}（{sc.RootPath}）", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-            var rm = new Button { Content = "移除" };
-            Grid.SetColumn(rm, 1);
-            var id = sc.ScopeId;
-            rm.Click += (_, _) => { _coordinator.Database.DeleteLibraryScope(id); rm.IsEnabled = false; rm.Content = "已移除"; };
-            row.Children.Add(rm);
-            p.Children.Add(row);
+            using var doc = JsonDocument.Parse(args.WebMessageAsJson);
+            var root = doc.RootElement;
+            var msgType = root.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+
+            if (msgType == "open_cloud_book")
+            {
+                var remotePath = root.TryGetProperty("remote_path", out var rp) ? rp.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(remotePath)) return;
+                var name = root.TryGetProperty("name", out var nm) ? nm.GetString() ?? "" : "";
+                var sign = root.TryGetProperty("sign", out var sg) ? sg.GetString() ?? "" : "";
+                var size = root.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var lsz) ? lsz : 0L;
+                var cfi = root.TryGetProperty("cfi", out var ce) ? ce.GetString() ?? "" : "";
+                var pct = root.TryGetProperty("percent", out var pe) && pe.TryGetDouble(out var dp) ? dp : 0.0;
+
+                var item = MakeBookItem(remotePath, name, size, sign);
+                _ = OpenDocumentAsync(item, cfi, pct);
+            }
+            else if (msgType == "scope_deleted")
+            {
+                var sid = root.TryGetProperty("scope_id", out var se) ? se.GetString() ?? "" : "";
+                var rp = root.TryGetProperty("root_path", out var rpe) ? rpe.GetString() ?? "" : "";
+                if (!string.IsNullOrWhiteSpace(sid))
+                    _coordinator.Database.DeleteLibraryScope(sid);
+                if (!string.IsNullOrWhiteSpace(rp) && _coordinator.SelectedSite is { } curSite)
+                {
+                    foreach (var sc in _coordinator.Database.ListLibraryScopes("books").Where(s => s.SiteId == curSite.Id && string.Equals(s.RootPath, rp, StringComparison.OrdinalIgnoreCase)))
+                        _coordinator.Database.DeleteLibraryScope(sc.ScopeId);
+                }
+            }
         }
-        var dlg = new ContentDialog { Title = "管理图书中心目录", Content = p, CloseButtonText = "完成", XamlRoot = XamlRoot };
-        await dlg.ShowAsync();
-        await LoadBookshelfAsync();
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Error("Books", $"WebMessage failed: {ex.Message}");
+            _coordinator.PostError($"图书操作失败：{ex.Message}");
+        }
     }
 
-    private void ApplyFilter()
+    private static RemoteFileItem MakeBookItem(string remotePath, string name, long size, string sign)
     {
-        var q = BookSearchBox.Text.Trim();
-        BooksGrid.ItemsSource = _allBooks.Where(b =>
-            (_filter == "all" || b.Kind == _filter) &&
-            (string.IsNullOrWhiteSpace(q) || b.DisplayTitle.Contains(q, StringComparison.OrdinalIgnoreCase))
-        ).ToList();
+        var norm = remotePath.Replace('\\', '/');
+        if (!norm.StartsWith('/')) norm = "/" + norm;
+        var lastSlash = norm.LastIndexOf('/');
+        var parent = lastSlash <= 0 ? "/" : norm[..lastSlash];
+        var fileName = string.IsNullOrWhiteSpace(name) ? norm[(lastSlash + 1)..] : name;
+        return new RemoteFileItem(
+            Name: fileName,
+            Path: norm,
+            ParentPath: parent,
+            Size: size,
+            IsDir: false,
+            Modified: null,
+            Created: null,
+            Sign: sign,
+            Thumb: "",
+            FileType: 4);
     }
 
-    private void BookFilter_Click(object sender, RoutedEventArgs e)
-    {
-        _filter = (sender as FrameworkElement)?.Tag as string ?? "all";
-        ApplyFilter();
-    }
+    private static string BookCacheDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "OpenListDrive", "BookCache");
 
-    private void BookSearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
-    private void RefreshBooks_Click(object sender, RoutedEventArgs e) => _ = LoadBookshelfAsync();
-
-    private async void AddBookScope_Click(object sender, RoutedEventArgs e)
+    public async Task OpenDocumentAsync(RemoteFileItem file, string cfi, double percent)
     {
-        var site = _coordinator.SelectedSite;
-        var client = site is null ? null : _coordinator.GetClient(site.Id);
-        if (site is null || client is null) { _coordinator.PostError("请先连接 OpenList 站点"); return; }
-        var picker = new RemoteFolderPickerDialog(client, "/") { XamlRoot = XamlRoot };
-        if (await picker.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(picker.SelectedPath)) return;
-        _coordinator.Database.UpsertLibraryScope(new MetadataDatabase.LibraryScopeRow(
-            Guid.NewGuid().ToString("N"), site.Id, picker.SelectedPath, "books", "local", false,
-            picker.SelectedPath.TrimEnd('/').Split('/').LastOrDefault() ?? "书库",
-            DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-        _coordinator.PostInfo($"正在索引「{picker.SelectedPath}」到共享目录库…");
-        await OpenListDrive.App.Services.MediaScraperService.EnsureScopeIndexedAsync(_coordinator.Database, site.Id, client, picker.SelectedPath);
-        _coordinator.PostInfo($"已将「{picker.SelectedPath}」添加到图书中心");
-        await LoadBookshelfAsync();
-    }
-
-    private async void BookTile_Click(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is not BookTileVm book) return;
         var site = _coordinator.SelectedSite;
         var client = site is null ? null : _coordinator.GetClient(site.Id);
         if (site is null || client is null) return;
 
-        _activeBook = book.File;
-        ReaderBookTitleText.Text = book.DisplayTitle;
-        ReaderProgressBadge.Text = book.ProgressPercent > 0 ? $"已读 {book.ProgressPercent:0}%" : "正在打开…";
+        _activeBook = file;
+        _readerSite = site.Id;
+        if (PreviewOnly) ReaderBack.Content = "← 返回文件";
+        ReaderBookTitleText.Text = file.Name;
+        ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在准备阅读器…";
+
+        var isPdf = file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+        SetReaderImmersive(true, showExitPill: isPdf);
+        MainWindow.Current?.SetImmersiveReaderMode(true);
         ReaderOverlay.Visibility = Visibility.Visible;
 
         try
         {
-            if (!_webViewInitialized)
+            Directory.CreateDirectory(BookCacheDir);
+            if (!_readerWebViewReady)
             {
                 await ReaderWebView.EnsureCoreWebView2Async();
                 var readerDir = Path.Combine(AppContext.BaseDirectory, "Assets", "BookReader");
@@ -189,54 +285,160 @@ public sealed partial class BooksPage : Page
                     "bookreader.openlistdrive.local",
                     readerDir,
                     CoreWebView2HostResourceAccessKind.Allow);
+                ReaderWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "bookcache.openlistdrive.local",
+                    BookCacheDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
                 ReaderWebView.WebMessageReceived += ReaderWebView_WebMessageReceived;
-                _webViewInitialized = true;
+                _readerWebViewReady = true;
             }
 
-            // Stream through our Crypt-safe LocalMediaStreamProxy (with CORS enabled)!
-            var proxyUri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, book.File);
-            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(proxyUri.ToString())}&name={Uri.EscapeDataString(book.File.Name)}&cfi={Uri.EscapeDataString(book.SavedCfi)}";
+            var proxyUri = _coordinator.MediaStreamProxy.RegisterPlaybackUri(client, file);
+            if (isPdf)
+            {
+                ReaderProgressBadge.Text = "PDF";
+                SetReaderImmersive(true, showExitPill: true);
+                MainWindow.Current?.SetImmersiveReaderMode(true);
+                ReaderWebView.Source = proxyUri;
+                return;
+            }
+
+            var hashHex = Convert.ToHexString(SHA256.HashData(
+                Encoding.UTF8.GetBytes($"{site.Id}|{file.Path}|{file.Size}"))).ToLowerInvariant()[..24];
+            var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".bin";
+            var cachedFileName = hashHex + ext;
+            var cachedPath = Path.Combine(BookCacheDir, cachedFileName);
+            string bookStreamUrl;
+
+            var fi = new FileInfo(cachedPath);
+            if (fi.Exists && fi.Length > 0 && (file.Size <= 0 || fi.Length == file.Size))
+            {
+                bookStreamUrl = $"https://bookcache.openlistdrive.local/{cachedFileName}";
+            }
+            else
+            {
+                ReaderProgressBadge.Text = "正在缓存图书…";
+                try
+                {
+                    var tmpPath = cachedPath + ".part";
+                    using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(10) };
+                    using var resp = await http.GetAsync(proxyUri, HttpCompletionOption.ResponseHeadersRead);
+                    resp.EnsureSuccessStatusCode();
+                    var totalBytes = resp.Content.Headers.ContentLength ?? file.Size;
+                    await using (var input = await resp.Content.ReadAsStreamAsync())
+                    await using (var output = File.Create(tmpPath))
+                    {
+                        var buf = new byte[64 * 1024];
+                        long written = 0;
+                        int read;
+                        long lastTick = Environment.TickCount64;
+                        while ((read = await input.ReadAsync(buf)) > 0)
+                        {
+                            await output.WriteAsync(buf.AsMemory(0, read));
+                            written += read;
+                            var now = Environment.TickCount64;
+                            if (now - lastTick > 140)
+                            {
+                                lastTick = now;
+                                var pctText = totalBytes > 0
+                                    ? $"正在缓存图书 {Math.Min(99, (int)(written * 100 / totalBytes))}%…"
+                                    : $"正在缓存图书 {UiHelpers.FormatBytes(written)}…";
+                                DispatcherQueue.TryEnqueue(() => ReaderProgressBadge.Text = pctText);
+                            }
+                        }
+                    }
+                    File.Move(tmpPath, cachedPath, overwrite: true);
+                    bookStreamUrl = $"https://bookcache.openlistdrive.local/{cachedFileName}";
+                }
+                catch
+                {
+                    bookStreamUrl = proxyUri.ToString();
+                }
+            }
+
+            ReaderProgressBadge.Text = percent > 0 ? $"已读 {percent:0}%" : "正在排版…";
+            SetReaderImmersive(true, showExitPill: false);
+            MainWindow.Current?.SetImmersiveReaderMode(true);
+            var url = $"https://bookreader.openlistdrive.local/glass-reader.html?url={Uri.EscapeDataString(bookStreamUrl)}&name={Uri.EscapeDataString(file.Name)}&cfi={Uri.EscapeDataString(cfi)}&showBack=1";
             ReaderWebView.Source = new Uri(url);
         }
         catch (Exception ex)
         {
             _coordinator.PostError($"打开阅读器失败：{ex.Message}");
+            SetReaderImmersive(false, showExitPill: false);
+            MainWindow.Current?.SetImmersiveReaderMode(false);
             ReaderOverlay.Visibility = Visibility.Collapsed;
+            ReturnToFiles?.Invoke();
         }
     }
 
     private void ReaderWebView_WebMessageReceived(WebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         var site = _coordinator.SelectedSite;
-        if (site is null || _activeBook is null) return;
+        if (site is null || site.Id != _readerSite || _activeBook is null ||
+            !args.Source.StartsWith("https://bookreader.openlistdrive.local/glass-reader.html", StringComparison.OrdinalIgnoreCase)) return;
         try
         {
             var json = args.TryGetWebMessageAsString();
             using var doc = JsonDocument.Parse(json);
+            var msgType = doc.RootElement.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+            if (msgType == "close")
+            {
+                CloseReader_Click(sender, new RoutedEventArgs());
+                return;
+            }
+            if (!string.Equals(msgType, "progress", StringComparison.OrdinalIgnoreCase)) return;
+
             var cfi = doc.RootElement.TryGetProperty("cfi", out var c) ? c.GetString() ?? "" : "";
-            var frac = doc.RootElement.TryGetProperty("fraction", out var f) ? f.GetDouble() : 0;
+            var frac = Math.Clamp(doc.RootElement.TryGetProperty("fraction", out var f) ? f.GetDouble() : 0, 0, 1);
             var label = doc.RootElement.TryGetProperty("label", out var l) ? l.GetString() ?? "" : "";
             ReaderProgressBadge.Text = string.IsNullOrWhiteSpace(label) ? $"{Math.Round(frac * 100)}%" : $"{label} · {Math.Round(frac * 100)}%";
+
             _coordinator.Database.UpsertPlaybackProgress(new MetadataDatabase.PlaybackProgressRow(
                 SiteId: site.Id,
                 RemotePath: _activeBook.Path,
                 Kind: "book",
-                PositionSec: Math.Clamp(frac, 0, 1),
+                PositionSec: frac,
                 DurationSec: 1.0,
                 CfiOrPage: cfi,
                 BookmarksJson: "[]",
                 SubtitlePref: "",
                 AudioPref: "",
                 UpdatedAt: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            _ = _coordinator.GlassEngine.PostBookProgressAsync(site.Id.ToString(), _activeBook.Path, frac, cfi);
         }
         catch { }
     }
 
+    private void ToggleReaderImmersive_Click(object sender, RoutedEventArgs e)
+    {
+        if (ExitImmersivePill.Visibility == Visibility.Visible)
+        {
+            CloseReader_Click(sender, e);
+            return;
+        }
+        SetReaderImmersive(!_readerImmersive, showExitPill: true);
+    }
+
+    private void SetReaderImmersive(bool immersive, bool showExitPill = false)
+    {
+        _readerImmersive = immersive;
+        ReaderTopBar.Visibility = immersive ? Visibility.Collapsed : Visibility.Visible;
+        ReaderHeaderRowDef.Height = immersive ? new GridLength(0) : new GridLength(46);
+        ExitImmersivePill.Visibility = (immersive && showExitPill) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void CloseReader_Click(object sender, RoutedEventArgs e)
     {
+        SetReaderImmersive(false, showExitPill: false);
+        MainWindow.Current?.SetImmersiveReaderMode(false);
         ReaderOverlay.Visibility = Visibility.Collapsed;
         try { ReaderWebView.Source = new Uri("about:blank"); } catch { }
         _activeBook = null;
-        _ = LoadBookshelfAsync();
+        _readerSite = null;
+        if (PreviewOnly) ReturnToFiles?.Invoke();
+        else if (_hubWebViewReady && BooksHubWebView.CoreWebView2 is not null)
+            _ = BooksHubWebView.ExecuteScriptAsync("window.__glassBooksRefresh && window.__glassBooksRefresh();");
     }
 }

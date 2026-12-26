@@ -35,7 +35,9 @@ public sealed class SiteProfile
         get
         {
             if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri)) return null;
-            return IsWebDav ? uri : new Uri(uri, "/dav");
+            if (IsWebDav)
+                return uri.AbsoluteUri.EndsWith('/') ? uri : new Uri(uri.AbsoluteUri + "/");
+            return new Uri(uri, "/dav/");
         }
     }
 

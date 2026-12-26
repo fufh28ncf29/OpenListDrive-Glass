@@ -9,6 +9,8 @@ swiftc -enable-bare-slash-regex mobile/ios/Library.swift mobile/tests/LibraryTes
 /tmp/drive-tests
 swiftc -enable-bare-slash-regex mobile/ios/Library.swift mobile/ios/Storage.swift mobile/tests/AlbumTest.swift -o /tmp/album-tests
 /tmp/album-tests
+swiftc -enable-bare-slash-regex mobile/ios/Library.swift mobile/ios/GlassEngineClient.swift mobile/tests/UnifiedShellBridgeTest.swift -o /tmp/unified-bridge-tests
+/tmp/unified-bridge-tests
 mkdir -p out Payload/OpenListDrive.app
 app=Payload/OpenListDrive.app
 cp mobile/ios/Info.plist "$app/"

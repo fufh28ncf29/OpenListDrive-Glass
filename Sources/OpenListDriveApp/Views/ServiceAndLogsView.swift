@@ -8,9 +8,12 @@ struct ServiceAndLogsView: View {
     @ViewState private var selectedTab: LogTab = .openlist
     @ViewState private var showResetPasswordAlert = false
     @ViewState private var newAdminPassword = ""
+    @ViewState private var verboseLogging = DiagnosticLogger.shared.verboseEnabled
+    @ViewState private var appDebugLines: [String] = DiagnosticLogger.shared.readRecentLines(maxLines: 400)
 
     enum LogTab: String, CaseIterable, Identifiable {
         case openlist = "OpenList 实时日志"
+        case appDebug = "应用详细调试日志"
         case audit = "关键操作审计日志"
         case backups = "数据库备份与恢复"
         var id: String { rawValue }
@@ -77,9 +80,25 @@ struct ServiceAndLogsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 440)
+                .frame(maxWidth: 560)
 
                 Spacer()
+
+                Toggle("详细日志", isOn: $verboseLogging)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .onChange(of: verboseLogging) { _, next in
+                        DiagnosticLogger.shared.verboseEnabled = next
+                    }
+
+                Button("导出诊断包") {
+                    if let url = DiagnosticLogger.shared.exportDiagnosticReport(extraContext: "OpenListState=\(coordinator.localServiceState.displayName) Port=\(coordinator.settings.localOpenListPort)") {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                        coordinator.bannerInfo = "已导出详细诊断日志至桌面：\(url.lastPathComponent)"
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
 
                 if selectedTab == .backups {
                     Button("立即备份数据库") {
@@ -89,6 +108,7 @@ struct ServiceAndLogsView: View {
                     .controlSize(.small)
                 } else {
                     Button {
+                        appDebugLines = DiagnosticLogger.shared.readRecentLines(maxLines: 400)
                         Task { await coordinator.refreshLocalMetadataSnapshots() }
                     } label: {
                         Label("刷新", systemImage: "arrow.clockwise")
@@ -120,6 +140,27 @@ struct ServiceAndLogsView: View {
                         .padding(14)
                     }
                     .adaptiveGlassSurface(cornerRadius: 16)
+
+                case .appDebug:
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 3) {
+                            if appDebugLines.isEmpty {
+                                Text("暂无应用调试日志。")
+                                    .foregroundStyle(.secondary)
+                                    .padding(16)
+                            } else {
+                                ForEach(Array(appDebugLines.reversed().enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                        .padding(14)
+                    }
+                    .adaptiveGlassSurface(cornerRadius: 16)
+                    .onAppear { appDebugLines = DiagnosticLogger.shared.readRecentLines(maxLines: 400) }
 
                 case .audit:
                     Table(coordinator.auditLogs) {

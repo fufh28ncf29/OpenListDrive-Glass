@@ -164,6 +164,125 @@ public sealed class OpenListClient : IDisposable
         return token;
     }
 
+    public const int FullWebDavPermissionMask = 0x3FF; // hidden..remove + webdav_read (1<<8) + webdav_manage (1<<9)
+
+    /// <summary>
+    /// Verifies Basic Auth against the site's WebDAV endpoint (`/dav/`) and, when authenticated as an
+    /// OpenList admin, ensures the user's permission bitmask includes `webdav_read` (256) and `webdav_manage` (512)
+    /// (plus mkdir/rename/move/copy/remove) so `rclone mount` MKCOL / MOVE / PUT / DELETE never fail with 403 Forbidden.
+    /// Returns the verified password (which may be refreshed on local OpenList if the vault drifted from `data.db`).
+    /// </summary>
+    public async Task<(bool Ready, string EffectivePassword, string Diagnostic)> EnsureWebDavWriteAccessAsync(
+        Uri webDavUri,
+        string username,
+        string? password,
+        bool allowLocalAdminPasswordSync,
+        CancellationToken ct = default)
+    {
+        var effectiveUser = string.IsNullOrWhiteSpace(username) ? "admin" : username.Trim();
+        var effectivePass = password ?? "";
+        var normalizedDav = webDavUri.AbsoluteUri.EndsWith('/') ? webDavUri : new Uri(webDavUri.AbsoluteUri + "/");
+
+        UserAccountInfo? me = null;
+        try { me = await MeAsync(ct); } catch { }
+
+        if (me is not null && !string.IsNullOrWhiteSpace(me.Username))
+            effectiveUser = me.Username;
+
+        // Step 1: Ensure admin user explicitly carries full WebDAV read + manage bits (0x3FF) in OpenList DB
+        if (me is { IsAdmin: true } && (me.PermissionMask & FullWebDavPermissionMask) != FullWebDavPermissionMask)
+        {
+            try
+            {
+                var updatedMask = me.PermissionMask | FullWebDavPermissionMask;
+                var body = new Dictionary<string, object>
+                {
+                    ["id"] = me.Id,
+                    ["username"] = me.Username,
+                    ["password"] = "",
+                    ["base_path"] = me.BasePath,
+                    ["role"] = me.Role,
+                    ["permission"] = updatedMask,
+                    ["disabled"] = me.Disabled
+                };
+                await RequestOptionalJsonAsync<JsonElement>(HttpMethod.Post, "/api/admin/user/update", body, requiresAuth: true, ct: ct);
+                DiagnosticLogger.Shared.Info("VirtualDisk", $"Upgraded OpenList user '{me.Username}' permission mask {me.PermissionMask} -> {updatedMask} (webdav_manage enabled)");
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLogger.Shared.Warn("VirtualDisk", $"Could not auto-upgrade WebDAV permission mask for '{me.Username}': {ex.Message}");
+            }
+        }
+
+        // Step 2: Live Basic Auth PROPFIND preflight against /dav/
+        var probeStatus = await ProbeWebDavAuthAsync(normalizedDav, effectiveUser, effectivePass, ct);
+        if (probeStatus is HttpStatusCode.MultiStatus or HttpStatusCode.OK)
+        {
+            var canManage = me is null || me.IsAdmin || (me.PermissionMask & (1 << 9)) != 0;
+            if (!canManage)
+                return (false, effectivePass, $"账号 {effectiveUser} 缺少 OpenList「WebDAV 管理」权限，移动/写入将返回 403。请在管理后台勾选 WebDAV 管理。");
+            return (true, effectivePass, $"WebDAV Basic Auth verified ({(int)probeStatus}) as {effectiveUser}");
+        }
+
+        // Step 3: On local OpenList, if JWT works as admin but Basic Auth failed (e.g. imported backup changed admin password
+        // or vault password was empty), sync the vault password into local OpenList via /api/admin/user/update!
+        if (allowLocalAdminPasswordSync && me is { IsAdmin: true })
+        {
+            if (string.IsNullOrWhiteSpace(effectivePass))
+                effectivePass = $"OpenList-{Guid.NewGuid():N}"[..17];
+            try
+            {
+                var body = new Dictionary<string, object>
+                {
+                    ["id"] = me.Id,
+                    ["username"] = me.Username,
+                    ["password"] = effectivePass,
+                    ["base_path"] = me.BasePath,
+                    ["role"] = me.Role,
+                    ["permission"] = me.PermissionMask | FullWebDavPermissionMask,
+                    ["disabled"] = false
+                };
+                await RequestOptionalJsonAsync<JsonElement>(HttpMethod.Post, "/api/admin/user/update", body, requiresAuth: true, ct: ct);
+                await LoginAsync(me.Username, effectivePass, ct: ct);
+                probeStatus = await ProbeWebDavAuthAsync(normalizedDav, effectiveUser, effectivePass, ct);
+                if (probeStatus is HttpStatusCode.MultiStatus or HttpStatusCode.OK)
+                {
+                    DiagnosticLogger.Shared.Info("VirtualDisk", $"Resynced local OpenList WebDAV credentials for '{effectiveUser}' (PROPFIND={(int)probeStatus})");
+                    return (true, effectivePass, $"Local WebDAV password resynced & verified ({(int)probeStatus})");
+                }
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLogger.Shared.Warn("VirtualDisk", $"Local OpenList WebDAV password sync failed: {ex.Message}");
+            }
+        }
+
+        return (false, effectivePass, $"WebDAV 凭据预检返回 HTTP {(int)probeStatus}（user={effectiveUser}，hasPassword={!string.IsNullOrEmpty(effectivePass)}）；请确认密码与 WebDAV 管理权限");
+    }
+
+    private async Task<HttpStatusCode> ProbeWebDavAuthAsync(Uri webDavUri, string username, string password, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), webDavUri);
+            req.Headers.Add("Depth", "0");
+            if (!string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password))
+            {
+                var token = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"));
+                req.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
+            }
+            req.Content = new StringContent(
+                """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>""",
+                Encoding.UTF8, "application/xml");
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            return resp.StatusCode;
+        }
+        catch
+        {
+            return HttpStatusCode.ServiceUnavailable;
+        }
+    }
+
     public async Task<UserAccountInfo> MeAsync(CancellationToken ct = default)
     {
         var data = await RequestJsonAsync<JsonElement>(HttpMethod.Get, "/api/me", null, requiresAuth: true, ct: ct);

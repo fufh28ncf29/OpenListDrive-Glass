@@ -15,6 +15,7 @@ fi
 gradle --no-daemon -p mobile/android testDebugUnitTest assembleRelease assembleDebugAndroidTest
 mkdir -p unsigned
 cp "$(find mobile/android/build/outputs/apk/release -name '*.apk' -print -quit)" unsigned/current.apk
+python3 scripts/check-reader-package.py unsigned/current.apk
 cp "$(find mobile/android/build/outputs/apk/androidTest -name '*.apk' -print -quit)" unsigned/test.apk
 # The emulator starts with the same release configuration and a lower versionCode.
 gradle --no-daemon -p mobile/android -PdriveCode=1 assembleRelease

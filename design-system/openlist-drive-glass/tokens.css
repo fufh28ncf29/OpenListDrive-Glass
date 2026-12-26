@@ -1,0 +1,90 @@
+/* OpenList Drive Glass — Apple Liquid Glass 2.0 Design Tokens (ui-ux-pro-max) */
+:root,
+[data-theme="light"] {
+  --color-primary: #2563EB;
+  --color-primary-fg: #2563EB;
+  --color-on-primary: #FFFFFF;
+  --color-primary-soft: rgba(37, 99, 235, 0.12);
+  --color-secondary: #3B82F6;
+  --color-accent: #B45309;
+  --color-accent-soft: rgba(217, 119, 6, 0.13);
+  --color-background: #F4F7FC;
+  --color-bg-grad: radial-gradient(960px 560px at 10% -6%, rgba(37, 99, 235, 0.16), transparent 60%),
+                   radial-gradient(780px 500px at 92% 4%, rgba(56, 189, 248, 0.13), transparent 58%),
+                   radial-gradient(640px 440px at 54% 106%, rgba(217, 119, 6, 0.08), transparent 60%),
+                   #F4F7FC;
+  --color-chrome: rgba(255, 255, 255, 0.74);
+  --color-chrome-strong: rgba(255, 255, 255, 0.92);
+  --color-card: rgba(255, 255, 255, 0.92);
+  --color-card-hover: #FFFFFF;
+  --color-muted: rgba(241, 245, 253, 0.94);
+  --color-foreground: #0F172A;
+  --color-muted-foreground: #475569;
+  --color-border: rgba(15, 23, 42, 0.09);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
+  --color-success: #059669;
+  --color-success-soft: rgba(5, 150, 105, 0.12);
+  --color-warning: #B45309;
+  --color-warning-soft: rgba(217, 119, 6, 0.13);
+  --color-destructive: #DC2626;
+  --color-destructive-soft: rgba(220, 38, 38, 0.11);
+  --glass-blur: blur(22px) saturate(175%);
+  --shadow-chrome: 0 14px 36px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --radius-card: 16px;
+  --radius-ctrl: 12px;
+  --radius-pill: 999px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable", "Inter", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --color-primary: #2563EB;
+  --color-primary-fg: #60A5FA;
+  --color-on-primary: #FFFFFF;
+  --color-primary-soft: rgba(59, 130, 246, 0.20);
+  --color-secondary: #60A5FA;
+  --color-accent: #F59E0B;
+  --color-accent-soft: rgba(245, 158, 11, 0.18);
+  --color-background: #070B14;
+  --color-bg-grad: radial-gradient(960px 580px at 14% -8%, rgba(59, 130, 246, 0.24), transparent 60%),
+                   radial-gradient(820px 540px at 88% 4%, rgba(139, 92, 246, 0.16), transparent 58%),
+                   radial-gradient(660px 440px at 52% 108%, rgba(14, 165, 233, 0.12), transparent 60%),
+                   #070B14;
+  --color-chrome: rgba(17, 24, 39, 0.72);
+  --color-chrome-strong: rgba(17, 24, 39, 0.92);
+  --color-card: rgba(20, 29, 46, 0.82);
+  --color-card-hover: rgba(28, 39, 61, 0.94);
+  --color-muted: rgba(255, 255, 255, 0.065);
+  --color-foreground: #F4F7FC;
+  --color-muted-foreground: #9FB0C9;
+  --color-border: rgba(255, 255, 255, 0.12);
+  --color-border-strong: rgba(255, 255, 255, 0.22);
+  --color-success: #34D399;
+  --color-success-soft: rgba(52, 211, 153, 0.16);
+  --color-warning: #FBBF24;
+  --color-warning-soft: rgba(251, 191, 36, 0.16);
+  --color-destructive: #F87171;
+  --color-destructive-soft: rgba(248, 113, 113, 0.16);
+  --glass-blur: blur(24px) saturate(180%);
+  --shadow-chrome: 0 20px 48px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root, [data-theme="light"] {
+    --color-chrome: #FFFFFF;
+    --color-card: #FFFFFF;
+    --glass-blur: none;
+  }
+  [data-theme="dark"] {
+    --color-chrome: #111827;
+    --color-card: #162033;
+    --glass-blur: none;
+  }
+}

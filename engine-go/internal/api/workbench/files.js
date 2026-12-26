@@ -1,0 +1,155 @@
+                                            
+                                                                                       
+                                                                                                                                                      
+                                                                                   ;
+             
+                                                                                                         
+                                                                  
+                                                                                                        
+                                          
+  
+(() => {
+  const {createElement:h,useState,useRef,useEffect} = React;
+  const roots = new Map                                                ();
+  function Explorer(p     ) {
+    const [selected,setSelected] = useState(p.selected);
+    const [menu,setMenu] = useState                                                 (null);
+    const anchor=useRef(-1), press=useRef(0), suppress=useRef(0);
+    const frame=useRef                (null), popup=useRef                   (null);
+    const cancel=()=>window.clearTimeout(press.current);
+    useEffect(()=>cancel,[]);
+    useEffect(()=>{
+      const clear=()=>setSelected(new Set        ());
+      const el=frame.current;
+      el?.addEventListener('deselect',clear);
+      return ()=>el?.removeEventListener('deselect',clear);
+    },[]);
+    function select(next            ){
+      p.select(next);
+      setSelected(next);
+    }
+    function mark(i       ,extend=false,toggle=false){
+      const next=new Set        (toggle ? selected : []);
+      const path=p.items[i].path;
+      if(extend && anchor.current>=0) {
+        for(let j=Math.min(anchor.current,i);j<=Math.max(anchor.current,i);j++)next.add(p.items[j].path);
+      } else {
+        if(next.has(path)) next.delete(path); else next.add(path);
+        anchor.current=i;
+      }
+      select(next);
+    }
+    function openMenu(i       ,x       ,y       ,touch=false){
+      cancel();
+      if(touch)suppress.current=Date.now()+1200;
+      const it=p.items[i];
+      if(!selected.has(it.path)) mark(i);
+      setMenu({it,x,y,touch});
+    }
+    React.useLayoutEffect(()=>{
+      const d=popup.current;
+      if(!d||!menu)return;
+      d.showModal();
+      if(!menu.touch) {
+        d.style.left=Math.max(8,Math.min(menu.x,innerWidth-d.offsetWidth-10))+'px';
+        d.style.top=Math.max(8,Math.min(menu.y,innerHeight-d.offsetHeight-10))+'px';
+      }
+      const close=()=>d.close();
+      window.addEventListener('resize',close);
+      return ()=>window.removeEventListener('resize',close);
+    },[menu]);
+    const all=()=>select(new Set(p.items.map(it=>it.path)));
+    function key(e                                 ,i       ){
+      if(e.target!==e.currentTarget)return;
+      const it=p.items[i];
+      if(e.key==='Enter') p.act('open',it);
+      else if(e.key===' ') mark(i,false,true);
+      else if(e.key==='Escape') select(new Set());
+      else if(e.key==='F2'){mark(i);p.act('rename',it)}
+      else if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='a') all();
+      else if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){
+        const r=e.currentTarget.getBoundingClientRect();openMenu(i,r.left+64,r.bottom);
+      } else if(['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.key)){
+        const j=i+(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1);
+        if(p.items[j]){mark(j,e.shiftKey);frame.current?.querySelector             ('[data-fidx="'+j+'"]')?.focus()}
+      } else return;
+      e.preventDefault();
+    }
+    function row(it      ,i       ){
+      const ic=p.icon(it), checked=selected.has(it.path);
+      const stop=(e                 )=>e.stopPropagation();
+      const small=()=>matchMedia('(pointer:coarse), (max-width:639px)').matches;
+      return h('div',{key:it.path,tabIndex:0,role:'group','aria-label':it.name,
+        className:(p.grid?'file-card':'file-row')+' drive-item','data-fidx':i,'data-selected':checked,
+        onKeyDown:(e                                 )=>key(e,i),
+        onContextMenu:(e                 )=>{e.preventDefault();if(!popup.current?.open)openMenu(i,e.clientX,e.clientY,small())},
+        onPointerDown:(e                   )=>{
+          cancel();suppress.current=0;
+          if(e.pointerType==='mouse'||!e.isPrimary||(e.target           ).closest('button,input,label'))return;
+          const x=e.clientX,y=e.clientY;
+          press.current=window.setTimeout(()=>{suppress.current=Date.now()+900;openMenu(i,x,y,true)},470);
+          const el=e.currentTarget               ;
+          el.onpointermove=ev=>{if(Math.hypot(ev.clientX-x,ev.clientY-y)>10)cancel()};
+        },onPointerUp:cancel,onPointerCancel:cancel,onPointerLeave:cancel,
+        onClickCapture:(e                 )=>{if(Date.now()<suppress.current){e.stopPropagation();e.preventDefault()}},
+        onClick:(e                 )=>{
+          if(e.shiftKey||e.metaKey||e.ctrlKey)mark(i,e.shiftKey,e.metaKey||e.ctrlKey);
+          else if(small() && selected.size)mark(i,false,true);
+          else if(small()||p.photo(it)){if(e.detail<=1)p.act('open',it)}
+          else mark(i);
+        },
+        onDoubleClick:(e                 )=>{if(!small()&&!p.photo(it)&&!(e.target           ).closest('button,label'))p.act('open',it)}
+      },
+      h('label',{className:'drive-check',onClick:stop},h('input',{type:'checkbox',className:'f-chk',checked,'aria-label':'选择 '+it.name,onChange:()=>mark(i,false,true)})),
+      h('span',{className:'drive-thumb',style:{color:ic.color}},
+        h('span',{dangerouslySetInnerHTML:{__html:ic.svg}}),
+        it.thumb_proxy&&h('img',{src:it.thumb_proxy,loading:'lazy',alt:'',draggable:false,onError:(e                                       )=>{e.currentTarget.hidden=true}})),
+      h('span',{className:'drive-name'},h('strong',{title:it.name},it.name),
+        it.has_nfo&&h('span',{className:'pill pill-primary'},'NFO'),
+        p.search&&h('small',null,it.parent_path)),
+      h('small',{className:'drive-size'},it.is_dir?'文件夹':p.bytes(it.size)),
+      !p.grid&&h('small',{className:'drive-date'},p.date(it.modified)),
+      h('button',{type:'button',className:'f-inspect drive-icon',title:'显示详情','aria-label':'显示详情',onClick:(e                 )=>{stop(e);p.act('inspect',it)}},'ⓘ'),
+      h('button',{type:'button',className:'drive-more drive-icon','aria-label':'更多操作',onClick:(e                 )=>{
+        stop(e);const r=e.currentTarget.getBoundingClientRect();openMenu(i,r.left,r.bottom,small())
+      }},'•••'));
+    }
+    function actions(){
+      if(!menu)return null;
+      const one=selected.size===1;
+      const action=(op   ,name       )=>h('button',{type:'button','data-op':op,onClick:()=>{
+        popup.current?.close();setMenu(null);p.act(op,menu.it)
+      }},name);
+      return h('dialog',{className:'drive-menu'+(menu.touch?' sheet':''),ref:popup,
+        onPointerDownCapture:()=>{suppress.current=0},
+        onClickCapture:ev=>{
+          // Touch release can synthesize a backdrop click without another pointerdown.
+          if(ev.detail>0 && Date.now()<suppress.current){ev.stopPropagation();ev.preventDefault()}
+        },
+        'aria-label':'文件操作',onClose:()=>setMenu(null),onClick:(e                 )=>{if(e.target===e.currentTarget)popup.current?.close()},
+        onKeyDown:(e                    )=>{if(!['ArrowUp','ArrowDown'].includes(e.key))return;
+          const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
+          const ix=buttons.indexOf(document.activeElement                     );
+          buttons[(ix+buttons.length+(e.key==='ArrowDown'?1:-1))].focus();e.preventDefault()}
+      },h('div',null,h('strong',null,one?menu.it.name:'已选择 '+selected.size+' 项'),
+        one&&action('open',menu.it.is_dir?'打开文件夹':'打开'),one&&action('inspect','显示详情'),
+        one&&(!menu.it.is_dir?action('download','下载'):action('hub','加入媒体库…')),
+        h('hr'),one&&action('rename','重命名'),action('copy','复制到…'),action('move','移动到…'),
+        h('hr'),action('delete','删除'),menu.touch&&h('button',{onClick:()=>popup.current?.close()},'取消')));
+    }
+    if(p.loading||p.error||!p.items.length)return h('div',{className:'card empty-state',role:'status'},
+      p.loading?'正在读取目录…':p.error||(p.search?'未找到匹配文件':'文件夹为空'),
+      p.error&&h('button',{className:'btn',onClick:()=>p.act('retry')},'重试'));
+    return h('div',{className:'drive-list',ref:frame,'aria-label':p.label},
+      h('div',{className:'drive-head'},h('label',{className:'drive-check'},h('input',{type:'checkbox','aria-label':'全选',
+        checked:selected.size===p.items.length,onChange:()=>selected.size===p.items.length?select(new Set()):all()})),
+      h('span',null,'名称 · '+p.items.length),!p.grid&&h('span',{className:'drive-size'},'大小'),!p.grid&&h('span',{className:'drive-date'},'修改时间')),
+      h('div',{className:p.grid?'drive-grid':''},p.items.map(row)),actions());
+  }
+  function mount(el        ,props     ){
+    const root=ReactDOM.createRoot(el);roots.set(el,root);
+    ReactDOM.flushSync(()=>root.render(h(Explorer,props)));
+  }
+  function dispose(){roots.forEach(r=>r.unmount());roots.clear()}
+  Object.assign(window,{DriveUI:{mount,dispose}});
+})();

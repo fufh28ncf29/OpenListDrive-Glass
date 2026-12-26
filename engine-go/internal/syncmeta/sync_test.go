@@ -73,3 +73,81 @@ func TestTwoDeviceServerlessDeltaSyncAndConflictResolution(t *testing.T) {
 		t.Fatalf("manual-locked match was overwritten by auto scrape: %+v", enrs["/Movies/X.mkv"])
 	}
 }
+
+func TestPeerFavoritesPlaylistsRetryAndTombstones(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.Open(filepath.Join(t.TempDir(), "peer.db"))
+	if err != nil { t.Fatal(err) }
+	defer st.Close()
+	cfg := DefaultConfig("local")
+	apply := func(seq int64, kind string, value any, deleted bool) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil { t.Fatal(err) }
+		raw, err := json.Marshal(DeltaRecord{Seq:seq, EntityType:kind, Data:data, Deleted:deleted, UpdatedAt:float64(seq)})
+		if err != nil { t.Fatal(err) }
+		if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", raw); err != nil { t.Fatal(err) }
+	}
+	fav := db.FavoriteRow{SiteID:"s", RemotePath:"/video"}
+	pl := db.PlaylistRow{PlaylistID:"p", SiteID:"s", Name:"Music"}
+	apply(1, "favorite", fav, false)
+	apply(2, "playlist", pl, false)
+	check := func(want int) {
+		t.Helper()
+		f, err := st.ListFavorites(ctx, "s", "")
+		if err != nil || len(f) != want { t.Fatal("favorites", f, err) }
+		p, err := st.ListPlaylists(ctx, "s", "")
+		if err != nil || len(p) != want { t.Fatal("playlists", p, err) }
+	}
+	check(1)
+	if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", []byte("{broken")); err == nil { t.Fatal("accepted invalid delta") }
+	if n, err := st.GetPeerSeq(ctx, "peer"); err != nil || n != 2 { t.Fatal(n, err) }
+	apply(3, "favorite", fav, true)
+	apply(4, "playlist", pl, true)
+	fav.UpdatedAt, pl.UpdatedAt = 1, 2
+	apply(5, "favorite", fav, false)
+	apply(6, "playlist", pl, false)
+	check(0)
+}
+
+func TestScopedChangesRejectMixedOwnershipAndSeparateCursors(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.Open(filepath.Join(t.TempDir(), "sites.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := DefaultConfig("phone")
+	cfg.SiteID = "one"
+	other := cfg
+	other.SiteID = "two"
+	otherRoot := cfg
+	otherRoot.CloudRoot = "/another"
+	if checkpoint(cfg, "peer") == checkpoint(other, "peer") || checkpoint(cfg, "peer") == checkpoint(otherRoot, "peer") {
+		t.Fatal("cursor collision")
+	}
+	legacy := []byte(`{"seq":1,"entity_type":"favorite","data":{"site_id":"two","remote_path":"/private"}}`)
+	if r, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", legacy); err != nil || r.SkippedScope != 1 {
+		t.Fatal("mixed legacy log must be filtered", r, err)
+	}
+	if r, err := ApplyPeerDeltaJSONL(ctx, st, other, "peer", legacy); err != nil || r.Applied != 1 {
+		t.Fatal("first site's cursor masked another site's change", r, err)
+	}
+	invalid := []byte(`{"seq":2,"source_site_id":"one","entity_type":"favorite","data":{"site_id":"two","remote_path":"/private"}}`)
+	if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", invalid); err == nil {
+		t.Fatal("mismatched envelope accepted")
+	}
+	if n, err := st.GetPeerSeq(ctx, checkpoint(cfg, "peer")); err != nil || n != 1 {
+		t.Fatal("invalid change advanced cursor", n, err)
+	}
+	if err := st.UpsertScope(ctx, db.LibraryScope{SiteID: "two", ScopeID: "same", RootPath: "/safe", Kind: "books"}); err != nil {
+		t.Fatal(err)
+	}
+	del := []byte(`{"seq":2,"source_site_id":"peer","entity_type":"scope","deleted":true,"data":{"site_id":"peer","scope_id":"same"}}`)
+	if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", del); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := st.ListScopes(ctx, "two", ""); err != nil || len(rows) != 1 {
+		t.Fatal("cross-site deletion", rows, err)
+	}
+}

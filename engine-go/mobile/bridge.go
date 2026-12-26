@@ -36,7 +36,7 @@ func StartEmbedded(dataDir, token, deviceID string) (int, error) {
 
 	srv := api.New(s, token)
 	if deviceID != "" {
-		srv.SyncCfg.DeviceID = deviceID
+		srv.SetDeviceID(deviceID)
 	}
 	p, err := srv.Start(0)
 	if err != nil {

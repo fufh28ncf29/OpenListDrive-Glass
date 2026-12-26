@@ -159,7 +159,23 @@ public sealed class AppCoordinator
         CloudFilesProvider.CompleteTrackedTransferAsync = (taskId, ok, err)
             => TransferEngine.CompleteExternalTrackedTaskAsync(taskId, ok, err);
         CloudFilesProvider.ActivityRecorded += RecordCloudActivity;
+        CloudFilesProvider.RemoteDirectoryInvalidated += (siteId, dirPath) =>
+        {
+            var normDir = OpenListPath.Normalize(dirPath);
+            _memDirCache.TryRemove($"{siteId:D}::{normDir}", out _);
+            VirtualDriveManager.NotifyRemotePathChanged(siteId, normDir == "/" ? "/_" : normDir + "/_");
+            if (SelectedSiteId == siteId && OpenListPath.Normalize(CurrentPath) == normDir)
+                _ = LoadDirectoryAsync(CurrentPath, recordHistory: false, refresh: true);
+        };
 
+        VirtualDriveManager.CredentialsResynced = (siteId, newPass, newToken) =>
+        {
+            var prev = CredentialVault.Load(siteId);
+            CredentialVault.Save(siteId, new SiteCredentials(
+                newPass,
+                string.IsNullOrEmpty(newToken) ? prev?.Token : newToken,
+                !string.IsNullOrEmpty(newToken) ? DateTimeOffset.UtcNow : prev?.TokenUpdatedAt));
+        };
         VirtualDriveManager.EnqueueUploadTaskAsync = async (localPath, siteId, remotePath, origin, detail, deleteSrcAfter, onDone) =>
         {
             await TransferEngine.EnqueueUploadAsync(
@@ -189,6 +205,13 @@ public sealed class AppCoordinator
     public IReadOnlyList<CloudActivityEvent> GetRecentCloudActivitiesSnapshot()
     {
         lock (RecentCloudActivities) return RecentCloudActivities.ToList();
+    }
+
+    public void InvalidateRemoteDirectoryCache(Guid siteId, string dirPath)
+    {
+        var normDir = OpenListPath.Normalize(dirPath);
+        _memDirCache.TryRemove($"{siteId:D}::{normDir}", out _);
+        VirtualDriveManager.NotifyRemotePathChanged(siteId, normDir == "/" ? "/_" : normDir + "/_");
     }
 
     private void OnTransferCompleted(TransferTaskRecord task)
@@ -661,6 +684,22 @@ public sealed class AppCoordinator
         }
     }
 
+    public void InvalidateDirectories(Guid siteId, IEnumerable<string> dirs)
+    {
+        var hitCurrent = false;
+        foreach (var raw in dirs)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var norm = OpenListPath.Normalize(raw);
+            _memDirCache.TryRemove($"{siteId:D}::{norm}", out _);
+            _ = Task.Run(() => Database.InvalidateDirectoryCacheAsync(siteId, norm));
+            if (SelectedSiteId == siteId && string.Equals(CurrentPath, norm, StringComparison.OrdinalIgnoreCase))
+                hitCurrent = true;
+        }
+        if (hitCurrent)
+            _ = LoadDirectoryAsync(CurrentPath, recordHistory: false, refresh: true);
+    }
+
     public async Task LoadDirectoryAsync(string path, bool recordHistory = true, bool refresh = false)
     {
         var site = SelectedSite;
@@ -1075,8 +1114,8 @@ public sealed class AppCoordinator
                 try { CloudFilesProvider.PinAndHydrateFile(cmd.TargetPath); PostInfo($"已设为始终保留离线：{Path.GetFileName(cmd.TargetPath)}"); }
                 catch (Exception ex) { PostError($"离线固定失败：{ex.Message}"); }
                 break;
-            case ShellVerbAction.FreeLocalSpace when File.Exists(cmd.TargetPath) && SelectedSite is { } sFree:
-                try { await CloudFilesProvider.FreeLocalSpaceSafelyAsync(sFree.Id, CurrentPath, cmd.TargetPath); PostInfo($"已释放本地空间：{Path.GetFileName(cmd.TargetPath)}"); }
+            case ShellVerbAction.FreeLocalSpace when File.Exists(cmd.TargetPath) || Directory.Exists(cmd.TargetPath):
+                try { await CloudFilesProvider.FreeLocalSpaceSafelyAsync(cmd.TargetPath); PostInfo($"已释放本地空间：{Path.GetFileName(cmd.TargetPath)}"); }
                 catch (Exception ex) { PostError(ex.Message); }
                 break;
             case ShellVerbAction.UploadToOpenList when SelectedSite is { } sUp && !string.IsNullOrEmpty(cmd.TargetPath):
@@ -1180,67 +1219,99 @@ public sealed class AppCoordinator
     }
 
     /// <summary>
-    /// Exports a redacted diagnostic ZIP bundle (app logs, OpenList service logs, crash reports,
-    /// and runtime environment summary) directly to the user's Desktop for effortless troubleshooting.
+    /// Exports a redacted diagnostic ZIP bundle (app logs, OpenList service logs, Go engine logs,
+    /// crash reports, and runtime environment summary) directly to the user's Desktop asynchronously
+    /// on a background thread so WinUI 3's UI thread NEVER deadlocks or stalls.
     /// </summary>
-    public string ExportDiagnosticBundleToDesktop()
+    public async Task<string> ExportDiagnosticBundleToDesktopAsync(CancellationToken ct = default)
     {
-        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        Directory.CreateDirectory(desktop);
-        var stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss");
-        var zipPath = Path.Combine(desktop, $"OpenListDrive-Diagnostics-{stamp}.zip");
-
-        using var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
-
-        // 1. Environment & state summary (zero secrets!)
+        // Snapshot in-memory state on caller thread in < 1 ms (zero I/O on UI thread).
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"OpenList Drive Diagnostics Exported: {DateTimeOffset.Now:O}");
         sb.AppendLine($"OS: {Environment.OSVersion} | 64-bit: {Environment.Is64BitOperatingSystem} | Arch: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
-        sb.AppendLine($"AppVersion: {AppUpdateManager.CurrentVersion} | KernelVersion: {InstalledKernelVersion}");
+        sb.AppendLine($"AppVersion: {AppUpdateManager.CurrentVersion} | KernelVersion: {InstalledKernelVersion} | VerboseLog: {DiagnosticLogger.Shared.VerboseEnabled}");
+        sb.AppendLine($"GlassEngine: running={GlassEngine.IsRunning} port={GlassEngine.Port} schema=v{GlassEngine.SchemaVersion}");
         sb.AppendLine($"LocalServiceState: {LocalServiceState} | SyncStatus: {SyncStatus} | CurrentPath: {CurrentPath}");
         sb.AppendLine($"WinFspAvailable: {VirtualDriveManager.IsWinFspAvailable} ({VirtualDriveManager.WinFspVersion ?? "none"})");
         sb.AppendLine($"RcloneAvailable: {VirtualDriveManager.IsRcloneAvailable} ({VirtualDriveManager.RcloneVersion ?? "none"})");
         sb.AppendLine($"LocalIndex: {LocalIndexDirectoryCount} dirs / {LocalIndexItemCount} items");
         sb.AppendLine($"Sites ({Sites.Count}):");
-        foreach (var s in Sites)
+        foreach (var s in Sites.ToArray())
             sb.AppendLine($"  - {s.Name} [{s.Kind}] url={s.BaseUrl} auth={s.AuthState} enabled={s.Enabled}");
         sb.AppendLine($"CloudSyncRoots ({CloudSyncRoots.Count}):");
-        foreach (var r in CloudSyncRoots)
+        foreach (var r in CloudSyncRoots.ToArray())
             sb.AppendLine($"  - {r.DisplayName}: {r.LocalRootPath} <-> {r.RemoteRootPath} (connected={CloudFilesProvider.IsConnected(r.Id)})");
         sb.AppendLine($"VirtualDriveMounts ({VirtualDriveMounts.Count}):");
-        foreach (var m in VirtualDriveMounts)
+        foreach (var m in VirtualDriveMounts.ToArray())
             sb.AppendLine($"  - {m.DriveLetter}: ({m.VolumeLabel}) -> {m.RemoteRootPath} (mounted={VirtualDriveManager.IsMounted(m.Id)})");
         sb.AppendLine($"FolderSyncTasks ({FolderSyncTasks.Count}):");
-        foreach (var t in FolderSyncTasks)
+        foreach (var t in FolderSyncTasks.ToArray())
             sb.AppendLine($"  - {t.Name}: {t.LocalFolderPath} <-> {t.RemoteFolderPath} [{t.Direction}] status={t.LastStatus}");
+        var envSummary = sb.ToString();
 
-        WriteZipTextEntry(archive, "environment-summary.txt", DiagnosticLogger.RedactSecrets(sb.ToString()));
-
-        // 2. OpenList service live stdout/stderr buffer
         string svcLogs;
         lock (LocalServiceLogs) svcLogs = string.Join(Environment.NewLine, LocalServiceLogs);
-        WriteZipTextEntry(archive, "openlist-service-live.log", DiagnosticLogger.RedactSecrets(svcLogs));
+        var appRecent = string.Join(Environment.NewLine, DiagnosticLogger.Shared.GetRecentLines(3000));
+        var logsDir = Container.LogsDirectory;
 
-        // 3. App live ring buffer
-        var appRecent = string.Join(Environment.NewLine, DiagnosticLogger.Shared.GetRecentLines(1500));
-        WriteZipTextEntry(archive, "app-runtime-live.log", appRecent);
-
-        // 4. All persisted log & crash files from %LOCALAPPDATA%\OpenListDrive\Logs
-        if (Directory.Exists(Container.LogsDirectory))
+        // Fetch Go engine logs + perform all disk I/O, regex redaction & ZIP compression off the UI thread.
+        return await Task.Run(async () =>
         {
-            foreach (var file in Directory.EnumerateFiles(Container.LogsDirectory, "*.log*").OrderByDescending(File.GetLastWriteTimeUtc).Take(10))
-            {
-                try
-                {
-                    var text = File.ReadAllText(file);
-                    WriteZipTextEntry(archive, $"logs/{Path.GetFileName(file)}", DiagnosticLogger.RedactSecrets(text));
-                }
-                catch { }
-            }
-        }
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            Directory.CreateDirectory(desktop);
+            var stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss");
+            var zipPath = Path.Combine(desktop, $"OpenListDrive-Diagnostics-{stamp}.zip");
 
-        DiagnosticLogger.Shared.Info("Diagnostics", $"Exported diagnostic bundle to {zipPath}");
-        return zipPath;
+            List<string> goLogs;
+            try { goLogs = await GlassEngine.FetchEngineLogsAsync(400, ct).ConfigureAwait(false); }
+            catch { goLogs = []; }
+
+            using var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
+            WriteZipTextEntry(archive, "environment-summary.txt", DiagnosticLogger.RedactSecrets(envSummary));
+            WriteZipTextEntry(archive, "openlist-service-live.log", DiagnosticLogger.RedactSecrets(svcLogs));
+            WriteZipTextEntry(archive, "app-runtime-live.log", appRecent);
+
+            if (goLogs.Count > 0)
+                WriteZipTextEntry(archive, "glass-engine-live.log", DiagnosticLogger.RedactSecrets(string.Join(Environment.NewLine, goLogs)));
+
+            // Read persisted log & crash files with FileShare.ReadWrite so actively-written logs never block or throw.
+            if (Directory.Exists(logsDir))
+            {
+                foreach (var file in Directory.EnumerateFiles(logsDir, "*.log*").OrderByDescending(File.GetLastWriteTimeUtc).Take(10))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var text = ReadLogFileTailShared(file, maxBytes: 4 * 1024 * 1024);
+                        WriteZipTextEntry(archive, $"logs/{Path.GetFileName(file)}", DiagnosticLogger.RedactSecrets(text));
+                    }
+                    catch (Exception ex)
+                    {
+                        DiagnosticLogger.Shared.Warn("Diagnostics", $"Skipped log file '{Path.GetFileName(file)}': {ex.Message}");
+                    }
+                }
+            }
+
+            DiagnosticLogger.Shared.Info("Diagnostics", $"Exported diagnostic bundle to {zipPath}");
+            return zipPath;
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Safe non-deadlocking synchronous compatibility wrapper (offloads async work to ThreadPool).
+    /// Prefer <see cref="ExportDiagnosticBundleToDesktopAsync"/> on UI threads.
+    /// </summary>
+    public string ExportDiagnosticBundleToDesktop()
+        => Task.Run(() => ExportDiagnosticBundleToDesktopAsync()).GetAwaiter().GetResult();
+
+    private static string ReadLogFileTailShared(string path, int maxBytes)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length > maxBytes)
+            fs.Seek(-maxBytes, SeekOrigin.End);
+        using var reader = new StreamReader(fs, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var content = reader.ReadToEnd();
+        return fs.Length > maxBytes ? $"[... truncated to last {maxBytes / (1024 * 1024)} MiB ...]\n" + content : content;
     }
 
     private static void WriteZipTextEntry(System.IO.Compression.ZipArchive archive, string entryName, string content)

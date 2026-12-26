@@ -1,30 +1,9 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
-// MARK: - Root Navigation Section & Session Manager
-
-enum AppTab: String, CaseIterable, Identifiable {
-    case files = "文件"
-    case photos = "时光相册"
-    case cinema = "媒体中心"
-    case music = "音乐中心"
-    case books = "图书中心"
-    case devices = "设备"
-    case settings = "设置"
-    var id: String { rawValue }
-    var icon: String {
-        switch self {
-        case .files: return "folder.fill"
-        case .photos: return "photo.on.rectangle.angled"
-        case .cinema: return "film.stack.fill"
-        case .music: return "music.note.list"
-        case .books: return "books.vertical.fill"
-        case .devices: return "server.rack"
-        case .settings: return "gearshape.fill"
-        }
-    }
-}
+// MARK: - Session Manager
 
 @MainActor
 final class SessionManager: ObservableObject {
@@ -146,6 +125,33 @@ final class SessionManager: ObservableObject {
             selectSite(sites.first?.id ?? SiteConfig.localDefault.id)
         }
     }
+
+    func importSites(_ incoming: [SiteConfig]) {
+        for imp in incoming where !imp.isLocal {
+            var cleanURL = imp.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            while cleanURL.hasSuffix("/") { cleanURL.removeLast() }
+            guard !cleanURL.isEmpty else { continue }
+            if let idx = sites.firstIndex(where: {
+                !$0.isLocal && $0.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).lowercased() == cleanURL.lowercased()
+            }) {
+                if !imp.name.isEmpty { sites[idx].name = imp.name }
+                if !imp.username.isEmpty { sites[idx].username = imp.username }
+                if !imp.password.isEmpty { sites[idx].password = imp.password }
+                if !imp.token.isEmpty { sites[idx].token = imp.token }
+            } else {
+                sites.append(SiteConfig(
+                    id: "remote-\(UUID().uuidString.prefix(8))",
+                    name: imp.name.isEmpty ? "远程 OpenList" : imp.name,
+                    isLocal: false,
+                    baseURL: cleanURL,
+                    username: imp.username.isEmpty ? "admin" : imp.username,
+                    password: imp.password,
+                    token: imp.token
+                ))
+            }
+        }
+        SiteStore.saveSites(sites)
+    }
 }
 
 // MARK: - Main Application Entry
@@ -192,70 +198,40 @@ struct OpenListDriveMobileApp: App {
 private struct RootShellView: View {
     @ObservedObject var session: SessionManager
     @Binding var albumRoot: String
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var selectedTab: AppTab = .files
     @State private var showAddRemote = false
+    @State private var showNativeSettings = false
     @State private var exportItem: ShareItem?
     @State private var incomingFileURL: URL?
     @State private var incomingUploadStatus: String?
     @State private var incomingToast: String?
 
     var body: some View {
-        GeometryReader { proxy in
-            let layout = DriveWindowLayout(width: proxy.size.width, height: proxy.size.height,
-                                           tablet: UIDevice.current.userInterfaceIdiom == .pad)
+        GeometryReader { _ in
             if let drive = session.activeDrive {
-                if layout.sidebar {
-                    // Adaptive Split View for iPad mini & unfolded iPhone Duo!
-                    NavigationSplitView {
-                        List(AppTab.allCases, selection: Binding<AppTab?>(
-                            get: { selectedTab },
-                            set: { if let v = $0 { selectedTab = v } }
-                        )) { tab in
-                            Label(tab.rawValue, systemImage: tab.icon).tag(tab)
-                        }
-                        .navigationTitle("OpenList Drive")
-                        .navigationSplitViewColumnWidth(min: 175, ideal: layout.tablet ? 216 : 184, max: 248)
-                        .safeAreaInset(edge: .bottom) {
-                            siteStatusPill(drive: drive)
-                                .padding(12)
-                        }
-                    } detail: {
-                        tabContent(for: selectedTab, drive: drive)
-                    }
-                } else {
-                    TabView(selection: $selectedTab) {
-                        tabContent(for: .files, drive: drive)
-                            .tabItem { Label(AppTab.files.rawValue, systemImage: AppTab.files.icon) }
-                            .tag(AppTab.files)
-
-                        tabContent(for: .photos, drive: drive)
-                            .tabItem { Label(AppTab.photos.rawValue, systemImage: AppTab.photos.icon) }
-                            .tag(AppTab.photos)
-
-                        tabContent(for: .cinema, drive: drive)
-                            .tabItem { Label(AppTab.cinema.rawValue, systemImage: AppTab.cinema.icon) }
-                            .tag(AppTab.cinema)
-
-                        tabContent(for: .music, drive: drive)
-                            .tabItem { Label(AppTab.music.rawValue, systemImage: AppTab.music.icon) }
-                            .tag(AppTab.music)
-
-                        tabContent(for: .books, drive: drive)
-                            .tabItem { Label(AppTab.books.rawValue, systemImage: AppTab.books.icon) }
-                            .tag(AppTab.books)
-
-                        tabContent(for: .devices, drive: drive)
-                            .tabItem { Label(AppTab.devices.rawValue, systemImage: AppTab.devices.icon) }
-                            .tag(AppTab.devices)
-
-                        tabContent(for: .settings, drive: drive)
-                            .tabItem { Label(AppTab.settings.rawValue, systemImage: AppTab.settings.icon) }
-                            .tag(AppTab.settings)
-                    }
-                }
+                IOSUnifiedShellView(
+                    session: session,
+                    drive: drive,
+                    onAddSite: { showAddRemote = true },
+                    onExportDiagnostics: {
+                        let ctx = "ActiveSite=\(session.activeSite.name) | isLocal=\(session.activeSite.isLocal)"
+                        exportItem = ShareItem(url: MobileDiagnostics.shared.buildExportableReportURL(extraContext: ctx))
+                    },
+                    onOpenNativeSettings: { showNativeSettings = true }
+                )
             } else {
                 startupView
+            }
+        }
+        .sheet(isPresented: $showNativeSettings) {
+            if let drive = session.activeDrive {
+                NavigationStack {
+                    SettingsView(session: session, drive: drive, albumRoot: $albumRoot)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("完成") { showNativeSettings = false }
+                            }
+                        }
+                }
             }
         }
         .sheet(isPresented: $showAddRemote) {
@@ -328,42 +304,6 @@ private struct RootShellView: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func tabContent(for tab: AppTab, drive: Drive) -> some View {
-        switch tab {
-        case .files:
-            NavigationStack {
-                FileBrowserView(drive: drive, path: "/", albumRoot: $albumRoot)
-            }
-        case .photos:
-            PhotosView(drive: drive, albumRoot: $albumRoot)
-        case .cinema:
-            MobileCinemaCenterView(drive: drive)
-        case .music:
-            MobileMusicCenterView(drive: drive)
-        case .books:
-            MobileBooksCenterView(drive: drive)
-        case .devices:
-            MobileNasDevicesView(session: session)
-        case .settings:
-            SettingsView(session: session, drive: drive, albumRoot: $albumRoot)
-        }
-    }
-
-    private func siteStatusPill(drive: Drive) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(Color.green).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(drive.siteName).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(drive.isLocal ? "本机内核运行中" : "远程直连模式").font(.caption2).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .liquidGlassCard(cornerRadius: 14)
     }
 
     private var waitingForCore: Bool {
@@ -465,6 +405,7 @@ private struct SettingsView: View {
     @State private var showWebAdmin = false
     @State private var showAddRemote = false
     @State private var showLogViewer = false
+    @State private var showImportConfig = false
     @State private var exportItem: ShareItem?
     @State private var statusBanner: String?
     @State private var crashCount = 0
@@ -551,7 +492,7 @@ private struct SettingsView: View {
 
                 // Section 2: Cloud Photos Preferences
                 Section("时光相册配置") {
-                    LabeledContent("当前相册目录", value: albumRoot.isEmpty ? "未设置" : albumRoot)
+                    LabeledContent("旧版相册目录", value: albumRoot.isEmpty ? "未设置" : albumRoot)
                     Picker("缩略图磁盘上限 (LRU)", selection: $thumbBudgetMB) {
                         Text("128 MB").tag(128)
                         Text("256 MB（推荐）").tag(256)
@@ -593,8 +534,31 @@ private struct SettingsView: View {
                     }
                 }
 
-                // Section 4: Diagnostics, Crash Analysis & Log Export
-                Section("错误诊断与崩溃日志") {
+                // Section 4: Universal Cross-Platform Config Export & Import
+                Section("跨端配置导出与导入（四端通用）") {
+                    Text("导出当前站点的媒体目录、收藏和歌单，以及全局设置和远程站点凭据。请妥善保管此文件。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        Task { await exportCrossPlatformConfig() }
+                    } label: {
+                        Label("一键导出跨端配置文件 (.json)", systemImage: "square.and.arrow.up.on.square")
+                    }
+
+                    Button {
+                        showImportConfig = true
+                    } label: {
+                        Label("导入跨端配置文件 (.json)", systemImage: "square.and.arrow.down.on.square")
+                    }
+                }
+
+                // Section 5: Diagnostics, Crash Analysis & Log Export
+                Section("错误诊断与详细日志") {
+                    Toggle("详细调试日志（Verbose）", isOn: Binding(
+                        get: { MobileDiagnostics.shared.verboseEnabled },
+                        set: { MobileDiagnostics.shared.verboseEnabled = $0 }
+                    ))
                     LabeledContent("运行环境", value: MobileDiagnostics.isLikelyLiveContainer() ? "LiveContainer 来宾容器" : "独立安装")
                     LabeledContent("当前内存占用", value: formatByteCount(MobileDiagnostics.currentResidentMemoryBytes()))
                     LabeledContent("历史崩溃/异常分析", value: crashCount == 0 ? "无" : "\(crashCount) 份报告")
@@ -642,7 +606,97 @@ private struct SettingsView: View {
             .sheet(item: $exportItem) { item in
                 ShareSheet(items: [item.url])
             }
+            .fileImporter(isPresented: $showImportConfig, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    Task { await importCrossPlatformConfig(from: url) }
+                case .failure(let err):
+                    statusBanner = "选择配置文件失败：\(err.localizedDescription)"
+                }
+            }
         }
+    }
+
+    private func exportCrossPlatformConfig() async {
+        statusBanner = "正在打包四端通用配置文件…"
+        let sitesList: [[String: Any]] = session.sites.map { s in
+            [
+                "id": s.id,
+                "name": s.name,
+                "kind": s.isLocal ? "local_openlist" : "remote_openlist",
+                "is_local": s.isLocal,
+                "base_url": s.baseURL,
+                "username": s.username,
+                "password": s.password,
+                "token": s.token,
+                "root_path": "/"
+            ]
+        }
+
+        guard var payload = await MobileGlassEngineClient.shared.exportLibraryBundle(site: drive.siteID),
+              let scopesList = payload["scopes"] as? [[String: Any]] else {
+            statusBanner = "无法读取当前站点的媒体库，未生成配置文件"
+            return
+        }
+        payload["source_platform"] = "ios"
+        payload["sites"] = sitesList
+        payload["music"] = ["lrclib_enabled": MobileAudioPlayerController.shared.lrclibAutoFetchEnabled]
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+            statusBanner = "导出配置文件失败"
+            return
+        }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("OpenListDrive-Glass-Config.json")
+        do {
+            try jsonData.write(to: dest, options: .atomic)
+            exportItem = ShareItem(url: dest)
+            statusBanner = "已生成配置文件（共 \(sitesList.count) 个站点、\(scopesList.count) 个中心目录）"
+        } catch {
+            statusBanner = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func importCrossPlatformConfig(from url: URL) async {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            statusBanner = "配置文件格式无效（无法解析 JSON）"
+            return
+        }
+
+        var importedSites = 0
+        guard let importedScopes = await MobileGlassEngineClient.shared.importLibraryBundle(root, site: drive.siteID) else {
+            statusBanner = "媒体库导入未完成，请检查本机引擎后重试"
+            return
+        }
+
+        if let sitesArr = root["sites"] as? [[String: Any]] {
+            var incoming: [SiteConfig] = []
+            for o in sitesArr {
+                let isLocal = o["is_local"] as? Bool ?? false
+                let baseURL = (o["base_url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if isLocal || baseURL.isEmpty { continue }
+                incoming.append(SiteConfig(
+                    id: o["id"] as? String ?? "remote-\(UUID().uuidString.prefix(8))",
+                    name: o["name"] as? String ?? "远程 OpenList",
+                    isLocal: false,
+                    baseURL: baseURL,
+                    username: o["username"] as? String ?? "admin",
+                    password: o["password"] as? String ?? "",
+                    token: o["token"] as? String ?? ""
+                ))
+                importedSites += 1
+            }
+            if !incoming.isEmpty { session.importSites(incoming) }
+        }
+
+        if let mObj = root["music"] as? [String: Any], let lr = mObj["lrclib_enabled"] as? Bool {
+            MobileAudioPlayerController.shared.lrclibAutoFetchEnabled = lr
+        }
+
+        statusBanner = "已导入 \(importedSites) 个远程站点，统一引擎已处理 \(importedScopes) 个目录"
     }
 
     private func refreshStorage() async {

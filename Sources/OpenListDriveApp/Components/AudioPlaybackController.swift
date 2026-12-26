@@ -31,6 +31,7 @@ final class AudioPlaybackController {
     private(set) var repeatMode: MacAudioRepeatMode = .all
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
+    private(set) var volume: Float = 0.9
     private(set) var lyrics: [SharedCoreBridge.LyricLine] = []
     private(set) var activeLyricIndex: Int = -1
     var lrclibAutoFetchEnabled: Bool = true
@@ -169,6 +170,12 @@ final class AudioPlaybackController {
         }
     }
 
+    func setVolume(_ value: Double) {
+        let clamped = Float(max(0.0, min(1.0, value)))
+        volume = clamped
+        player?.volume = clamped
+    }
+
     func cycleRepeat() {
         switch repeatMode {
         case .off: repeatMode = .all
@@ -211,6 +218,7 @@ final class AudioPlaybackController {
                 let asset = AVURLAsset(url: url)
                 let avItem = AVPlayerItem(asset: asset)
                 let p = AVPlayer(playerItem: avItem)
+                p.volume = self.volume
                 self.player = p
                 self.attachObservers(to: p, item: avItem, expectedGeneration: expectedGeneration)
                 p.play()

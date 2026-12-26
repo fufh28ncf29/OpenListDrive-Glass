@@ -292,29 +292,21 @@ public sealed class SyncEngine : IDisposable
             allRels.UnionWith(remoteEntries.Keys);
             allRels.UnionWith(baselineByRel.Keys);
 
-            var pendingLocalDeletes = 0;
-            var pendingRemoteDeletes = 0;
+            var plan = new Dictionary<string, FolderAction>(StringComparer.OrdinalIgnoreCase);
+            int totalDeletes = 0;
             foreach (var rel in allRels)
             {
                 localFiles.TryGetValue(rel, out var loc);
                 remoteEntries.TryGetValue(rel, out var rem);
                 baselineByRel.TryGetValue(rel, out var bas);
-
-                if (loc is not null && rem is null && bas is not null)
-                {
-                    if (!IsLocalModified(loc, bas) && task.Direction is SyncDirection.Bidirectional or SyncDirection.DownloadOnly)
-                        pendingLocalDeletes++;
-                }
-                else if (loc is null && rem is not null && !rem.IsDir && bas is not null)
-                {
-                    if (rem.ContentVersionFingerprint != bas.ContentVersion && task.Direction is SyncDirection.Bidirectional or SyncDirection.UploadOnly)
-                        continue;
-                    if (task.Direction is SyncDirection.Bidirectional or SyncDirection.UploadOnly)
-                        pendingRemoteDeletes++;
-                }
+                int localState = loc is null ? 0 : bas is not null && IsLocalModified(loc, bas) ? 2 : 1;
+                int remoteState = rem is null ? 0 : bas is not null && rem.ContentVersionFingerprint != bas.ContentVersion ? 2 : 1;
+                var action = rem?.IsDir == true ? FolderAction.Skip
+                    : FolderPolicy.Plan(task.Direction, bas is not null, localState, remoteState);
+                plan[rel] = action;
+                if (action is FolderAction.ArchiveLocal or FolderAction.RemoveRemote) totalDeletes++;
             }
 
-            var totalDeletes = pendingLocalDeletes + pendingRemoteDeletes;
             var trackedCount = Math.Max(1, baselineByRel.Count);
             var ratio = (double)totalDeletes / trackedCount;
             var exceedsGuard = totalDeletes >= _settings.MassDeleteThresholdCount
@@ -349,33 +341,31 @@ public sealed class SyncEngine : IDisposable
 
                 try
                 {
-                    if (loc is not null && rem is null && bas is null)
+                    // Execute exactly the same actions counted by the mass-delete guard.
+                    switch (plan[rel])
                     {
-                        if (task.Direction == SyncDirection.DownloadOnly) continue;
-                        EmitLiveProgress(task, $"正在上传 ({idx + 1}/{sortedRels.Count})：{Path.GetFileName(loc.FullPath)}");
-                        await EnsureRemoteParentDirsAsync(client, fullRemotePath, task.RemoteFolderPath, ct);
-                        var confirmed = await RetryOnFileLockAsync(() => client.UploadFileStreamAsync(
-                            loc.FullPath, fullRemotePath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct), ct);
-                        await RecordSyncedStateAsync(task.SiteId, confirmed, loc.FullPath, ct);
-                        uploaded++;
-                    }
-                    else if (loc is null && rem is not null && bas is null)
-                    {
-                        if (rem.IsDir || task.Direction is not (SyncDirection.Bidirectional or SyncDirection.DownloadOnly)) continue;
-                        EmitLiveProgress(task, $"正在下载 ({idx + 1}/{sortedRels.Count})：{rem.Name}");
-                        MarkSelfWrite(localPath);
-                        var meta = await client.DownloadFileStreamAsync(rem.Path, localPath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct);
-                        MarkSelfWrite(localPath);
-                        await RecordSyncedStateAsync(task.SiteId, meta, localPath, ct);
-                        downloaded++;
-                    }
-                    else if (loc is not null && rem is not null && bas is not null)
-                    {
-                        if (rem.IsDir) continue;
-                        var localChanged = IsLocalModified(loc, bas);
-                        var remoteChanged = rem.ContentVersionFingerprint != bas.ContentVersion;
-
-                        if (localChanged && remoteChanged)
+                        case FolderAction.Upload when loc is not null:
+                        {
+                            EmitLiveProgress(task, $"正在上传 ({idx + 1}/{sortedRels.Count})：{Path.GetFileName(loc.FullPath)}");
+                            await EnsureRemoteParentDirsAsync(client, fullRemotePath, task.RemoteFolderPath, ct);
+                            var confirmed = await RetryOnFileLockAsync(() => client.UploadFileStreamAsync(
+                                loc.FullPath, fullRemotePath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct), ct);
+                            await RecordSyncedStateAsync(task.SiteId, confirmed, loc.FullPath, ct);
+                            uploaded++;
+                            break;
+                        }
+                        case FolderAction.Download when rem is not null:
+                        {
+                            var target = loc?.FullPath ?? localPath;
+                            EmitLiveProgress(task, $"正在下载 ({idx + 1}/{sortedRels.Count})：{rem.Name}");
+                            MarkSelfWrite(target);
+                            var meta = await client.DownloadFileStreamAsync(rem.Path, target, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct);
+                            MarkSelfWrite(target);
+                            await RecordSyncedStateAsync(task.SiteId, meta, target, ct);
+                            downloaded++;
+                            break;
+                        }
+                        case FolderAction.Conflict when loc is not null && rem is not null:
                         {
                             EmitLiveProgress(task, $"处理并发冲突：{Path.GetFileName(loc.FullPath)}");
                             var conflictPath = ConflictResolver.PreserveLocalConflictCopy(loc.FullPath);
@@ -397,71 +387,43 @@ public sealed class SyncEngine : IDisposable
                                 Reason = "本地与云端同时修改，已自动保留本地冲突副本"
                             }, ct);
                             conflicts++;
+                            break;
                         }
-                        else if (localChanged && task.Direction != SyncDirection.DownloadOnly)
+                        case FolderAction.Join when loc is not null && rem is not null:
                         {
-                            var confirmed = await RetryOnFileLockAsync(() => client.UploadFileStreamAsync(
-                                loc.FullPath, fullRemotePath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct), ct);
-                            await RecordSyncedStateAsync(task.SiteId, confirmed, loc.FullPath, ct);
-                            uploaded++;
-                        }
-                        else if (remoteChanged && task.Direction is not (SyncDirection.UploadOnly or SyncDirection.AutoBackup))
-                        {
-                            MarkSelfWrite(loc.FullPath);
-                            var meta = await client.DownloadFileStreamAsync(rem.Path, loc.FullPath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct);
-                            MarkSelfWrite(loc.FullPath);
-                            await RecordSyncedStateAsync(task.SiteId, meta, loc.FullPath, ct);
-                            downloaded++;
-                        }
-                    }
-                    else if (loc is not null && rem is not null && bas is null)
-                    {
-                        if (rem.IsDir) continue;
-                        if (loc.Size == rem.Size)
-                        {
-                            if (rem.PreferredHash is { } h)
+                            if (loc.Size == rem.Size)
                             {
-                                if (await ChecksumVerifier.VerifyAsync(loc.FullPath, h.Algorithm, h.Value, ct))
+                                if (rem.PreferredHash is { } h)
+                                {
+                                    if (await ChecksumVerifier.VerifyAsync(loc.FullPath, h.Algorithm, h.Value, ct))
+                                    {
+                                        await RecordSyncedStateAsync(task.SiteId, rem, loc.FullPath, ct);
+                                        continue;
+                                    }
+                                }
+                                else
                                 {
                                     await RecordSyncedStateAsync(task.SiteId, rem, loc.FullPath, ct);
                                     continue;
                                 }
                             }
-                            else
+                            var conflictPath = ConflictResolver.PreserveLocalConflictCopy(loc.FullPath);
+                            MarkSelfWrite(conflictPath);
+                            MarkSelfWrite(loc.FullPath);
+                            var meta = await client.DownloadFileStreamAsync(rem.Path, loc.FullPath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct);
+                            MarkSelfWrite(loc.FullPath);
+                            await RecordSyncedStateAsync(task.SiteId, meta, loc.FullPath, ct);
+                            await Database.SaveConflictAsync(new SyncConflictRecord
                             {
-                                await RecordSyncedStateAsync(task.SiteId, rem, loc.FullPath, ct);
-                                continue;
-                            }
+                                SiteId = task.SiteId,
+                                OriginalPath = fullRemotePath,
+                                ConflictCopyPath = conflictPath,
+                                Reason = "首次关联同步时同名文件内容不一致，已保留本地冲突副本"
+                            }, ct);
+                            conflicts++;
+                            break;
                         }
-                        var conflictPath = ConflictResolver.PreserveLocalConflictCopy(loc.FullPath);
-                        MarkSelfWrite(conflictPath);
-                        MarkSelfWrite(loc.FullPath);
-                        var meta = await client.DownloadFileStreamAsync(rem.Path, loc.FullPath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct);
-                        MarkSelfWrite(loc.FullPath);
-                        await RecordSyncedStateAsync(task.SiteId, meta, loc.FullPath, ct);
-                        await Database.SaveConflictAsync(new SyncConflictRecord
-                        {
-                            SiteId = task.SiteId,
-                            OriginalPath = fullRemotePath,
-                            ConflictCopyPath = conflictPath,
-                            Reason = "首次关联同步时同名文件内容不一致，已保留本地冲突副本"
-                        }, ct);
-                        conflicts++;
-                    }
-                    else if (loc is not null && rem is null && bas is not null)
-                    {
-                        if (IsLocalModified(loc, bas) || task.Direction == SyncDirection.AutoBackup)
-                        {
-                            if (task.Direction != SyncDirection.DownloadOnly)
-                            {
-                                await EnsureRemoteParentDirsAsync(client, fullRemotePath, task.RemoteFolderPath, ct);
-                                var confirmed = await RetryOnFileLockAsync(() => client.UploadFileStreamAsync(
-                                    loc.FullPath, fullRemotePath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct), ct);
-                                await RecordSyncedStateAsync(task.SiteId, confirmed, loc.FullPath, ct);
-                                uploaded++;
-                            }
-                        }
-                        else if (task.Direction is SyncDirection.Bidirectional or SyncDirection.DownloadOnly)
+                        case FolderAction.ArchiveLocal when loc is not null && bas is not null:
                         {
                             MarkSelfWrite(loc.FullPath);
                             var archive = Path.Combine(Container.RootDirectory, "Recovered", task.Id.ToString(), Guid.NewGuid().ToString());
@@ -469,32 +431,22 @@ public sealed class SyncEngine : IDisposable
                             File.Move(loc.FullPath, Path.Combine(archive, Path.GetFileName(loc.FullPath)));
                             await Database.DeleteItemAsync(bas.Id, ct);
                             delLocal++;
+                            break;
                         }
-                    }
-                    else if (loc is null && rem is not null && bas is not null)
-                    {
-                        if (rem.IsDir || task.Direction == SyncDirection.AutoBackup) continue;
-                        if (rem.ContentVersionFingerprint != bas.ContentVersion)
-                        {
-                            if (task.Direction is SyncDirection.Bidirectional or SyncDirection.DownloadOnly)
-                            {
-                                MarkSelfWrite(localPath);
-                                var meta = await client.DownloadFileStreamAsync(rem.Path, localPath, verifyChecksum: _settings.VerifyChecksumWhenSupported, ct: ct);
-                                MarkSelfWrite(localPath);
-                                await RecordSyncedStateAsync(task.SiteId, meta, localPath, ct);
-                                downloaded++;
-                            }
-                        }
-                        else if (task.Direction is SyncDirection.Bidirectional or SyncDirection.UploadOnly)
+                        case FolderAction.RemoveRemote when rem is not null && bas is not null:
                         {
                             await client.RemoveAsync(OpenListPath.Parent(rem.Path), [OpenListPath.Basename(rem.Path)], ct);
                             await Database.DeleteItemAsync(bas.Id, ct);
                             delRemote++;
+                            break;
                         }
-                    }
-                    else if (loc is null && rem is null && bas is not null)
-                    {
-                        await Database.DeleteItemAsync(bas.Id, ct);
+                        case FolderAction.Forget when bas is not null:
+                            await Database.DeleteItemAsync(bas.Id, ct);
+                            break;
+                        case FolderAction.Skip:
+                            continue;
+                        default:
+                            throw new InvalidOperationException("Inconsistent sync snapshot");
                     }
                 }
                 catch (OpenListException ex) when (ex.IsAuthFailure)

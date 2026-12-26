@@ -3,7 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.21"
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.21"
 }
+val readerAssets = layout.buildDirectory.dir("generated/readerAssets")
+val stageReaderAssets by tasks.registering(Sync::class) {
+    from(layout.projectDirectory.dir("../../shared/book-reader")) { into("book-reader") }
+    into(readerAssets)
+}
+
 android {
+    sourceSets.getByName("main").assets.srcDir(readerAssets)
     namespace = "io.openlistdrive.mobile"
     compileSdk = 35
     defaultConfig {
@@ -25,6 +32,8 @@ android {
         jvmTarget = "17"
     }
 }
+tasks.named("preBuild") { dependsOn(stageReaderAssets) }
+
 dependencies {
     implementation("io.openlistdrive:openlist-shared-core:1.0.0")
     implementation("org.videolan.android:libvlc-all:3.6.5")
@@ -35,6 +44,7 @@ dependencies {
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-session:1.6.1")

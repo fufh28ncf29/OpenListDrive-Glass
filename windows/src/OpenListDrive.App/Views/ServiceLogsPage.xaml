@@ -30,6 +30,7 @@
                 CornerRadius="8"
                 Padding="14">
             <StackPanel Orientation="Horizontal" Spacing="10">
+                <ToggleButton x:Name="VerboseLogToggle" Content="详细调试日志 (Verbose)" IsChecked="True" Click="VerboseLogToggle_Click" />
                 <Button Content="一键导出诊断日志包 (.zip 到桌面)" Style="{ThemeResource AccentButtonStyle}" Click="ExportDiagnostics_Click" />
                 <Button Content="复制运行日志" Click="CopyAppLogs_Click" />
                 <Button Content="打开日志目录" Click="OpenLogsFolder_Click" />

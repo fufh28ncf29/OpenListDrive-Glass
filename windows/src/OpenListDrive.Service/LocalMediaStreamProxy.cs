@@ -115,7 +115,7 @@ public sealed class LocalMediaStreamProxy : IDisposable
             var fullItem = string.IsNullOrWhiteSpace(item.RawUrl) ? await client.GetItemAsync(item.Path, ct: ct) : item;
             var targetUri = client.ResolveDownloadUri(fullItem);
 
-            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
             var method = ctx.Request.HttpMethod.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
                 ? HttpMethod.Head : HttpMethod.Get;
             var rangeHeader = ctx.Request.Headers["Range"];
@@ -143,6 +143,11 @@ public sealed class LocalMediaStreamProxy : IDisposable
             {
                 ctx.Response.StatusCode = (int)upstream.StatusCode;
                 ctx.Response.ContentType = GuessMimeType(fullItem.Name);
+                if (ctx.Response.ContentType == "application/pdf")
+                {
+                    ctx.Response.AddHeader("Content-Disposition", "inline");
+                    ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
+                }
                 ctx.Response.AddHeader("Accept-Ranges", "bytes");
                 ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
                 ctx.Response.AddHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
@@ -155,7 +160,7 @@ public sealed class LocalMediaStreamProxy : IDisposable
                 if (method == HttpMethod.Get)
                 {
                     await using var stream = await upstream.Content.ReadAsStreamAsync(ct);
-                    await stream.CopyToAsync(ctx.Response.OutputStream, 128 * 1024, ct);
+                    await RelayAsync(stream, ctx.Response.OutputStream, ct);
                 }
                 ctx.Response.OutputStream.Close();
             }
@@ -172,12 +177,14 @@ public sealed class LocalMediaStreamProxy : IDisposable
         {
             using var handler = new HttpClientHandler
             {
-                AllowAutoRedirect = true,
+                // Never forward a DSM session cookie or token to a Location supplied by the upstream.
+                AllowAutoRedirect = false,
+                UseCookies = false,
                 ServerCertificateCustomValidationCallback = spec.AllowInsecureTls
                     ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
                     : null
             };
-            using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
             var method = ctx.Request.HttpMethod.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
                 ? HttpMethod.Head : HttpMethod.Get;
             using var req = new HttpRequestMessage(method, spec.UpstreamUri);
@@ -188,12 +195,24 @@ public sealed class LocalMediaStreamProxy : IDisposable
                 req.Headers.TryAddWithoutValidation("Range", rangeHeader);
 
             using var upstream = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)upstream.StatusCode is >= 300 and < 400)
+            {
+                ctx.Response.StatusCode = 502;
+                ctx.Response.Close();
+                return;
+            }
             ctx.Response.StatusCode = (int)upstream.StatusCode;
             var upstreamCt = upstream.Content.Headers.ContentType?.MediaType;
             ctx.Response.ContentType = !string.IsNullOrWhiteSpace(upstreamCt) &&
                 !upstreamCt.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
                 ? upstreamCt
                 : GuessMimeType(spec.FileName);
+            if (spec.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.Response.ContentType = "application/pdf";
+                ctx.Response.AddHeader("Content-Disposition", "inline");
+                ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
+            }
             ctx.Response.AddHeader("Accept-Ranges", "bytes");
             ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
             ctx.Response.AddHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
@@ -206,7 +225,7 @@ public sealed class LocalMediaStreamProxy : IDisposable
             if (method == HttpMethod.Get)
             {
                 await using var stream = await upstream.Content.ReadAsStreamAsync(ct);
-                await stream.CopyToAsync(ctx.Response.OutputStream, 128 * 1024, ct);
+                await RelayAsync(stream, ctx.Response.OutputStream, ct);
             }
             ctx.Response.OutputStream.Close();
         }
@@ -216,8 +235,34 @@ public sealed class LocalMediaStreamProxy : IDisposable
         }
     }
 
+    // Bound idle upstream reads, never total play time. A paused player can legitimately
+    // back-pressure writes for minutes, so suspend the read deadline during those writes.
+    private static async Task RelayAsync(Stream source, Stream target, CancellationToken ct)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
+        try
+        {
+            while (true)
+            {
+                idle.CancelAfter(TimeSpan.FromSeconds(20));
+                var n = await source.ReadAsync(buffer.AsMemory(), idle.Token);
+                idle.CancelAfter(Timeout.InfiniteTimeSpan);
+                if (n == 0) break;
+                await target.WriteAsync(buffer.AsMemory(0, n), ct);
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
     private static string GuessMimeType(string name) => OpenListPath.Extension(name) switch
     {
+        "pdf" => "application/pdf",
+        "epub" => "application/epub+zip",
+        "txt" or "md" or "markdown" => "text/plain",
         "mp4" or "m4v" => "video/mp4",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",

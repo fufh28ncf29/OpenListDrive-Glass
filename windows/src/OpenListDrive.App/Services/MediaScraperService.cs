@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using OpenListDrive.Core.Logging;
 using OpenListDrive.Core.Media;
 using OpenListDrive.Core.Models;
 using OpenListDrive.Core.Paths;
@@ -34,6 +35,7 @@ public sealed class MediaScraperService
     private readonly string _settingsPath;
 
     public MediaScraperSettings Settings { get; private set; } = new();
+    public string LastScrapeDiagnostic { get; private set; } = "";
 
     private MediaScraperService()
     {
@@ -64,15 +66,29 @@ public sealed class MediaScraperService
 
     public sealed record ParsedVideoTitle(string CleanTitle, int? Year, int? Season, int? Episode, bool IsEpisodic, string ResolutionTag, int? ExplicitTmdbId, int? ExplicitBangumiId);
 
-    private static readonly Regex SxeRx = new(@"\bS(\d{1,2})[\s._-]*E(\d{1,3})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex CnEpRx = new(@"第\s*(\d{1,3})\s*[集话話]", RegexOptions.Compiled);
+    // Use ASCII-alphanumeric boundary instead of \b so CJK-glued titles like `好想做一次S01E02.mp4` match cleanly!
+    private static readonly Regex SxeRx = new(@"(?<![A-Za-z0-9])S(\d{1,2})[\s._-]*E(\d{1,4})(?![A-Za-z0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CnEpRx = new(@"第\s*(\d{1,4})\s*[集话話]", RegexOptions.Compiled);
     private static readonly Regex CnSeasonRx = new(@"第\s*(\d{1,2})\s*季", RegexOptions.Compiled);
     private static readonly Regex BracketEpRx = new(@"[\[\(【]\s*(?:EP?|OVA|SP)?\s*(\d{2,3})(?:v\d)?\s*[\]\)】]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex YearRx = new(@"(?<!\d)(19\d{2}|20\d{2})(?!\d)", RegexOptions.Compiled);
     private static readonly Regex TmdbRx = new(@"(?:\{|\[|\()tmdbid[=:-](\d+)(?:\}|\]|\))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex BgmRx = new(@"(?:\{|\[|\()(?:bgmid|bangumi|bgm)[=:-](\d+)(?:\}|\]|\))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex ResRx = new(@"\b(2160p|4K|1080p|720p|UHD|Remux|BluRay|WEB-DL|HDR10\+?|DV|DoVi)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex NoiseRx = new(@"(\b(2160p|4k|1080p|720p|480p|uhd|remux|bluray|bdrip|web-dl|webrip|x264|x265|h264|h265|hevc|av1|10bit|hdr10\+?|hdr|dv|dovi|aac|ac3|eac3|dts|truehd|atmos|flac|chs|cht|gb|big5)\b|\[[^\]]*\]|【[^】]*】|\([^\)]*\))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex NoiseRx = new(@"(\b(2160p|4k|1080p|720p|480p|uhd|remux|bluray|blu-ray|bdrip|web-dl|webrip|x264|x265|h264|h265|hevc|av1|10bit|hdr10\+?|hdr|dv|dovi|aac|ac3|eac3|dts|truehd|atmos|flac|chs|cht|gb|big5)\b|\[[^\]]*\]|【[^】]*】|\([^\)]*\))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BracketGroupRx = new(@"(?:\[([^\]]+)\]|【([^】]+)】)", RegexOptions.Compiled);
+    private static readonly Regex BracketTagNoiseRx = new(@"^(全\d|第?\d+[-~]\d+季|中字|中英|双语|国语|英语|日语|韩语|蓝光|高码|内封|特效|字幕|1080p|2160p|4k|720p|\d+(\.\d+)?[gm]b?$|hdr|sdr|dv|remux|web-dl|nf版)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static string ExtractBracketTitleFallback(string raw)
+    {
+        foreach (Match m in BracketGroupRx.Matches(raw))
+        {
+            var cand = (!string.IsNullOrWhiteSpace(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value).Trim();
+            if (!string.IsNullOrWhiteSpace(cand) && !BracketTagNoiseRx.IsMatch(cand))
+                return cand;
+        }
+        return "";
+    }
 
     public static ParsedVideoTitle ParseFileName(string fileName, string parentFolder = "")
     {
@@ -112,16 +128,83 @@ public sealed class MediaScraperService
             : (YearRx.Matches(parentFolder).LastOrDefault() is { Success: true } py ? int.Parse(py.Groups[1].Value) : null);
         if (ym is { Success: true } && !isEp) cut = Math.Min(cut, ym.Index);
 
-        var title = NoiseRx.Replace(stem[..cut], " ").Replace('.', ' ').Replace('_', ' ');
+        var prefix = stem[..cut];
+        var title = NoiseRx.Replace(prefix, " ").Replace('.', ' ').Replace('_', ' ');
         title = Regex.Replace(title, @"\s+", " ").Trim(' ', '-', '—', '·');
+        if (string.IsNullOrWhiteSpace(title))
+            title = ExtractBracketTitleFallback(prefix);
         if (string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(parentFolder))
         {
             title = NoiseRx.Replace(parentFolder, " ");
             title = YearRx.Replace(title, " ").Replace('.', ' ').Replace('_', ' ');
             title = Regex.Replace(title, @"\s+", " ").Trim(' ', '-', '—', '·');
+            if (string.IsNullOrWhiteSpace(title))
+                title = ExtractBracketTitleFallback(parentFolder);
         }
         if (string.IsNullOrWhiteSpace(title)) title = stem;
         return new ParsedVideoTitle(title, year, season, ep, isEp, res, tmdb, bgm);
+    }
+
+    /// <summary>
+    /// Automatically supports BOTH TMDB v3 API Key (?api_key=...) AND TMDB v4 Read Access Token (Authorization: Bearer ...).
+    /// </summary>
+    public static HttpRequestMessage BuildTmdbRequest(string rawUrl, string rawKey)
+    {
+        var key = (rawKey ?? "").Trim();
+        if (key.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            key = key[7..].Trim();
+        bool isBearer = key.Length > 45 || key.Contains('.');
+        var finalUrl = rawUrl;
+        if (!isBearer && !string.IsNullOrEmpty(key))
+        {
+            var sep = finalUrl.Contains('?') ? "&" : "?";
+            finalUrl += $"{sep}api_key={Uri.EscapeDataString(key)}";
+        }
+        var req = new HttpRequestMessage(HttpMethod.Get, finalUrl);
+        req.Headers.TryAddWithoutValidation("Accept", "application/json");
+        if (isBearer && !string.IsNullOrEmpty(key))
+            req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
+        return req;
+    }
+
+    public async Task<(bool Ok, string Message)> TestTmdbConnectionAsync(MediaScraperSettings? overrideCfg = null, CancellationToken ct = default)
+    {
+        var cfg = overrideCfg ?? Settings;
+        if (string.IsNullOrWhiteSpace(cfg.TmdbApiKey))
+            return (false, "未填写 TMDB API Key / Read Access Token（番剧 Bangumi 免 Key，电影/电视剧需填写 TMDB Key）");
+        try
+        {
+            var apiBase = (string.IsNullOrWhiteSpace(cfg.TmdbApiBaseUrl) ? "https://api.themoviedb.org/3" : cfg.TmdbApiBaseUrl).TrimEnd('/');
+            using var req = BuildTmdbRequest($"{apiBase}/configuration", cfg.TmdbApiKey);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            if (resp.IsSuccessStatusCode)
+            {
+                var mode = (cfg.TmdbApiKey.Trim().Length > 45 || cfg.TmdbApiKey.Contains('.')) ? "v4 Read Access Token" : "v3 API Key";
+                DiagnosticLogger.Shared.Info("MediaScraper", $"TMDB connection OK ({mode}) -> {apiBase}");
+                return (true, $"TMDB 连接测试成功（{mode} 有效）");
+            }
+            var body = await resp.Content.ReadAsStringAsync(cts.Token);
+            var snippet = body.Length > 120 ? body[..120] : body;
+            var msg = (int)resp.StatusCode == 401
+                ? "TMDB 认证失败 (HTTP 401)：请核对 API Key (v3) 或 Read Access Token (v4) 是否完整无误"
+                : $"TMDB 返回 HTTP {(int)resp.StatusCode}：{snippet}";
+            DiagnosticLogger.Shared.Warn("MediaScraper", msg);
+            return (false, msg);
+        }
+        catch (TaskCanceledException)
+        {
+            var msg = $"连接 TMDB 超时 ({cfg.TmdbApiBaseUrl})：国内网络通常需要开启系统代理或在下方填写 TMDB 反代地址";
+            DiagnosticLogger.Shared.Warn("MediaScraper", msg);
+            return (false, msg);
+        }
+        catch (Exception ex)
+        {
+            var msg = $"连接 TMDB 失败：{ex.Message}";
+            DiagnosticLogger.Shared.Warn("MediaScraper", msg);
+            return (false, msg);
+        }
     }
 
     /// <summary>
@@ -193,14 +276,28 @@ public sealed class MediaScraperService
 
         var existing = db.ReadMediaEnrichments(siteId);
         int updated = 0;
+        LastScrapeDiagnostic = "";
 
         // Non-movie/TV personal video scope: NEVER hit TMDB/Bangumi! Reuse sibling NFO & existing index only.
         bool allowOnline = scope.Kind is "movie" or "tv" or "anime";
+        if (allowOnline && scope.Kind is "movie" or "tv" && string.IsNullOrWhiteSpace(Settings.TmdbApiKey))
+            LastScrapeDiagnostic = "未配置 TMDB API Key（请点击「TMDB/刮削设置」填写 v3 Key 或 v4 Read Access Token）";
+
+        // Series-level cache within this scrape run so a 40-episode TV show hits TMDB ONCE instead of 40 times!
+        var seriesCache = new Dictionary<string, MetadataDatabase.MediaEnrichmentRow?>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
-            if (existing.ContainsKey(file.Path) && existing[file.Path].Source != "local") continue;
+            // Only skip entries that are ALREADY genuinely matched (TMDB / Bangumi / Cloud NFO / Manual).
+            // NEVER permanently skip previously unmatched "filename" / "local" rows after the user adds a TMDB key!
+            if (existing.TryGetValue(file.Path, out var prev))
+            {
+                bool alreadyMatched = prev.Source is "manual" or "cloud_nfo"
+                    || (prev.Source is "tmdb" or "bangumi" && (!string.IsNullOrWhiteSpace(prev.PosterUrl) || prev.TmdbId is > 0 || prev.BangumiId is > 0))
+                    || (!allowOnline && prev.Source == "local_index");
+                if (alreadyMatched) continue;
+            }
 
             var parentDir = OpenListPath.Parent(file.Path);
             var parentName = parentDir.TrimEnd('/').Split('/').LastOrDefault() ?? "";
@@ -234,18 +331,37 @@ public sealed class MediaScraperService
                 continue;
             }
 
-            // 2. Scrape online: Anime -> Bangumi first (no API key needed!), then TMDB; Movie/TV -> TMDB then Bangumi fallback
+            // 3. Scrape online with per-series cache: Anime -> Bangumi first, then TMDB; Movie/TV -> TMDB then Bangumi fallback
+            var cacheKey = $"{scope.Kind}|{parsed.CleanTitle}|{parsed.Year?.ToString() ?? ""}|{parsed.ExplicitTmdbId?.ToString() ?? ""}|{parsed.ExplicitBangumiId?.ToString() ?? ""}";
             MetadataDatabase.MediaEnrichmentRow? enriched = null;
-            if (scope.Kind == "anime" || scope.ScrapeProvider == "bangumi")
+            if (seriesCache.TryGetValue(cacheKey, out var cachedRow))
             {
-                enriched = await QueryBangumiAsync(siteId, file.Path, parsed, ct);
-                enriched ??= await QueryTmdbAsync(siteId, file.Path, scope.Kind, parsed, ct);
+                if (cachedRow is not null)
+                {
+                    enriched = cachedRow with
+                    {
+                        SiteId = siteId,
+                        RemotePath = file.Path,
+                        SeasonNum = parsed.Season,
+                        EpisodeNum = parsed.Episode,
+                        UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    };
+                }
             }
             else
             {
-                enriched = await QueryTmdbAsync(siteId, file.Path, scope.Kind, parsed, ct);
-                if (enriched is null && scope.Kind == "tv")
+                if (scope.Kind == "anime" || scope.ScrapeProvider == "bangumi")
+                {
                     enriched = await QueryBangumiAsync(siteId, file.Path, parsed, ct);
+                    enriched ??= await QueryTmdbAsync(siteId, file.Path, scope.Kind, parsed, ct);
+                }
+                else
+                {
+                    enriched = await QueryTmdbAsync(siteId, file.Path, scope.Kind, parsed, ct);
+                    if (enriched is null && scope.Kind == "tv")
+                        enriched = await QueryBangumiAsync(siteId, file.Path, parsed, ct);
+                }
+                seriesCache[cacheKey] = enriched;
             }
 
             if (enriched is null)
@@ -253,14 +369,13 @@ public sealed class MediaScraperService
                 db.UpsertMediaEnrichment(new MetadataDatabase.MediaEnrichmentRow(
                     siteId, file.Path, scope.Kind, parsed.CleanTitle, "", parsed.Year, "", null, parsed.ExplicitTmdbId, parsed.ExplicitBangumiId,
                     parsed.Season, parsed.Episode, "", "", "", "[]", "filename", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-                updated++;
                 continue;
             }
 
             db.UpsertMediaEnrichment(enriched);
             updated++;
 
-            // 3. Default write-back: write Kodi/Emby standard `.nfo` + `-poster.jpg` directly back to same OpenList folder!
+            // 4. Default write-back: write Kodi/Emby standard `.nfo` + `-poster.jpg` directly back to same OpenList folder!
             if (scope.WritebackNfo)
             {
                 await TryWriteBackNfoAndPosterAsync(client, file, enriched, ct);
@@ -317,7 +432,7 @@ public sealed class MediaScraperService
                 using var resp = await _http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) return null;
                 var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject;
-                subject = (root?["data"] as JsonArray)?.FirstOrDefault() as JsonObject;
+                subject = OpenListDrive.Core.Media.MediaCandidateSelector.Best(root?["data"] as JsonArray, parsed.CleanTitle, parsed.Year);
             }
             if (subject is null) return null;
 
@@ -347,21 +462,41 @@ public sealed class MediaScraperService
             var apiBase = Settings.TmdbApiBaseUrl.TrimEnd('/');
             var imgBase = Settings.TmdbImageBaseUrl.TrimEnd('/');
             var mediaType = (kind == "tv" || kind == "anime" || parsed.IsEpisodic) ? "tv" : "movie";
-            var key = Uri.EscapeDataString(Settings.TmdbApiKey.Trim());
 
             JsonObject? item = null;
             if (parsed.ExplicitTmdbId is > 0)
             {
-                var raw = await _http.GetStringAsync($"{apiBase}/{mediaType}/{parsed.ExplicitTmdbId.Value}?api_key={key}&language=zh-CN", ct);
-                item = JsonNode.Parse(raw) as JsonObject;
+                using var req = BuildTmdbRequest($"{apiBase}/{mediaType}/{parsed.ExplicitTmdbId.Value}?language=zh-CN", Settings.TmdbApiKey);
+                using var resp = await _http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    LastScrapeDiagnostic = (int)resp.StatusCode == 401
+                        ? "TMDB 认证失败 (HTTP 401)，请检查 v3 API Key 或 v4 Read Access Token"
+                        : $"TMDB 请求失败 (HTTP {(int)resp.StatusCode})";
+                    DiagnosticLogger.Shared.Warn("MediaScraper", $"{LastScrapeDiagnostic} for id={parsed.ExplicitTmdbId}");
+                    return null;
+                }
+                item = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject;
             }
             else
             {
                 var q = Uri.EscapeDataString(parsed.CleanTitle);
                 var yrParam = parsed.Year.HasValue ? (mediaType == "tv" ? $"&first_air_date_year={parsed.Year}" : $"&year={parsed.Year}") : "";
-                var raw = await _http.GetStringAsync($"{apiBase}/search/{mediaType}?api_key={key}&language=zh-CN&query={q}{yrParam}", ct);
-                var root = JsonNode.Parse(raw) as JsonObject;
-                item = (root?["results"] as JsonArray)?.FirstOrDefault() as JsonObject;
+                using var req = BuildTmdbRequest($"{apiBase}/search/{mediaType}?language=zh-CN&query={q}{yrParam}", Settings.TmdbApiKey);
+                using var resp = await _http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    LastScrapeDiagnostic = (int)resp.StatusCode == 401
+                        ? "TMDB 认证失败 (HTTP 401)，请检查 v3 API Key 或 v4 Read Access Token"
+                        : $"TMDB 搜索失败 (HTTP {(int)resp.StatusCode})";
+                    DiagnosticLogger.Shared.Warn("MediaScraper", $"{LastScrapeDiagnostic} query='{parsed.CleanTitle}'");
+                    return null;
+                }
+                var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject;
+                var resultsArr = root?["results"] as JsonArray;
+                item = OpenListDrive.Core.Media.MediaCandidateSelector.Best(resultsArr, parsed.CleanTitle, parsed.Year);
+                if (item is null)
+                    DiagnosticLogger.Shared.Info("MediaScraper", $"TMDB returned {resultsArr?.Count ?? 0} hit(s) for '{parsed.CleanTitle}' (type={mediaType}), no high-confidence match");
             }
             if (item is null) return null;
 
@@ -377,11 +512,23 @@ public sealed class MediaScraperService
             var posterUrl = string.IsNullOrWhiteSpace(posterPath) ? "" : imgBase + posterPath;
             var backdropUrl = string.IsNullOrWhiteSpace(backdropPath) ? posterUrl : imgBase.Replace("/w500", "/w1280") + backdropPath;
 
+            DiagnosticLogger.Shared.Info("MediaScraper", $"TMDB matched '{parsed.CleanTitle}' -> '{title}' (id={id}, poster={!string.IsNullOrEmpty(posterUrl)})");
             return new MetadataDatabase.MediaEnrichmentRow(
                 siteId, remotePath, kind, title, orig, year, overview, rating, id > 0 ? id : null, null,
                 parsed.Season, parsed.Episode, posterUrl, backdropUrl, "", "[]", "tmdb", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }
-        catch { return null; }
+        catch (TaskCanceledException)
+        {
+            LastScrapeDiagnostic = $"连接 TMDB 超时 ({Settings.TmdbApiBaseUrl})，国内网络请在刮削设置中填写 TMDB 反代地址或开启系统代理";
+            DiagnosticLogger.Shared.Warn("MediaScraper", LastScrapeDiagnostic);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LastScrapeDiagnostic = $"TMDB 请求异常：{ex.Message}";
+            DiagnosticLogger.Shared.Warn("MediaScraper", $"{LastScrapeDiagnostic} query='{parsed.CleanTitle}'");
+            return null;
+        }
     }
 
     public sealed record MediaMatchCandidate(
@@ -413,7 +560,9 @@ public sealed class MediaScraperService
                 var imgBase = Settings.TmdbImageBaseUrl.TrimEnd('/');
                 var mediaType = kind == "movie" ? "movie" : "tv";
                 var yrParam = year.HasValue ? (mediaType == "tv" ? $"&first_air_date_year={year}" : $"&year={year}") : "";
-                var raw = await _http.GetStringAsync($"{apiBase}/search/{mediaType}?api_key={Uri.EscapeDataString(Settings.TmdbApiKey.Trim())}&language=zh-CN&query={Uri.EscapeDataString(query.Trim())}{yrParam}", ct);
+                using var req = BuildTmdbRequest($"{apiBase}/search/{mediaType}?language=zh-CN&query={Uri.EscapeDataString(query.Trim())}{yrParam}", Settings.TmdbApiKey);
+                using var resp = await _http.SendAsync(req, ct);
+                var raw = resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(ct) : "{}";
                 if (JsonNode.Parse(raw) is JsonObject root && root["results"] is JsonArray arr)
                 {
                     foreach (var item in arr.OfType<JsonObject>().Take(8))

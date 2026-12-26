@@ -14,9 +14,10 @@ public sealed class DiagnosticLogger
     public static DiagnosticLogger Shared { get; } = new();
 
     private readonly object _gate = new();
-    private readonly Queue<string> _recentLines = new(1600);
+    private readonly Queue<string> _recentLines = new(3200);
     private string _logDirectory;
     private string _logFilePath;
+    public volatile bool VerboseEnabled = true;
 
     public string LogDirectoryPath { get { lock (_gate) return _logDirectory; } }
     public string LogFilePath { get { lock (_gate) return _logFilePath; } }
@@ -43,6 +44,10 @@ public sealed class DiagnosticLogger
         }
     }
 
+    public void Debug(string category, string message)
+    {
+        if (VerboseEnabled) Write("DEBUG", category, message);
+    }
     public void Info(string category, string message) => Write("INFO", category, message);
     public void Warn(string category, string message) => Write("WARN", category, message);
     public void Error(string category, string message) => Write("ERROR", category, message);
@@ -89,7 +94,7 @@ public sealed class DiagnosticLogger
         lock (_gate)
         {
             _recentLines.Enqueue(line);
-            while (_recentLines.Count > 1500)
+            while (_recentLines.Count > 3000)
                 _recentLines.Dequeue();
 
             try

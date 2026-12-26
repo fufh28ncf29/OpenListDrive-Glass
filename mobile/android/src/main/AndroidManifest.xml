@@ -6,7 +6,8 @@
     <application
         android:allowBackup="false"
         android:label="OpenList Drive 稳定版"
-        android:icon="@drawable/drive"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:networkSecurityConfig="@xml/network">
 

@@ -20,6 +20,7 @@ public sealed partial class ServiceLogsPage : Page
         {
             _coordinator.StateChanged += OnStateChanged;
             _coordinator.LogsChanged += OnLogsChanged;
+            VerboseLogToggle.IsChecked = DiagnosticLogger.Shared.VerboseEnabled;
             RefreshUi();
             RefreshLogsOnly();
         };
@@ -60,17 +61,31 @@ public sealed partial class ServiceLogsPage : Page
         }
     }
 
-    private void ExportDiagnostics_Click(object sender, RoutedEventArgs e)
+    private void VerboseLogToggle_Click(object sender, RoutedEventArgs e)
     {
+        var on = VerboseLogToggle.IsChecked == true;
+        DiagnosticLogger.Shared.VerboseEnabled = on;
+        DiagnosticLogger.Shared.Info("Diagnostics", $"Verbose debug logging {(on ? "ENABLED" : "DISABLED")}");
+    }
+
+    private async void ExportDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        var btn = sender as Button;
+        if (btn is not null) btn.IsEnabled = false;
         try
         {
-            var zipPath = _coordinator.ExportDiagnosticBundleToDesktop();
+            _coordinator.PostInfo("正在后台打包脱敏诊断日志…");
+            var zipPath = await _coordinator.ExportDiagnosticBundleToDesktopAsync();
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{zipPath}\"") { UseShellExecute = true });
             _coordinator.PostInfo($"已导出完整诊断日志包至桌面：{Path.GetFileName(zipPath)}（敏感凭据已自动脱敏）");
         }
         catch (Exception ex)
         {
             _coordinator.PostError($"导出日志失败：{ex.Message}");
+        }
+        finally
+        {
+            if (btn is not null) btn.IsEnabled = true;
         }
     }
 

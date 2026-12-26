@@ -212,14 +212,17 @@ public sealed class SystemTrayController : IDisposable
                     break;
                 case CMD_OPEN_ADMIN: _coordinator.OpenWebAdmin(); break;
                 case CMD_EXPORT_LOGS:
-                    _ = Task.Run(() =>
+                    _ = Task.Run(async () =>
                     {
                         try
                         {
-                            var zip = _coordinator.ExportDiagnosticBundleToDesktop();
+                            var zip = await _coordinator.ExportDiagnosticBundleToDesktopAsync().ConfigureAwait(false);
                             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{zip}\"") { UseShellExecute = true });
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Warn("Diagnostics", $"Tray export failed: {ex.Message}");
+                        }
                     });
                     break;
                 case CMD_SETTINGS: _onOpenSettings(); break;

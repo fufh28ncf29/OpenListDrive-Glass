@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="OpenListDrive.App.Views.UnifiedShellPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <Grid>
+        <WebView2 x:Name="AppShellWebView"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch"
+                  DefaultBackgroundColor="Transparent" />
+
+        <Grid x:Name="BootOverlay"
+              Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+              Visibility="Visible">
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="14"
+                        MaxWidth="420">
+                <ProgressRing x:Name="BootProgressRing" IsActive="True" Width="36" Height="36" />
+                <TextBlock x:Name="BootStatusText"
+                           Text="正在启动 OpenList Drive Glass 统一引擎…"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <Button x:Name="RetryBootButton"
+                        Content="重新连接统一界面"
+                        HorizontalAlignment="Center"
+                        Visibility="Collapsed"
+                        Click="RetryBoot_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

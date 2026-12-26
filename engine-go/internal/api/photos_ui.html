@@ -1203,6 +1203,9 @@
   // Native 4-Platform Bridge (Windows WebView2 / macOS & iOS WKWebView / Android WebView)
   function postBridge(payload) {
     try {
+      if (window.parent && window.parent !== window && typeof window.parent.__glassHubBridge === 'function') {
+        return window.parent.__glassHubBridge('photos', payload);
+      }
       if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage(payload);
         return true;

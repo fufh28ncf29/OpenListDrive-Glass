@@ -1,0 +1,2466 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<title>OpenList Drive Glass — Unified Liquid Glass 2.0 Shell</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  :root, body[data-theme="light"] {
+    --c-primary: #2563EB;
+    --c-primary-fg: #2563EB;
+    --c-on-primary: #FFFFFF;
+    --c-primary-soft: rgba(37, 99, 235, 0.12);
+    --c-accent: #B45309;
+    --c-accent-soft: rgba(217, 119, 6, 0.13);
+    --c-bg: #F4F7FC;
+    --c-bg-grad: radial-gradient(960px 560px at 10% -6%, rgba(37, 99, 235, 0.16), transparent 60%),
+                 radial-gradient(780px 500px at 92% 4%, rgba(56, 189, 248, 0.13), transparent 58%),
+                 radial-gradient(640px 440px at 54% 106%, rgba(217, 119, 6, 0.08), transparent 60%),
+                 #F4F7FC;
+    --c-chrome: rgba(255, 255, 255, 0.74);
+    --c-chrome-strong: rgba(255, 255, 255, 0.94);
+    --c-card: rgba(255, 255, 255, 0.92);
+    --c-card-hover: #FFFFFF;
+    --c-muted: rgba(238, 243, 252, 0.94);
+    --c-text: #0F172A;
+    --c-text-muted: #475569;
+    --c-border: rgba(15, 23, 42, 0.09);
+    --c-border-strong: rgba(15, 23, 42, 0.16);
+    --c-success: #059669;
+    --c-success-soft: rgba(5, 150, 105, 0.12);
+    --c-warn: #B45309;
+    --c-warn-soft: rgba(217, 119, 6, 0.13);
+    --c-danger: #DC2626;
+    --c-danger-soft: rgba(220, 38, 38, 0.11);
+    --glass-blur: blur(22px) saturate(175%);
+    --shadow-chrome: 0 14px 36px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --r-card: 16px;
+    --r-ctrl: 11px;
+    --r-pill: 999px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --ctrl-min-h: 36px;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable", "Inter", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+
+  body[data-theme="dark"] {
+    --c-primary: #2563EB;
+    --c-primary-fg: #60A5FA;
+    --c-on-primary: #FFFFFF;
+    --c-primary-soft: rgba(59, 130, 246, 0.20);
+    --c-accent: #F59E0B;
+    --c-accent-soft: rgba(245, 158, 11, 0.18);
+    --c-bg: #070B14;
+    --c-bg-grad: radial-gradient(960px 580px at 14% -8%, rgba(59, 130, 246, 0.24), transparent 60%),
+                 radial-gradient(820px 540px at 88% 4%, rgba(139, 92, 246, 0.16), transparent 58%),
+                 radial-gradient(660px 440px at 52% 108%, rgba(14, 165, 233, 0.12), transparent 60%),
+                 #070B14;
+    --c-chrome: rgba(17, 24, 39, 0.72);
+    --c-chrome-strong: rgba(17, 24, 39, 0.94);
+    --c-card: rgba(20, 29, 46, 0.82);
+    --c-card-hover: rgba(28, 39, 61, 0.95);
+    --c-muted: rgba(255, 255, 255, 0.065);
+    --c-text: #F4F7FC;
+    --c-text-muted: #9FB0C9;
+    --c-border: rgba(255, 255, 255, 0.12);
+    --c-border-strong: rgba(255, 255, 255, 0.22);
+    --c-success: #34D399;
+    --c-success-soft: rgba(52, 211, 153, 0.16);
+    --c-warn: #FBBF24;
+    --c-warn-soft: rgba(251, 191, 36, 0.16);
+    --c-danger: #F87171;
+    --c-danger-soft: rgba(248, 113, 113, 0.16);
+    --glass-blur: blur(24px) saturate(180%);
+    --shadow-chrome: 0 20px 48px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  }
+
+  body[data-reduced-transparency="true"],
+  body[data-reduced-transparency="true"][data-theme="light"] {
+    --c-chrome: #FFFFFF;
+    --c-card: #FFFFFF;
+    --glass-blur: none;
+  }
+  body[data-reduced-transparency="true"][data-theme="dark"] {
+    --c-chrome: #111827;
+    --c-card: #162033;
+    --glass-blur: none;
+  }
+  body[data-touch="large"] { --ctrl-min-h: 44px; }
+  @media (pointer: coarse) { body { --ctrl-min-h: 44px; } }
+  @media (prefers-reduced-transparency: reduce) {
+    body[data-theme="light"] { --c-chrome: #FFFFFF; --c-card: #FFFFFF; --glass-blur: none; }
+    body[data-theme="dark"] { --c-chrome: #111827; --c-card: #162033; --glass-blur: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  }
+
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--c-bg-grad); color: var(--c-text);
+    font-family: var(--font-ui); font-size: 14px; line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border: none; background: none; padding: 0; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--c-primary-fg); outline-offset: 2px;
+  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.32); border-radius: 999px; }
+
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hidden { display: none !important; }
+
+  /* App Frame */
+  .app-root {
+    display: flex; flex-direction: column; width: 100%; height: 100%;
+    padding-top: var(--safe-top); padding-left: var(--safe-left); padding-right: var(--safe-right);
+  }
+
+  /* Top Glass Chrome */
+  .topbar {
+    height: 54px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 14px;
+    background: var(--c-chrome);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    border-bottom: 1px solid var(--c-border);
+    z-index: 30;
+  }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
+    background: var(--c-primary); color: var(--c-on-primary);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.30);
+  }
+  .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+  .site-select {
+    min-height: 32px; max-width: 210px; padding: 4px 10px;
+    border-radius: var(--r-ctrl); border: 1px solid var(--c-border);
+    background: var(--c-muted); color: var(--c-text); font-size: 12.5px; font-weight: 500;
+    cursor: pointer;
+  }
+  .search-wrap {
+    position: relative; flex: 1; max-width: 440px; min-width: 140px;
+  }
+  .search-wrap svg {
+    position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+    color: var(--c-text-muted); pointer-events: none;
+  }
+  .search-input {
+    width: 100%; height: 34px; padding: 0 12px 0 32px;
+    border-radius: var(--r-ctrl); border: 1px solid var(--c-border);
+    background: var(--c-muted); color: var(--c-text); font-size: 12.5px;
+    user-select: text;
+  }
+  .search-input::placeholder { color: var(--c-text-muted); }
+
+  /* Shell Body */
+  .shell-body { display: flex; flex: 1; min-height: 0; position: relative; }
+
+  /* Adaptive Sidebar (Desktop 232px -> Tablet Compact 72px -> Mobile Hidden + Floating Bottom Dock) */
+  .sidebar {
+    width: 232px; flex-shrink: 0;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 12px 10px;
+    background: var(--c-chrome);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    border-right: 1px solid var(--c-border);
+    overflow-y: auto;
+    transition: width 0.2s ease;
+    z-index: 20;
+  }
+  .nav-group { display: flex; flex-direction: column; gap: 3px; margin-bottom: 14px; }
+  .nav-group-label {
+    font-size: 11px; font-weight: 600; color: var(--c-text-muted);
+    padding: 4px 10px 4px; letter-spacing: 0.03em; text-transform: uppercase;
+  }
+  .nav-btn {
+    width: 100%; min-height: var(--ctrl-min-h);
+    padding: 7px 10px; border-radius: var(--r-ctrl);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    color: var(--c-text-muted); font-size: 13px; font-weight: 500;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .nav-btn:hover { background: var(--c-muted); color: var(--c-text); }
+  .nav-btn[aria-current="page"] {
+    background: var(--c-primary-soft); color: var(--c-primary-fg); font-weight: 600;
+  }
+  .nav-btn-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .nav-divider { height: 1px; background: var(--c-border); margin: 4px 8px 12px; }
+
+  .sidebar-footer {
+    padding: 10px; border-radius: var(--r-card);
+    background: var(--c-muted); border: 1px solid var(--c-border);
+    font-size: 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+
+  /* Main Workspace + Embedded 4-Hub Stage */
+  .main-stage {
+    flex: 1; min-width: 0; min-height: 0; position: relative;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .workspace-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 28px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .hub-host {
+    position: absolute; inset: 0; z-index: 15; background: var(--c-bg);
+    display: flex; flex-direction: column;
+  }
+  .hub-iframe {
+    width: 100%; height: 100%; border: none; flex: 1; display: block;
+  }
+
+  /* Liquid Glass Controls & Cards */
+  .card {
+    background: var(--c-card); border: 1px solid var(--c-border);
+    border-radius: var(--r-card); box-shadow: var(--shadow-card);
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .card-pad { padding: 14px 16px; }
+  .btn {
+    min-height: var(--ctrl-min-h); padding: 0 13px; border-radius: var(--r-ctrl);
+    font-size: 12.5px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    white-space: nowrap; transition: background 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+  }
+  .btn-sm { min-height: 30px; padding: 0 10px; font-size: 12px; }
+  .btn-icon { width: var(--ctrl-min-h); min-width: var(--ctrl-min-h); padding: 0; }
+  .btn-primary { background: var(--c-primary); color: var(--c-on-primary); }
+  .btn-primary:hover { filter: brightness(1.07); }
+  .btn-ghost { background: var(--c-muted); color: var(--c-text); border: 1px solid var(--c-border); }
+  .btn-ghost:hover { background: var(--c-card-hover); border-color: var(--c-border-strong); }
+  .btn-danger { background: var(--c-danger-soft); color: var(--c-danger); border: 1px solid transparent; }
+  .btn-danger:hover { border-color: var(--c-danger); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: var(--r-pill);
+    font-size: 11.5px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+  }
+  .pill-primary { background: var(--c-primary-soft); color: var(--c-primary-fg); }
+  .pill-success { background: var(--c-success-soft); color: var(--c-success); }
+  .pill-warn { background: var(--c-warn-soft); color: var(--c-warn); }
+  .pill-danger { background: var(--c-danger-soft); color: var(--c-danger); }
+  .pill-muted { background: var(--c-muted); color: var(--c-text-muted); }
+
+  /* Grids & Tables */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .file-layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 14px; align-items: start; }
+  .file-layout.no-inspector { grid-template-columns: minmax(0, 1fr); }
+
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 13px; min-width: 0; }
+  .crumb-btn {
+    padding: 4px 8px; border-radius: 8px; color: var(--c-text-muted); font-weight: 500;
+  }
+  .crumb-btn:hover { background: var(--c-muted); color: var(--c-text); }
+  .crumb-btn.active { color: var(--c-text); font-weight: 700; }
+
+  /* Floating Multi-Select Island */
+  .select-island {
+    position: sticky; top: 0; z-index: 10;
+    padding: 9px 14px; border-radius: var(--r-card);
+    background: var(--c-chrome-strong);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    border: 1.5px solid var(--c-primary);
+    box-shadow: var(--shadow-chrome);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+
+  /* File Rows & Poster Grid */
+  .file-header {
+    display: grid; grid-template-columns: 28px minmax(0, 1fr) 110px 135px 34px; gap: 10px; align-items: center;
+    padding: 9px 14px; font-size: 11.5px; font-weight: 600; color: var(--c-text-muted);
+    background: var(--c-muted); border-bottom: 1px solid var(--c-border);
+  }
+  .file-row {
+    display: grid; grid-template-columns: 28px minmax(0, 1fr) 110px 135px 34px; gap: 10px; align-items: center;
+    padding: 9px 14px; border-bottom: 1px solid var(--c-border); cursor: pointer;
+    transition: background 0.12s ease;
+  }
+  .file-row:last-child { border-bottom: none; }
+  .file-row:hover { background: var(--c-muted); }
+  .file-row[data-selected="true"] { background: var(--c-primary-soft); }
+  .file-name-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .file-thumb-sm {
+    width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+    background: var(--c-muted); display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  .file-thumb-sm img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .file-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+  .file-card {
+    padding: 11px; display: flex; flex-direction: column; gap: 9px; cursor: pointer; position: relative;
+  }
+  .file-card:hover { background: var(--c-card-hover); border-color: var(--c-border-strong); }
+  .file-card[data-selected="true"] { border-color: var(--c-primary); background: var(--c-primary-soft); }
+  .file-card-media {
+    width: 100%; aspect-ratio: 16 / 10; border-radius: 10px;
+    background: var(--c-muted); display: flex; align-items: center; justify-content: center;
+    overflow: hidden; position: relative;
+  }
+  .file-card-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .file-card-check {
+    position: absolute; top: 8px; right: 8px; width: 18px; height: 18px; cursor: pointer;
+  }
+
+  /* Dropzone overlay */
+  .drop-overlay {
+    position: fixed; inset: 0; z-index: 80;
+    background: rgba(37, 99, 235, 0.16); backdrop-filter: blur(8px);
+    display: flex; align-items: center; justify-content: center; pointer-events: none;
+  }
+  .drop-box {
+    padding: 28px 40px; border-radius: 22px; border: 2px dashed var(--c-primary);
+    background: var(--c-chrome-strong); color: var(--c-text);
+    font-size: 15px; font-weight: 700; text-align: center;
+  }
+
+  /* Progress Bars */
+  .bar-track { width: 100%; height: 7px; border-radius: 999px; background: var(--c-muted); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--c-primary); transition: width 0.2s ease; }
+
+  /* Tabs inside NAS / Cloud */
+  .seg-tabs {
+    display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px;
+    border-radius: var(--r-ctrl); background: var(--c-muted); border: 1px solid var(--c-border);
+  }
+  .seg-tab {
+    min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+    color: var(--c-text-muted); transition: all 0.14s ease;
+  }
+  .seg-tab[aria-selected="true"] {
+    background: var(--c-card); color: var(--c-text); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  }
+
+  /* Synology Photos Date-Grouped Timeline */
+  .photo-day-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px;
+  }
+  .photo-tile {
+    aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--c-muted);
+    cursor: pointer; position: relative;
+  }
+  .photo-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* Native Dialog Modals */
+  dialog {
+    padding: 0; border: 1px solid var(--c-border-strong); border-radius: 20px;
+    background: var(--c-chrome-strong); color: var(--c-text);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    box-shadow: var(--shadow-chrome);
+    width: min(520px, 94vw); max-height: 86vh; overflow: hidden;
+  }
+  dialog::backdrop { background: rgba(7, 11, 20, 0.56); backdrop-filter: blur(4px); }
+  .dlg-head {
+    padding: 15px 18px; border-bottom: 1px solid var(--c-border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .dlg-body { padding: 16px 18px; overflow-y: auto; max-height: 60vh; display: flex; flex-direction: column; gap: 12px; }
+  .dlg-foot {
+    padding: 12px 18px; border-top: 1px solid var(--c-border);
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--c-text-muted); }
+  .field input, .field select, .field textarea {
+    min-height: 36px; padding: 7px 11px; border-radius: 10px;
+    border: 1px solid var(--c-border-strong); background: var(--c-muted); color: var(--c-text);
+    font-size: 13px; user-select: text;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed; left: 50%; bottom: calc(22px + var(--safe-bottom)); transform: translateX(-50%);
+    z-index: 95; padding: 10px 18px; border-radius: var(--r-pill);
+    background: var(--c-chrome-strong); color: var(--c-text);
+    border: 1px solid var(--c-border-strong); box-shadow: var(--shadow-chrome);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    font-size: 13px; font-weight: 600; max-width: 90vw; text-align: center;
+  }
+
+  /* Floating Mobile Liquid Glass Bottom Pill Bar (< 640px: iPhone Duo / Android) */
+  .mobile-dock {
+    display: none; position: fixed; left: 12px; right: 12px; bottom: calc(10px + var(--safe-bottom));
+    z-index: 40; padding: 6px; border-radius: 26px;
+    background: var(--c-chrome-strong);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--c-border-strong); box-shadow: var(--shadow-chrome);
+    align-items: center; justify-content: space-around; gap: 4px;
+  }
+  .dock-btn {
+    flex: 1; min-height: 48px; border-radius: 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 11px; font-weight: 600; color: var(--c-text-muted);
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .dock-btn[aria-current="page"] {
+    background: var(--c-primary-soft); color: var(--c-primary-fg);
+  }
+
+  /* Tablet / 幻X / iPad mini 8 Compact Rail (640px - 1023px) */
+  @media (max-width: 1023px) and (min-width: 640px) {
+    .sidebar { width: 72px; padding: 12px 8px; align-items: center; }
+    .sidebar .nav-group-label, .sidebar .nav-text, .sidebar .nav-badge, .sidebar .sidebar-footer { display: none; }
+    .sidebar .nav-btn { justify-content: center; padding: 8px; min-height: 44px; }
+    .file-layout { grid-template-columns: minmax(0, 1fr); }
+    .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* Foldable Phone / Small Mobile (< 640px: iPhone Duo / Android) */
+  @media (max-width: 639px) {
+    .sidebar { display: none; }
+    .mobile-dock { display: flex; }
+    .brand-title { display: none; }
+    .site-select { max-width: 140px; }
+    .workspace-scroll { padding: 12px 12px calc(86px + var(--safe-bottom)); }
+    .file-layout { grid-template-columns: minmax(0, 1fr); }
+    .file-header, .file-row { grid-template-columns: 28px minmax(0, 1fr) 76px; }
+    .col-hide-sm { display: none !important; }
+    .grid-4, .grid-3, .grid-2 { grid-template-columns: minmax(0, 1fr); }
+    .toast { bottom: calc(82px + var(--safe-bottom)); }
+  }
+
+  .empty-state {
+    padding: 44px 20px; text-align: center; color: var(--c-text-muted);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .log-console {
+    margin: 0; padding: 14px; border-radius: 12px;
+    background: #0A0F1A; color: #A7F3D0; border: 1px solid rgba(255,255,255,0.1);
+    font-family: var(--font-mono); font-size: 12px; line-height: 1.55;
+    max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    user-select: text;
+  }
+</style>
+</head>
+<body data-theme="light">
+<div class="app-root">
+  <!-- Top Liquid Glass Chrome -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      </div>
+      <span class="brand-title">OpenList Drive</span>
+      <select id="siteSelect" class="site-select" aria-label="切换 OpenList 站点">
+        <option value="">连接中...</option>
+      </select>
+    </div>
+
+    <div class="search-wrap">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="globalSearchInput" class="search-input" type="search" placeholder="搜索全部网盘与本地索引 (回车搜索)" aria-label="搜索全部网盘文件" />
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" id="themeToggleBtn" class="btn btn-ghost btn-icon" aria-label="切换浅色/深色外观" title="切换浅色/深色外观"></button>
+      <button type="button" id="refreshTopBtn" class="btn btn-ghost btn-icon" aria-label="刷新当前视图" title="刷新">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="shell-body">
+    <!-- Adaptive Desktop Sidebar / Tablet Compact Rail -->
+    <aside class="sidebar" aria-label="主导航">
+      <div>
+        <div class="nav-group">
+          <div class="nav-group-label">网盘与设备</div>
+          <button type="button" class="nav-btn" data-nav="files" aria-current="page" title="全部文件">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+              <span class="nav-text truncate">全部文件</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="transfers" title="传输中心">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              <span class="nav-text truncate">传输中心</span>
+            </span>
+            <span id="navTransferCount" class="nav-badge pill pill-primary mono hidden">0</span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="nas" title="群晖 NAS & Docker">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>
+              <span class="nav-text truncate">群晖 NAS & Docker</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="cloud" title="云盘站点与后台">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+              <span class="nav-text truncate">云盘站点与后台</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="mount" title="挂载 · 同步 · 服务">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+              <span class="nav-text truncate">挂载 · 同步 · 服务</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="settings" title="全局设置">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.09H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="nav-text truncate">全局设置</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="nav-divider"></div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">统一媒体中心</div>
+          <button type="button" class="nav-btn" data-nav="cinema" title="视界影院">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+              <span class="nav-text truncate">视界影院</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="photos" title="时光相册">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+              <span class="nav-text truncate">时光相册</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="music" title="音乐中心">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              <span class="nav-text truncate">音乐中心</span>
+            </span>
+          </button>
+          <button type="button" class="nav-btn" data-nav="books" title="图书中心">
+            <span class="nav-btn-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+              <span class="nav-text truncate">图书中心</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div id="sidebarFooterCard" class="sidebar-footer">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-weight:600;" id="footerPlatformLabel">OpenList Drive</span>
+          <span class="pill pill-success" id="footerStatusPill">在线</span>
+        </div>
+        <div id="footerSubText" style="font-size:11.5px;color:var(--c-text-muted);" class="truncate">四端统一 Liquid Glass 2.0</div>
+        <button type="button" id="footerExplorerBtn" class="btn btn-ghost btn-sm hidden" style="width:100%;">打开系统云盘目录</button>
+      </div>
+    </aside>
+
+    <!-- Primary Workspace & Lazy-Mounted 4-Hub Container -->
+    <main class="main-stage">
+      <div id="workspaceScroll" class="workspace-scroll"></div>
+      <div id="hubContainer" class="hub-host hidden"></div>
+    </main>
+  </div>
+
+  <!-- Floating Mobile Liquid Glass Pill Dock (< 640px) -->
+  <nav class="mobile-dock" aria-label="移动端主导航">
+    <button type="button" class="dock-btn" data-nav="files" aria-current="page">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+      <span>文件</span>
+    </button>
+    <button type="button" class="dock-btn" data-nav="cinema">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+      <span>影院</span>
+    </button>
+    <button type="button" class="dock-btn" data-nav="photos">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+      <span>相册</span>
+    </button>
+    <button type="button" class="dock-btn" data-nav="nas">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/></svg>
+      <span>NAS</span>
+    </button>
+    <button type="button" class="dock-btn" id="mobileMoreBtn">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+      <span>更多</span>
+    </button>
+  </nav>
+</div>
+
+<!-- Drag & Drop Upload Overlay -->
+<div id="dropOverlay" class="drop-overlay hidden"><div class="drop-box">松开鼠标，立即直传到当前云盘目录</div></div>
+
+<!-- Hidden File Inputs -->
+<input type="file" id="hiddenUploadInput" multiple class="hidden" />
+<input type="file" id="hiddenConfigImportInput" accept=".json,application/json" class="hidden" />
+
+<!-- Modals -->
+<dialog id="folderPickerDlg">
+  <div class="dlg-head">
+    <div>
+      <div id="pickerTitle" style="font-size:14px;font-weight:700;">选择目标目录</div>
+      <div id="pickerSub" style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">同盘优先服务端秒移，跨网盘自动后台流式中转</div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-icon" data-close-dlg="folderPickerDlg" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="dlg-body">
+    <div id="pickerPathBar" class="breadcrumbs"></div>
+    <div id="pickerDirsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+  </div>
+  <div class="dlg-foot" style="justify-content:space-between;">
+    <button type="button" id="pickerMkdirBtn" class="btn btn-ghost btn-sm">新建文件夹</button>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="folderPickerDlg">取消</button>
+      <button type="button" id="pickerConfirmBtn" class="btn btn-primary btn-sm">确认</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="nasDeviceDlg">
+  <div class="dlg-head">
+    <div style="font-size:14px;font-weight:700;" id="nasDlgTitle">添加 / 编辑群晖 NAS 与下载器</div>
+    <button type="button" class="btn btn-ghost btn-icon" data-close-dlg="nasDeviceDlg" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <form id="nasDeviceForm">
+    <div class="dlg-body">
+      <input type="hidden" name="device_id" />
+      <div class="field"><label>设备名称</label><input name="name" placeholder="例如：群晖 DS923+" required /></div>
+      <div class="grid-2">
+        <div class="field"><label>DSM 局域网地址</label><input name="dsm_lan_url" placeholder="http://192.168.0.2:5000" /></div>
+        <div class="field"><label>DSM Tailscale 地址</label><input name="dsm_tailscale_url" placeholder="http://100.x.x.x:5000" /></div>
+      </div>
+      <div class="field"><label>QuickConnect ID（可选）</label><input name="dsm_quickconnect_id" placeholder="例如：myhome-nas" /></div>
+      <div class="grid-2">
+        <div class="field"><label>DSM 账号</label><input name="dsm_username" placeholder="admin" /></div>
+        <div class="field"><label>DSM 密码（留空保持不变）</label><input name="dsm_password" type="password" placeholder="••••••" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>qBittorrent 局域网地址</label><input name="qb_lan_url" placeholder="http://192.168.0.2:8080" /></div>
+        <div class="field"><label>qBittorrent Tailscale 地址</label><input name="qb_tailscale_url" placeholder="http://100.x.x.x:8080" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>qBittorrent 账号（局域网免密可留空）</label><input name="qb_username" placeholder="留空自动免密直连" /></div>
+        <div class="field"><label>qBittorrent 密码（可留空）</label><input name="qb_password" type="password" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>Aria2 JSON-RPC 地址</label><input name="aria2_url" placeholder="http://192.168.0.2:6800/jsonrpc" /></div>
+        <div class="field"><label>Aria2 RPC 密钥（可选）</label><input name="aria2_secret" type="password" /></div>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="nasDeviceDlg">取消</button>
+      <button type="submit" class="btn btn-primary btn-sm">保存并立即连接</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="logModalDlg" style="width:min(720px,95vw);">
+  <div class="dlg-head">
+    <div style="font-size:14px;font-weight:700;" id="logModalTitle">实时日志</div>
+    <button type="button" class="btn btn-ghost btn-icon" data-close-dlg="logModalDlg" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="dlg-body"><pre id="logModalBody" class="log-console"></pre></div>
+</dialog>
+
+<dialog id="mobileMoreDlg">
+  <div class="dlg-head">
+    <div style="font-size:14px;font-weight:700;">全部工作区与中心</div>
+    <button type="button" class="btn btn-ghost btn-icon" data-close-dlg="mobileMoreDlg" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="dlg-body">
+    <div class="grid-2" id="mobileMoreGrid"></div>
+  </div>
+</dialog>
+
+<div id="toastEl" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // Parse hash parameters (#key=...&site_id=...&platform=...&theme=...&safe_top=...&safe_bottom=...)
+  const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  const APP_KEY = hashParams.get('key') || '';
+  let SITE_ID = hashParams.get('site_id') || 'local-openlist';
+  const PLATFORM = hashParams.get('platform') || 'desktop';
+  const INIT_THEME = hashParams.get('theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+
+  if (hashParams.get('safe_top')) document.documentElement.style.setProperty('--safe-top', hashParams.get('safe_top') + 'px');
+  if (hashParams.get('safe_bottom')) document.documentElement.style.setProperty('--safe-bottom', hashParams.get('safe_bottom') + 'px');
+
+  const HUB_PAGES = new Set(['cinema', 'photos', 'music', 'books']);
+  const VIDEO_EXTS = new Set(['mp4','mkv','mov','avi','m4v','webm','ts','m2ts','flv','wmv']);
+  const AUDIO_EXTS = new Set(['mp3','flac','wav','aac','m4a','ogg','opus','alac']);
+  const IMAGE_EXTS = new Set(['jpg','jpeg','png','webp','gif','bmp','heic','heif','avif']);
+  const BOOK_EXTS = new Set(['epub','pdf','mobi','azw3','fb2','txt','md','cbz','cbr']);
+  const TEXT_EXTS = new Set(['txt','md','json','xml','nfo','log','yaml','yml','ini','csv','sh','py','go','js','ts','swift','cs','kt']);
+
+  const state = {
+    nav: hashParams.get('tab') || 'files',
+    theme: INIT_THEME,
+    reducedTransparency: false,
+    touchLarge: false,
+    host: { platform: PLATFORM, sites: [], capabilities: {}, host_transfers: [] },
+    openlistURL: '',
+    engineTransfers: [],
+    hubKeys: {},
+    engineLogs: [],
+    prefs: {},
+    syncConfig: {},
+    // Files state
+    currentPath: '/',
+    pathScrollMemory: {},
+    filesLoading: false,
+    filesError: '',
+    files: [],
+    searchMode: false,
+    searchQuery: '',
+    viewMode: 'list',
+    hideSidecar: true,
+    selectedPaths: new Set(),
+    lastSelectedIdx: -1,
+    inspectorItem: null,
+    inspectorDetail: null,
+    inspectorText: '',
+    // Cloud Folder Picker
+    pickerAction: 'move',
+    pickerPath: '/',
+    pickerDirs: [],
+    // Transfers
+    transferFilter: 'all',
+    // NAS
+    nasDevices: [],
+    nasActiveId: '',
+    nasSubTab: 'overview',
+    nasOverview: null,
+    nasContainers: [],
+    nasFilesPath: '',
+    nasFiles: [],
+    nasPhotos: [],
+    nasPhotosOffset: 0,
+    nasPhotosHasMore: false,
+    nasPeople: [],
+    nasActivePerson: '',
+    nasTorrents: [],
+    nasAria2: [],
+    nasLoading: false,
+    nasError: '',
+    // Cloud Admin
+    adminSubTab: 'storages',
+    adminStorages: [],
+    adminUsers: [],
+    adminError: '',
+    // Mounted hub iframes
+    mountedHubs: {}
+  };
+
+  // --- SVG Icon Library (Zero Emojis!) ---
+  const SVG = {
+    sun: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+    moon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+    folder: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>`,
+    video: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>`,
+    audio: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+    image: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>`,
+    book: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
+    file: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>`,
+    upload: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5m0 0-5 5m5-5 5 5"/></svg>`,
+    plus: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+    back: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`,
+    grid: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>`,
+    list: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>`,
+    more: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/><circle cx="5" cy="12" r="1.2"/></svg>`
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '—';
+    const units = ['B','KB','MB','GB','TB'];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? n.toFixed(0) : n.toFixed(n >= 100 ? 0 : 1)) + ' ' + units[i];
+  }
+  function fmtSpeed(bps) {
+    bps = Number(bps) || 0;
+    if (bps <= 0) return '0 B/s';
+    return fmtBytes(bps) + '/s';
+  }
+  function fmtDate(raw) {
+    if (!raw) return '—';
+    const d = typeof raw === 'number' ? new Date(raw * 1000) : new Date(raw);
+    if (isNaN(d.getTime())) return String(raw).slice(0, 16);
+    const pad = v => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  function iconForItem(it) {
+    if (it.is_dir) return { svg: SVG.folder, color: 'var(--c-primary-fg)' };
+    const ext = (it.ext || '').toLowerCase();
+    if (VIDEO_EXTS.has(ext)) return { svg: SVG.video, color: 'var(--c-accent)' };
+    if (AUDIO_EXTS.has(ext)) return { svg: SVG.audio, color: '#EC4899' };
+    if (IMAGE_EXTS.has(ext)) return { svg: SVG.image, color: 'var(--c-success)' };
+    if (BOOK_EXTS.has(ext)) return { svg: SVG.book, color: '#8B5CF6' };
+    return { svg: SVG.file, color: 'var(--c-text-muted)' };
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+  }
+
+  // --- Unified 4-Platform Thin Native Shell Bridge ---
+  function emitHost(payload, hubName = 'app') {
+    const msg = Object.assign({ hub: hubName, site_id: SITE_ID }, payload);
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(msg);
+        return true;
+      }
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.appBridge) {
+        window.webkit.messageHandlers.appBridge.postMessage(msg);
+        return true;
+      }
+      if (window.AndroidAppBridge && window.AndroidAppBridge.postMessage) {
+        window.AndroidAppBridge.postMessage(JSON.stringify(msg));
+        return true;
+      }
+    } catch (e) { console.error('emitHost error', e); }
+    return false;
+  }
+
+  // Expose relay so embedded 4-hub iframes (cinema / photos / music / books) talk seamlessly to native host!
+  window.__glassHubBridge = function(hubName, payload) {
+    return emitHost(payload, hubName);
+  };
+
+  // Hooks callable from thin native shells on Windows / macOS / iOS / Android
+  window.__glassAppSetTheme = function(t) {
+    state.theme = t === 'dark' ? 'dark' : 'light';
+    applyTheme();
+  };
+  window.__glassAppSetSafeArea = function(top, bottom) {
+    document.documentElement.style.setProperty('--safe-top', (Number(top) || 0) + 'px');
+    document.documentElement.style.setProperty('--safe-bottom', (Number(bottom) || 0) + 'px');
+  };
+  window.__glassAppRefresh = function() {
+    refreshAppState(true);
+    Object.values(state.mountedHubs).forEach(fr => {
+      try {
+        fr.contentWindow.__glassCinemaRefresh && fr.contentWindow.__glassCinemaRefresh();
+        fr.contentWindow.__glassPhotosRefresh && fr.contentWindow.__glassPhotosRefresh();
+        fr.contentWindow.__glassBooksRefresh && fr.contentWindow.__glassBooksRefresh();
+      } catch (_) {}
+    });
+  };
+  window.__glassAppMusicState = function(st) {
+    const fr = state.mountedHubs.music;
+    if (fr) {
+      try {
+        fr.contentWindow.__glassMusicPlaybackState && fr.contentWindow.__glassMusicPlaybackState(st);
+        fr.contentWindow.__glassMusicState && fr.contentWindow.__glassMusicState(st);
+      } catch (_) {}
+    }
+  };
+  window.__glassAppSwitchTab = function(tab) {
+    if (tab) switchNav(tab);
+  };
+
+  async function apiFetch(url, opts = {}) {
+    const headers = Object.assign({ 'Authorization': 'Bearer ' + APP_KEY }, opts.headers || {});
+    if (opts.body && !(opts.body instanceof FormData) && !(opts.body instanceof Blob) && !(opts.body instanceof File) && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const resp = await fetch(url, Object.assign({}, opts, { headers }));
+    const text = await resp.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) {}
+    if (!resp.ok) throw new Error((json && json.error) || text || ('HTTP ' + resp.status));
+    return json;
+  }
+
+  function applyTheme() {
+    document.body.dataset.theme = state.theme;
+    document.body.dataset.reducedTransparency = state.reducedTransparency ? 'true' : 'false';
+    document.body.dataset.touch = state.touchLarge ? 'large' : 'auto';
+    document.getElementById('themeToggleBtn').innerHTML = state.theme === 'dark' ? SVG.sun : SVG.moon;
+    Object.values(state.mountedHubs).forEach(fr => {
+      try {
+        fr.contentWindow.__glassPhotosSetTheme && fr.contentWindow.__glassPhotosSetTheme(state.theme);
+        fr.contentWindow.__glassBooksSetTheme && fr.contentWindow.__glassBooksSetTheme(state.theme);
+        fr.contentWindow.__glassMusicSetTheme && fr.contentWindow.__glassMusicSetTheme(state.theme);
+      } catch (_) {}
+    });
+  }
+
+  async function refreshAppState(reloadActiveView = false) {
+    try {
+      const snap = await apiFetch('/v1/app/state');
+      state.host = snap.host || state.host;
+      state.openlistURL = snap.openlist_url || '';
+      state.engineTransfers = snap.engine_transfers || [];
+      state.hubKeys = snap.hub_keys || state.hubKeys;
+      state.engineLogs = snap.engine_logs || [];
+      state.prefs = snap.prefs || {};
+      state.syncConfig = snap.sync_config || {};
+      if (state.host.active_site_id && state.host.active_site_id !== SITE_ID) {
+        SITE_ID = state.host.active_site_id;
+        state.currentPath = '/';
+        state.selectedPaths.clear();
+        // Reset mounted hubs on site switch so they re-sync cleanly
+        Object.values(state.mountedHubs).forEach(fr => fr.remove());
+        state.mountedHubs = {};
+      }
+      if (state.prefs.hide_sidecar === 'false') state.hideSidecar = false;
+      if (state.prefs.reduced_transparency === 'true') state.reducedTransparency = true;
+      if (state.prefs.touch_large === 'true') state.touchLarge = true;
+      if (state.prefs.view_mode === 'grid' || state.prefs.view_mode === 'list') state.viewMode = state.prefs.view_mode;
+
+      applyTheme();
+      renderTopChrome();
+
+      if (reloadActiveView && !HUB_PAGES.has(state.nav)) {
+        if (state.nav === 'files') await loadFiles(state.currentPath, false);
+        else if (state.nav === 'transfers' || state.nav === 'mount' || state.nav === 'settings') renderWorkspace();
+      }
+    } catch (e) {
+      console.error('refreshAppState:', e);
+    }
+  }
+
+  function renderTopChrome() {
+    const sel = document.getElementById('siteSelect');
+    const sites = (state.host && state.host.sites && state.host.sites.length)
+      ? state.host.sites
+      : [{ id: SITE_ID, name: '本机 OpenList', auth_state: 'online' }];
+    sel.innerHTML = sites.map(s =>
+      `<option value="${esc(s.id)}" ${s.id === SITE_ID ? 'selected' : ''}>${esc(s.name)}${s.is_local ? ' · 本机' : ''}</option>`
+    ).join('') + `<option value="__add__">+ 添加远程站点...</option>`;
+
+    const allTransfers = [...(state.engineTransfers || []), ...((state.host && state.host.host_transfers) || [])];
+    const activeCount = allTransfers.filter(t => t.state === 'running' || t.state === 'queued' || t.state === 'verifying').length;
+    const badge = document.getElementById('navTransferCount');
+    if (activeCount > 0) {
+      badge.textContent = String(activeCount);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+
+    const platMap = { windows: 'Windows 桌面壳', macos: 'macOS 原生壳', ios: 'iOS / iPadOS', android: 'Android' };
+    document.getElementById('footerPlatformLabel').textContent = platMap[state.host.platform || PLATFORM] || 'OpenList Drive';
+    const ms = state.host.mount_status || {};
+    document.getElementById('footerSubText').textContent = ms.summary || (state.openlistURL ? state.openlistURL : '四端统一 Liquid Glass 2.0');
+    const expBtn = document.getElementById('footerExplorerBtn');
+    if (state.host.capabilities && (state.host.capabilities.rclone || state.host.capabilities.cfapi || state.host.capabilities.finder_mount)) {
+      expBtn.classList.remove('hidden');
+    } else {
+      expBtn.classList.add('hidden');
+    }
+  }
+
+  function switchNav(nav) {
+    state.nav = nav;
+    document.querySelectorAll('[data-nav]').forEach(btn => {
+      if (btn.dataset.nav === nav) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+
+    const hubBox = document.getElementById('hubContainer');
+    const workBox = document.getElementById('workspaceScroll');
+
+    if (HUB_PAGES.has(nav)) {
+      workBox.classList.add('hidden');
+      hubBox.classList.remove('hidden');
+      mountOrShowHub(nav);
+      return;
+    }
+
+    hubBox.classList.add('hidden');
+    workBox.classList.remove('hidden');
+
+    if (nav === 'files') {
+      if (!state.files.length && !state.filesLoading) loadFiles(state.currentPath, false);
+      else renderWorkspace();
+    } else if (nav === 'transfers') {
+      refreshAppState(false).then(renderWorkspace);
+    } else if (nav === 'nas') {
+      loadNasDevices().then(() => {
+        if (state.nasActiveId) loadNasSubTab();
+        else renderWorkspace();
+      });
+    } else if (nav === 'cloud') {
+      loadCloudAdmin();
+    } else if (nav === 'mount') {
+      refreshAppState(false).then(renderWorkspace);
+    } else if (nav === 'settings') {
+      refreshAppState(false).then(renderWorkspace);
+    }
+  }
+
+  function mountOrShowHub(hub) {
+    const box = document.getElementById('hubContainer');
+    Object.entries(state.mountedHubs).forEach(([k, fr]) => {
+      fr.classList.toggle('hidden', k !== hub);
+    });
+    if (!state.mountedHubs[hub]) {
+      const k = state.hubKeys[hub] || '';
+      const pathMap = { cinema: '/v1/cinema-ui', photos: '/v1/photos-ui', music: '/v1/music-ui', books: '/v1/books-ui' };
+      const fr = document.createElement('iframe');
+      fr.className = 'hub-iframe';
+      fr.title = hub;
+      fr.src = `${pathMap[hub]}#key=${encodeURIComponent(k)}&site_id=${encodeURIComponent(SITE_ID)}&platform=${encodeURIComponent(PLATFORM)}&theme=${encodeURIComponent(state.theme)}&embedded=1`;
+      box.appendChild(fr);
+      state.mountedHubs[hub] = fr;
+    }
+  }
+
+  // ==================== 1. FILES MODULE ====================
+  async function loadFiles(dirPath, refresh = false) {
+    const scrollEl = document.getElementById('workspaceScroll');
+    if (state.nav === 'files' && !state.searchMode) {
+      state.pathScrollMemory[state.currentPath] = scrollEl.scrollTop;
+    }
+    state.searchMode = false;
+    state.currentPath = dirPath || '/';
+    state.filesLoading = true;
+    state.filesError = '';
+    state.selectedPaths.clear();
+    state.lastSelectedIdx = -1;
+    renderWorkspace();
+
+    try {
+      const res = await apiFetch('/v1/app/fs/list', {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, path: state.currentPath, refresh, page: 1, per_page: 0 })
+      });
+      state.filesLoading = false;
+      if (res.error) {
+        state.filesError = res.error;
+        state.files = [];
+      } else {
+        state.files = res.items || [];
+      }
+      renderWorkspace();
+      requestAnimationFrame(() => {
+        scrollEl.scrollTop = state.pathScrollMemory[state.currentPath] || 0;
+      });
+    } catch (e) {
+      state.filesLoading = false;
+      state.filesError = e.message;
+      state.files = [];
+      renderWorkspace();
+    }
+  }
+
+  async function runGlobalSearch(q) {
+    q = (q || '').trim();
+    if (!q) {
+      loadFiles(state.currentPath, false);
+      return;
+    }
+    if (state.nav !== 'files') switchNav('files');
+    state.searchMode = true;
+    state.searchQuery = q;
+    state.filesLoading = true;
+    state.filesError = '';
+    renderWorkspace();
+    try {
+      const res = await apiFetch('/v1/app/fs/search', {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, query: q, parent: state.currentPath })
+      });
+      state.filesLoading = false;
+      state.files = res.items || [];
+      renderWorkspace();
+    } catch (e) {
+      state.filesLoading = false;
+      state.filesError = e.message;
+      renderWorkspace();
+    }
+  }
+
+  function visibleFiles() {
+    return (state.files || []).filter(f => !state.hideSidecar || !f.is_sidecar);
+  }
+
+  async function inspectItem(it) {
+    state.inspectorItem = it;
+    state.inspectorDetail = null;
+    state.inspectorText = '';
+    renderWorkspace();
+    if (!it || it.is_dir) return;
+    try {
+      const res = await apiFetch('/v1/app/fs/get', {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, path: it.path })
+      });
+      state.inspectorDetail = res;
+      if (TEXT_EXTS.has((it.ext || '').toLowerCase()) && (it.size || 0) < 256 * 1024 && res.stream_url) {
+        const txtResp = await fetch(res.stream_url);
+        if (txtResp.ok) state.inspectorText = (await txtResp.text()).slice(0, 8000);
+      }
+      renderWorkspace();
+    } catch (_) {}
+  }
+
+  function openItemAction(it) {
+    if (!it) return;
+    if (it.is_dir) {
+      loadFiles(it.path, false);
+      return;
+    }
+    const ext = (it.ext || '').toLowerCase();
+    const streamURL = `${location.origin}/v1/app/fs/stream?site_id=${encodeURIComponent(SITE_ID)}&path=${encodeURIComponent(it.path)}&k=${encodeURIComponent(APP_KEY)}`;
+    if (VIDEO_EXTS.has(ext)) {
+      if (emitHost({ type: 'open_video', remote_path: it.path, name: it.name, size: it.size || 0, sign: it.sign || '', stream_url: streamURL })) return;
+    }
+    if (AUDIO_EXTS.has(ext)) {
+      if (emitHost({ type: 'play_audio', remote_path: it.path, name: it.name, size: it.size || 0, sign: it.sign || '', stream_url: streamURL })) return;
+    }
+    if (BOOK_EXTS.has(ext)) {
+      if (emitHost({ type: 'open_book', remote_path: it.path, name: it.name, size: it.size || 0, sign: it.sign || '', stream_url: streamURL })) return;
+    }
+    inspectItem(it);
+  }
+
+  async function openFolderPicker(action) {
+    state.pickerAction = action;
+    state.pickerPath = state.currentPath || '/';
+    const verb = action === 'move' ? '移动' : '复制';
+    document.getElementById('pickerTitle').textContent = `${verb} ${state.selectedPaths.size} 个项目到...`;
+    document.getElementById('folderPickerDlg').showModal();
+    await loadPickerDirs(state.pickerPath);
+  }
+
+  async function loadPickerDirs(dirPath) {
+    state.pickerPath = dirPath || '/';
+    const bar = document.getElementById('pickerPathBar');
+    const segs = state.pickerPath.split('/').filter(Boolean);
+    let acc = '';
+    bar.innerHTML = `<button type="button" class="crumb-btn" data-pick-nav="/">根目录</button>` +
+      segs.map(s => { acc += '/' + s; return `<span>/</span><button type="button" class="crumb-btn" data-pick-nav="${esc(acc)}">${esc(s)}</button>`; }).join('');
+    bar.querySelectorAll('[data-pick-nav]').forEach(b => b.onclick = () => loadPickerDirs(b.dataset.pickNav));
+
+    const listEl = document.getElementById('pickerDirsList');
+    listEl.innerHTML = `<div style="font-size:12px;color:var(--c-text-muted);padding:12px;">正在加载目录...</div>`;
+    try {
+      const res = await apiFetch('/v1/app/fs/list', {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, path: state.pickerPath, page: 1, per_page: 0 })
+      });
+      const dirs = (res.items || []).filter(i => i.is_dir);
+      state.pickerDirs = dirs;
+      if (!dirs.length) {
+        listEl.innerHTML = `<div style="font-size:12px;color:var(--c-text-muted);padding:16px;text-align:center;">此目录下没有子文件夹，可直接点击“确认”放到当前目录</div>`;
+      } else {
+        listEl.innerHTML = dirs.map(d => `
+          <button type="button" class="btn btn-ghost" style="justify-content:flex-start;width:100%;" data-pick-enter="${esc(d.path)}">
+            <span style="color:var(--c-primary-fg);display:inline-flex;">${SVG.folder}</span>
+            <span class="truncate">${esc(d.name)}</span>
+          </button>
+        `).join('');
+        listEl.querySelectorAll('[data-pick-enter]').forEach(b => b.onclick = () => loadPickerDirs(b.dataset.pickEnter));
+      }
+    } catch (e) {
+      listEl.innerHTML = `<div style="font-size:12px;color:var(--c-danger);padding:12px;">加载失败：${esc(e.message)}</div>`;
+    }
+  }
+
+  async function uploadWebFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    showToast(`开始上传 ${fileList.length} 个文件到 ${state.currentPath}...`);
+    let ok = 0;
+    for (const f of fileList) {
+      try {
+        const res = await apiFetch(`/v1/app/fs/upload?site_id=${encodeURIComponent(SITE_ID)}&dir=${encodeURIComponent(state.currentPath)}&name=${encodeURIComponent(f.name)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: f
+        });
+        if (res && res.ok) ok++;
+      } catch (e) {
+        showToast(`上传 ${f.name} 失败：${e.message}`);
+      }
+    }
+    if (ok > 0) {
+      showToast(`已成功上传 ${ok} 个文件`);
+      loadFiles(state.currentPath, true);
+    }
+  }
+
+  function renderFilesView() {
+    const items = visibleFiles();
+    const segs = state.currentPath.split('/').filter(Boolean);
+    let acc = '';
+    const crumbsHtml = `<button type="button" class="crumb-btn ${segs.length === 0 ? 'active' : ''}" data-cd="/">全部文件</button>` +
+      segs.map((s, idx) => {
+        acc += '/' + s;
+        return `<span style="color:var(--c-text-muted);">/</span><button type="button" class="crumb-btn ${idx === segs.length - 1 ? 'active' : ''}" data-cd="${esc(acc)}">${esc(s)}</button>`;
+      }).join('');
+
+    const selCount = state.selectedPaths.size;
+    const allChecked = items.length > 0 && selCount === items.length;
+
+    const listHtml = state.filesLoading
+      ? `<div class="card empty-state"><div>正在读取云盘目录...</div></div>`
+      : state.filesError
+        ? `<div class="card empty-state"><div style="color:var(--c-danger);font-weight:600;">${esc(state.filesError)}</div><button type="button" class="btn btn-primary btn-sm" id="retryFilesBtn">重试加载</button></div>`
+        : items.length === 0
+          ? `<div class="card empty-state"><div>${state.searchMode ? '未找到匹配文件' : '当前目录为空（可直接拖拽文件到此上传）'}</div></div>`
+          : state.viewMode === 'list'
+            ? `<div class="card" style="overflow:hidden;">
+                <div class="file-header">
+                  <input type="checkbox" id="chkAllFiles" aria-label="全选" ${allChecked ? 'checked' : ''} style="width:16px;height:16px;cursor:pointer;" />
+                  <span>名称</span>
+                  <span class="col-hide-sm" style="text-align:right;">大小</span>
+                  <span class="col-hide-sm" style="text-align:right;">修改时间</span>
+                  <span></span>
+                </div>
+                ${items.map((it, idx) => {
+                  const sel = state.selectedPaths.has(it.path);
+                  const ic = iconForItem(it);
+                  return `<div class="file-row" data-fidx="${idx}" data-selected="${sel}">
+                    <input type="checkbox" class="f-chk" data-fidx="${idx}" aria-label="选择 ${esc(it.name)}" ${sel ? 'checked' : ''} style="width:16px;height:16px;cursor:pointer;" />
+                    <div class="file-name-cell">
+                      <div class="file-thumb-sm" style="color:${ic.color};">
+                        ${it.thumb_proxy ? `<img src="${esc(it.thumb_proxy)}" loading="lazy" alt="" />` : ic.svg}
+                      </div>
+                      <div style="min-width:0;flex:1;">
+                        <div class="truncate" style="font-size:13px;font-weight:600;">${esc(it.name)}</div>
+                        <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+                          ${it.has_nfo ? `<span class="pill pill-primary" style="font-size:10.5px;padding:1px 6px;">NFO</span>` : ''}
+                          ${state.searchMode ? `<span class="truncate" style="font-size:11px;color:var(--c-text-muted);">${esc(it.parent_path)}</span>` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <span class="col-hide-sm mono" style="font-size:12px;color:var(--c-text-muted);text-align:right;">${it.is_dir ? '文件夹' : fmtBytes(it.size)}</span>
+                    <span class="col-hide-sm mono" style="font-size:11.5px;color:var(--c-text-muted);text-align:right;">${fmtDate(it.modified)}</span>
+                    <button type="button" class="btn btn-ghost btn-icon f-inspect" data-fidx="${idx}" aria-label="查看详情" style="min-height:28px;width:28px;min-width:28px;">${SVG.more}</button>
+                  </div>`;
+                }).join('')}
+              </div>`
+            : `<div class="file-grid">
+                ${items.map((it, idx) => {
+                  const sel = state.selectedPaths.has(it.path);
+                  const ic = iconForItem(it);
+                  return `<div class="card file-card" data-fidx="${idx}" data-selected="${sel}">
+                    <input type="checkbox" class="f-chk file-card-check" data-fidx="${idx}" aria-label="选择 ${esc(it.name)}" ${sel ? 'checked' : ''} />
+                    <div class="file-card-media" style="color:${ic.color};">
+                      ${it.thumb_proxy ? `<img src="${esc(it.thumb_proxy)}" loading="lazy" alt="" />` : ic.svg}
+                    </div>
+                    <div class="truncate" style="font-size:13px;font-weight:600;">${esc(it.name)}</div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--c-text-muted);">
+                      <span class="mono">${it.is_dir ? '文件夹' : fmtBytes(it.size)}</span>
+                      ${it.has_nfo ? `<span class="pill pill-primary" style="font-size:10px;padding:1px 6px;">NFO</span>` : ''}
+                    </div>
+                  </div>`;
+                }).join('')}
+              </div>`;
+
+    const insp = state.inspectorItem;
+    const inspHtml = insp ? `
+      <aside class="card card-pad" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-size:13px;font-weight:700;">详情与快捷操作</span>
+          <button type="button" id="closeInspBtn" class="btn btn-ghost btn-sm" style="min-height:26px;">关闭</button>
+        </div>
+        <div style="border-radius:12px;overflow:hidden;background:var(--c-muted);min-height:120px;display:flex;align-items:center;justify-content:center;border:1px solid var(--c-border);">
+          ${!insp.is_dir && IMAGE_EXTS.has((insp.ext||'').toLowerCase())
+            ? `<img src="/v1/app/fs/stream?site_id=${encodeURIComponent(SITE_ID)}&path=${encodeURIComponent(insp.path)}&k=${encodeURIComponent(APP_KEY)}" style="max-width:100%;max-height:220px;object-fit:contain;display:block;" alt="${esc(insp.name)}" />`
+            : `<div style="padding:18px;text-align:center;color:${iconForItem(insp).color};">${iconForItem(insp).svg}<div style="font-size:12.5px;font-weight:600;color:var(--c-text);margin-top:8px;word-break:break-all;">${esc(insp.name)}</div></div>`}
+        </div>
+        ${state.inspectorText ? `<pre class="log-console" style="max-height:160px;">${esc(state.inspectorText)}</pre>` : ''}
+        <div style="display:grid;grid-template-columns:80px 1fr;gap:6px;font-size:12px;">
+          <span style="color:var(--c-text-muted);">路径</span><span class="mono truncate" title="${esc(insp.path)}">${esc(insp.path)}</span>
+          <span style="color:var(--c-text-muted);">体积</span><span class="mono">${insp.is_dir ? '文件夹' : fmtBytes(insp.size)}</span>
+          <span style="color:var(--c-text-muted);">修改时间</span><span class="mono">${fmtDate(insp.modified)}</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--c-border);">
+          ${!insp.is_dir ? `
+            <button type="button" id="inspOpenBtn" class="btn btn-primary btn-sm" style="flex:1;">原生打开 / 播放</button>
+            <button type="button" id="inspDownloadBtn" class="btn btn-ghost btn-sm">下载</button>
+            <button type="button" id="inspCopyLinkBtn" class="btn btn-ghost btn-sm">复制直链</button>
+          ` : `
+            <button type="button" data-add-hub="movie" class="btn btn-ghost btn-sm">加入影院(电影)</button>
+            <button type="button" data-add-hub="tv" class="btn btn-ghost btn-sm">加入影院(剧集)</button>
+            <button type="button" data-add-hub="photos" class="btn btn-ghost btn-sm">加入时光相册</button>
+            <button type="button" data-add-hub="music" class="btn btn-ghost btn-sm">加入音乐中心</button>
+            <button type="button" data-add-hub="books" class="btn btn-ghost btn-sm">加入图书中心</button>
+          `}
+        </div>
+      </aside>` : '';
+
+    return `
+      <div class="toolbar">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+          ${state.currentPath !== '/' ? `<button type="button" id="parentDirBtn" class="btn btn-ghost btn-icon" aria-label="返回上级目录">${SVG.back}</button>` : ''}
+          <div class="breadcrumbs">${state.searchMode ? `<span style="font-weight:700;">搜索结果：「${esc(state.searchQuery)}」</span><button type="button" class="btn btn-ghost btn-sm" id="exitSearchBtn">返回目录</button>` : crumbsHtml}</div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+          <button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '已隐藏 NFO/海报' : '显示附属文件'}</button>
+          <button type="button" id="toggleViewModeBtn" class="btn btn-ghost btn-sm">${state.viewMode === 'list' ? SVG.grid + '<span>网格</span>' : SVG.list + '<span>列表</span>'}</button>
+          <button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button>
+          <button type="button" id="uploadTopBtn" class="btn btn-primary btn-sm">${SVG.upload}<span>上传</span></button>
+        </div>
+      </div>
+
+      ${selCount > 0 ? `
+        <div class="select-island">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="pill pill-primary mono">已选 ${selCount} 项</span>
+            <span class="col-hide-sm" style="font-size:12px;color:var(--c-text-muted);">支持 Ctrl / Shift 多选与跨网盘流式移动</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button type="button" id="batchMoveBtn" class="btn btn-primary btn-sm">移动到...</button>
+            <button type="button" id="batchCopyBtn" class="btn btn-ghost btn-sm">复制到...</button>
+            ${selCount === 1 ? `<button type="button" id="batchRenameBtn" class="btn btn-ghost btn-sm">重命名</button>` : ''}
+            <button type="button" id="batchDeleteBtn" class="btn btn-danger btn-sm">删除</button>
+            <button type="button" id="batchClearBtn" class="btn btn-ghost btn-sm">取消</button>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="file-layout ${insp ? '' : 'no-inspector'}">
+        <div>${listHtml}</div>
+        ${inspHtml}
+      </div>
+    `;
+  }
+
+  // ==================== 2. TRANSFERS MODULE ====================
+  function renderTransfersView() {
+    const all = [...(state.engineTransfers || []), ...((state.host && state.host.host_transfers) || [])];
+    const filtered = all.filter(t => {
+      if (state.transferFilter === 'active') return t.state === 'running' || t.state === 'queued' || t.state === 'verifying';
+      if (state.transferFilter === 'done') return t.state === 'completed';
+      if (state.transferFilter === 'error') return t.state === 'failed';
+      return true;
+    });
+    const active = all.filter(t => t.state === 'running' || t.state === 'queued' || t.state === 'verifying');
+    const totalSpeed = active.reduce((acc, t) => acc + (Number(t.speed_bps) || 0), 0) + (state.host.upload_speed_bps || 0) + (state.host.download_speed_bps || 0);
+
+    return `
+      <div class="toolbar">
+        <div>
+          <div style="font-size:16px;font-weight:700;">传输与跨盘流式队列</div>
+          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">统一聚合本机原生传输（CFAPI / 下载）与引擎跨网盘零落盘流式中转任务</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" id="clearDoneTransfersBtn" class="btn btn-ghost btn-sm">清理已完成</button>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">进行中任务</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;">${active.length}</div></div>
+        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">实时吞吐</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;color:var(--c-primary-fg);">${fmtSpeed(totalSpeed)}</div></div>
+        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">累计记录</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;color:var(--c-success);">${all.length}</div></div>
+      </div>
+
+      <div class="seg-tabs" role="tablist">
+        ${[['all','全部'],['active','进行中'],['done','已完成'],['error','异常']].map(([k,lbl]) =>
+          `<button type="button" class="seg-tab" data-tf="${k}" aria-selected="${state.transferFilter===k}">${lbl}</button>`
+        ).join('')}
+      </div>
+
+      ${filtered.length === 0 ? `<div class="card empty-state"><div>暂无符合条件的传输任务</div></div>` :
+        `<div style="display:flex;flex-direction:column;gap:10px;">
+          ${filtered.map(t => {
+            const pillCls = t.state === 'completed' ? 'pill-success' : t.state === 'failed' ? 'pill-danger' : 'pill-primary';
+            return `<div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div style="min-width:0;flex:1;">
+                  <div class="truncate" style="font-size:13px;font-weight:600;">${esc(t.file_name)}</div>
+                  <div class="truncate" style="font-size:11.5px;color:var(--c-text-muted);margin-top:2px;">${esc(t.origin || t.direction)} · ${esc(t.remote_path || '')}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="pill ${pillCls} mono">${t.state === 'running' ? fmtSpeed(t.speed_bps) : esc(t.state)}</span>
+                  ${t.can_cancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-transfer="${esc(t.id)}" data-tsrc="${esc(t.source)}">取消</button>` : ''}
+                </div>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(0, t.progress_pct || 0))}%;background:${t.state==='completed'?'var(--c-success)':t.state==='failed'?'var(--c-danger)':'var(--c-primary)'};"></div></div>
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--c-text-muted);" class="mono">
+                <span>${fmtBytes(t.completed_bytes)} / ${fmtBytes(t.total_bytes)} (${Math.round(t.progress_pct || 0)}%)</span>
+                <span style="color:var(--c-danger);">${esc(t.error || '')}</span>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>`}
+    `;
+  }
+
+  // ==================== 3. SYNOLOGY NAS & DOCKER / QB / ARIA2 MODULE ====================
+  async function loadNasDevices() {
+    try {
+      const res = await apiFetch('/v1/app/nas/devices');
+      state.nasDevices = res.devices || [];
+      if (!state.nasActiveId && state.nasDevices.length) state.nasActiveId = state.nasDevices[0].device_id;
+    } catch (e) {
+      state.nasError = e.message;
+    }
+  }
+
+  async function loadNasSubTab(appendPhotos = false) {
+    if (!state.nasActiveId) { renderWorkspace(); return; }
+    state.nasLoading = true;
+    state.nasError = '';
+    if (!appendPhotos) renderWorkspace();
+    const idQ = encodeURIComponent(state.nasActiveId);
+    try {
+      if (state.nasSubTab === 'overview') {
+        state.nasOverview = await apiFetch(`/v1/app/nas/overview?device_id=${idQ}`);
+      } else if (state.nasSubTab === 'docker') {
+        const res = await apiFetch(`/v1/app/nas/docker/list?device_id=${idQ}`);
+        state.nasContainers = res.containers || [];
+        state.nasError = res.error || '';
+      } else if (state.nasSubTab === 'files') {
+        const res = await apiFetch(`/v1/app/nas/files/list?device_id=${idQ}&path=${encodeURIComponent(state.nasFilesPath || '')}`);
+        state.nasFiles = res.items || [];
+        state.nasError = res.error || '';
+      } else if (state.nasSubTab === 'photos') {
+        const offset = appendPhotos ? state.nasPhotosOffset : 0;
+        const pQ = state.nasActivePerson ? `&person_id=${encodeURIComponent(state.nasActivePerson)}` : '';
+        const [ph, ppl] = await Promise.all([
+          apiFetch(`/v1/app/nas/photos/list?device_id=${idQ}&offset=${offset}&limit=120${pQ}`),
+          appendPhotos ? Promise.resolve(null) : apiFetch(`/v1/app/nas/photos/people?device_id=${idQ}`).catch(() => null)
+        ]);
+        const incoming = ph.items || [];
+        state.nasPhotos = appendPhotos ? [...state.nasPhotos, ...incoming] : incoming;
+        state.nasPhotosOffset = ph.next_offset || state.nasPhotos.length;
+        state.nasPhotosHasMore = !!ph.has_more;
+        if (ppl && ppl.people) state.nasPeople = ppl.people;
+        state.nasError = ph.error || '';
+      } else if (state.nasSubTab === 'downloaders') {
+        const [qb, a2] = await Promise.all([
+          apiFetch(`/v1/app/nas/qb/list?device_id=${idQ}`).catch(e => ({ torrents: [], error: e.message })),
+          apiFetch(`/v1/app/nas/aria2/list?device_id=${idQ}`).catch(e => ({ tasks: [], error: e.message }))
+        ]);
+        state.nasTorrents = qb.torrents || [];
+        state.nasAria2 = a2.tasks || [];
+        state.nasError = [qb.error, a2.error].filter(Boolean).join(' | ');
+      }
+    } catch (e) {
+      state.nasError = e.message;
+    }
+    state.nasLoading = false;
+    renderWorkspace();
+  }
+
+  function openNasEditor(dev) {
+    const form = document.getElementById('nasDeviceForm');
+    form.reset();
+    document.getElementById('nasDlgTitle').textContent = dev ? `编辑设备：${dev.name}` : '添加群晖 NAS / qBittorrent / Aria2';
+    if (dev) {
+      for (const [k, v] of Object.entries(dev)) {
+        if (form.elements[k]) form.elements[k].value = v || '';
+      }
+    }
+    document.getElementById('nasDeviceDlg').showModal();
+  }
+
+  function renderNasView() {
+    const curDev = state.nasDevices.find(d => d.device_id === state.nasActiveId);
+    let body = '';
+
+    if (!curDev) {
+      body = `<div class="card empty-state">
+        <div style="font-size:15px;font-weight:700;color:var(--c-text);">尚未添加群晖 NAS 或下载器</div>
+        <div style="max-width:420px;font-size:12.5px;">支持群晖 DSM 局域网 / Tailscale / QuickConnect 自动选路、Docker 启停与实时日志、File Station 原生播视频、Synology Photos 日期时间轴与人物识别、以及免密局域网 qBittorrent / Aria2。</div>
+        <button type="button" id="addFirstNasBtn" class="btn btn-primary btn-sm">立即添加设备</button>
+      </div>`;
+    } else if (state.nasLoading && !state.nasOverview && state.nasSubTab === 'overview') {
+      body = `<div class="card empty-state"><div>正在自动连接 ${esc(curDev.name)}（LAN -> Tailscale -> QuickConnect）...</div></div>`;
+    } else if (state.nasSubTab === 'overview') {
+      const ov = state.nasOverview || {};
+      if (!ov.connected) {
+        body = `<div class="card empty-state"><div style="color:var(--c-danger);font-weight:600;">${esc(ov.error || '未能连接 DSM')}</div><button type="button" id="retryNasBtn" class="btn btn-primary btn-sm">重新连接</button></div>`;
+      } else {
+        const routeBadge = ov.route_kind === 'lan' ? 'LAN 局域网直连' : ov.route_kind === 'tailscale' ? 'Tailscale 加密组网' : 'QuickConnect';
+        body = `
+          <div class="grid-4">
+            <div class="card card-pad">
+              <div style="font-size:12px;color:var(--c-text-muted);">CPU 负载</div>
+              <div class="mono" style="font-size:20px;font-weight:700;margin:4px 0 8px;">${Number(ov.cpu_pct||0).toFixed(1)}%</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, ov.cpu_pct||0)}%;"></div></div>
+            </div>
+            <div class="card card-pad">
+              <div style="font-size:12px;color:var(--c-text-muted);">内存占用</div>
+              <div class="mono" style="font-size:20px;font-weight:700;margin:4px 0 8px;">${Number(ov.mem_pct||0).toFixed(1)}%</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, ov.mem_pct||0)}%;background:var(--c-accent);"></div></div>
+            </div>
+            <div class="card card-pad">
+              <div style="font-size:12px;color:var(--c-text-muted);">网络实时吞吐</div>
+              <div class="mono" style="font-size:13.5px;font-weight:700;margin-top:6px;">↓ ${fmtSpeed(ov.net_rx_bps)}</div>
+              <div class="mono" style="font-size:13.5px;font-weight:700;color:var(--c-primary-fg);">↑ ${fmtSpeed(ov.net_tx_bps)}</div>
+            </div>
+            <div class="card card-pad">
+              <div style="font-size:12px;color:var(--c-text-muted);">系统与选路</div>
+              <div style="font-size:14px;font-weight:700;margin-top:5px;">${esc(ov.model || 'Synology')} · ${ov.sys_temp || '—'}°C</div>
+              <div style="margin-top:6px;"><span class="pill pill-success">${routeBadge}</span></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="font-size:13.5px;font-weight:700;">存储空间</div>
+              ${(ov.volumes || []).map(v => {
+                const pct = v.total_bytes > 0 ? (v.used_bytes / v.total_bytes * 100) : 0;
+                return `<div style="display:flex;flex-direction:column;gap:5px;">
+                  <div style="display:flex;justify-content:space-between;font-size:12.5px;">
+                    <span style="font-weight:600;">${esc(v.id)} (${esc(v.fs_type)})</span>
+                    <span class="mono">${fmtBytes(v.used_bytes)} / ${fmtBytes(v.total_bytes)} (${pct.toFixed(0)}%)</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, pct)}%;"></div></div>
+                </div>`;
+              }).join('') || '<div style="font-size:12px;color:var(--c-text-muted);">暂无存储池信息</div>'}
+            </div>
+            <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="font-size:13.5px;font-weight:700;">硬盘健康与温度</div>
+              ${(ov.disks || []).map(d => `
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:10px;background:var(--c-muted);font-size:12px;">
+                  <span class="truncate"><strong>${esc(d.name)}</strong> · ${esc(d.model)}</span>
+                  <span class="pill pill-success mono">${d.temp || '—'}°C · ${esc(d.status || '正常')}</span>
+                </div>
+              `).join('') || '<div style="font-size:12px;color:var(--c-text-muted);">暂无硬盘信息</div>'}
+            </div>
+          </div>
+        `;
+      }
+    } else if (state.nasSubTab === 'docker') {
+      body = state.nasError ? `<div class="card empty-state"><div style="color:var(--c-danger);">${esc(state.nasError)}</div></div>` :
+        `<div class="card" style="overflow:hidden;">
+          ${(state.nasContainers || []).map(c => `
+            <div style="padding:12px 16px;border-bottom:1px solid var(--c-border);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span class="pill ${c.running ? 'pill-success' : 'pill-muted'}">${c.running ? '运行中' : esc(c.status || '已停止')}</span>
+                  <span class="mono" style="font-size:13.5px;font-weight:700;">${esc(c.name)}</span>
+                  <span class="mono" style="font-size:11.5px;color:var(--c-text-muted);">${esc(c.image)}</span>
+                </div>
+                <div class="mono" style="font-size:11.5px;color:var(--c-text-muted);margin-top:4px;">CPU ${Number(c.cpu_pct||0).toFixed(1)}% · 内存 ${fmtBytes(c.mem_bytes)}</div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-ghost btn-sm" data-docker-log="${esc(c.name)}">实时日志</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-docker-act="restart" data-docker-name="${esc(c.name)}">重启</button>
+                <button type="button" class="btn ${c.running ? 'btn-danger' : 'btn-primary'} btn-sm" data-docker-act="${c.running ? 'stop' : 'start'}" data-docker-name="${esc(c.name)}">${c.running ? '停止' : '启动'}</button>
+              </div>
+            </div>
+          `).join('') || '<div class="empty-state">未发现 Docker 容器</div>'}
+        </div>`;
+    } else if (state.nasSubTab === 'files') {
+      body = `
+        <div class="toolbar">
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${state.nasFilesPath ? `<button type="button" id="nasFilesUpBtn" class="btn btn-ghost btn-sm">${SVG.back}<span>返回上级</span></button>` : ''}
+            <span class="mono" style="font-size:12.5px;font-weight:600;">${esc(state.nasFilesPath || '/ (全部共享文件夹)')}</span>
+          </div>
+          <span style="font-size:12px;color:var(--c-text-muted);">点击视频将通过 Range 认证流直接调用本机播放器</span>
+        </div>
+        ${state.nasError ? `<div class="card empty-state"><div style="color:var(--c-danger);">${esc(state.nasError)}</div></div>` :
+          `<div class="card" style="overflow:hidden;">
+            ${(state.nasFiles || []).map((f, idx) => {
+              const ic = iconForItem(f);
+              return `<div class="file-row" data-nas-fidx="${idx}" style="grid-template-columns:minmax(0,1fr) 100px 130px;">
+                <div class="file-name-cell">
+                  <div class="file-thumb-sm" style="color:${ic.color};">${ic.svg}</div>
+                  <span class="truncate" style="font-size:13px;font-weight:600;">${esc(f.name)}</span>
+                </div>
+                <span class="mono" style="font-size:12px;color:var(--c-text-muted);text-align:right;">${f.is_dir ? '文件夹' : fmtBytes(f.size)}</span>
+                <span class="mono col-hide-sm" style="font-size:11.5px;color:var(--c-text-muted);text-align:right;">${fmtDate(f.modified)}</span>
+              </div>`;
+            }).join('') || '<div class="empty-state">目录为空</div>'}
+          </div>`}
+      `;
+    } else if (state.nasSubTab === 'photos') {
+      // Group Synology Photos strictly by Day (按天分组 — fixes melted-together list!)
+      const groups = new Map();
+      for (const p of (state.nasPhotos || [])) {
+        const key = p.date_key || '未知日期';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(p);
+      }
+      body = `
+        ${state.nasPeople.length ? `
+          <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;">
+            <button type="button" class="btn btn-sm ${!state.nasActivePerson ? 'btn-primary' : 'btn-ghost'}" data-nas-person="">全部人物</button>
+            ${state.nasPeople.map(p => `<button type="button" class="btn btn-sm ${state.nasActivePerson === String(p.id) ? 'btn-primary' : 'btn-ghost'}" data-nas-person="${esc(p.id)}">${esc(p.name || ('人物 #' + p.id))} (${p.item_count})</button>`).join('')}
+          </div>
+        ` : ''}
+        ${state.nasError ? `<div class="card empty-state"><div style="color:var(--c-danger);">${esc(state.nasError)}</div></div>` :
+          Array.from(groups.entries()).map(([day, arr]) => `
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-size:13.5px;font-weight:700;">${esc(day)}</span>
+                <span class="mono" style="font-size:11.5px;color:var(--c-text-muted);">${arr.length} 项</span>
+              </div>
+              <div class="photo-day-grid">
+                ${arr.map(p => `<div class="photo-tile" title="${esc(p.filename)}"><img src="${esc(p.thumb_url)}" loading="lazy" alt="${esc(p.filename)}" /></div>`).join('')}
+              </div>
+            </div>
+          `).join('') || '<div class="card empty-state">暂无 Synology Photos 项目</div>'}
+        ${state.nasPhotosHasMore ? `<div style="text-align:center;"><button type="button" id="nasPhotosMoreBtn" class="btn btn-ghost btn-sm">继续加载更多（保持当前位置不跳回顶部）</button></div>` : ''}
+      `;
+    } else if (state.nasSubTab === 'downloaders') {
+      body = `
+        <div class="grid-2">
+          <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13.5px;font-weight:700;">qBittorrent（自动支持局域网免密）</span>
+              <button type="button" id="addQbMagnetBtn" class="btn btn-primary btn-sm">添加磁力/种子</button>
+            </div>
+            ${(state.nasTorrents || []).slice(0, 40).map(t => `
+              <div style="padding:10px;border-radius:11px;background:var(--c-muted);display:flex;flex-direction:column;gap:6px;">
+                <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                  <span class="truncate" style="font-size:12.5px;font-weight:600;">${esc(t.name)}</span>
+                  <div style="display:flex;gap:4px;">
+                    <button type="button" class="btn btn-ghost btn-sm" data-qb-act="resume" data-qb-hash="${esc(t.hash)}">继续</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-qb-act="pause" data-qb-hash="${esc(t.hash)}">暂停</button>
+                  </div>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.round((t.progress||0)*100)}%;"></div></div>
+                <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;color:var(--c-text-muted);">
+                  <span>${esc(t.state)} · ${Math.round((t.progress||0)*100)}%</span>
+                  <span>↓ ${fmtSpeed(t.dlspeed)} · ↑ ${fmtSpeed(t.upspeed)}</span>
+                </div>
+              </div>
+            `).join('') || `<div style="font-size:12px;color:var(--c-text-muted);padding:12px;">暂无任务或未配置 qBittorrent</div>`}
+          </div>
+
+          <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13.5px;font-weight:700;">Aria2 离线下载</span>
+              <button type="button" id="addAria2Btn" class="btn btn-primary btn-sm">新建链接</button>
+            </div>
+            ${(state.nasAria2 || []).slice(0, 30).map(a => {
+              const total = Number(a.totalLength) || 0;
+              const done = Number(a.completedLength) || 0;
+              const pct = total > 0 ? Math.round(done / total * 100) : 0;
+              const name = (a.files && a.files[0] && a.files[0].path) ? a.files[0].path.split(/[\\/]/).pop() : (a.gid || 'Task');
+              return `<div style="padding:10px;border-radius:11px;background:var(--c-muted);display:flex;flex-direction:column;gap:6px;">
+                <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                  <span class="truncate" style="font-size:12.5px;font-weight:600;">${esc(name)}</span>
+                  <div style="display:flex;gap:4px;">
+                    <button type="button" class="btn btn-ghost btn-sm" data-a2-act="${a.status==='paused'?'unpause':'pause'}" data-a2-gid="${esc(a.gid)}">${a.status==='paused'?'继续':'暂停'}</button>
+                  </div>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="width:${pct}%;"></div></div>
+                <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;color:var(--c-text-muted);">
+                  <span>${esc(a.status)} · ${pct}%</span>
+                  <span>↓ ${fmtSpeed(a.downloadSpeed)}</span>
+                </div>
+              </div>`;
+            }).join('') || `<div style="font-size:12px;color:var(--c-text-muted);padding:12px;">暂无任务或未配置 Aria2 RPC</div>`}
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="toolbar">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:16px;font-weight:700;">群晖 NAS 与下载器</span>
+          ${state.nasDevices.length ? `
+            <select id="nasDeviceSelect" class="site-select">
+              ${state.nasDevices.map(d => `<option value="${esc(d.device_id)}" ${d.device_id===state.nasActiveId?'selected':''}>${esc(d.name)}</option>`).join('')}
+            </select>
+            <button type="button" id="editCurNasBtn" class="btn btn-ghost btn-sm">编辑设备</button>
+          ` : ''}
+        </div>
+        <button type="button" id="addNasBtn" class="btn btn-primary btn-sm">${SVG.plus}<span>添加设备</span></button>
+      </div>
+
+      ${curDev ? `
+        <div class="seg-tabs" role="tablist">
+          ${[['overview','系统监控'],['docker','Docker 容器'],['files','File Station'],['photos','Synology Photos'],['downloaders','qBittorrent / Aria2']].map(([k,lbl]) =>
+            `<button type="button" class="seg-tab" data-nas-tab="${k}" aria-selected="${state.nasSubTab===k}">${lbl}</button>`
+          ).join('')}
+        </div>
+      ` : ''}
+
+      ${body}
+    `;
+  }
+
+  // ==================== 4. CLOUD SITES & OPENLIST NATIVE ADMIN ====================
+  async function loadCloudAdmin() {
+    state.adminError = '';
+    renderWorkspace();
+    try {
+      const [stRes, usRes] = await Promise.all([
+        apiFetch(`/v1/app/admin/storages?site_id=${encodeURIComponent(SITE_ID)}`),
+        apiFetch(`/v1/app/admin/users?site_id=${encodeURIComponent(SITE_ID)}`)
+      ]);
+      state.adminStorages = stRes.storages || [];
+      state.adminUsers = usRes.users || [];
+      state.adminError = stRes.error || usRes.error || '';
+    } catch (e) {
+      state.adminError = e.message;
+    }
+    renderWorkspace();
+  }
+
+  function renderCloudAdminView() {
+    const storages = state.adminStorages || [];
+    const users = state.adminUsers || [];
+    return `
+      <div class="toolbar">
+        <div>
+          <div style="font-size:16px;font-weight:700;">云盘挂载源与 OpenList 原生后台</div>
+          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">直连 OpenList Admin API，支持夸克网盘一键修复 native_proxy 与 WebDAV 写权限自愈</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="reloadStoragesBtn" class="btn btn-ghost btn-sm">重载全部挂载</button>
+          <button type="button" id="openWebAdminBtn" class="btn btn-primary btn-sm">打开完整 Web 后台</button>
+        </div>
+      </div>
+
+      <div class="seg-tabs" role="tablist">
+        <button type="button" class="seg-tab" data-admin-tab="storages" aria-selected="${state.adminSubTab==='storages'}">网盘挂载 (${storages.length})</button>
+        <button type="button" class="seg-tab" data-admin-tab="users" aria-selected="${state.adminSubTab==='users'}">用户与 WebDAV 权限 (${users.length})</button>
+      </div>
+
+      ${state.adminError ? `<div class="card card-pad" style="color:var(--c-warn);font-size:12.5px;">提示：${esc(state.adminError)}（如为远程只读站点，需管理员 Token）</div>` : ''}
+
+      ${state.adminSubTab === 'storages' ? `
+        <div class="grid-2">
+          ${storages.map((st, idx) => {
+            const isQuark = String(st.driver || '').toLowerCase().includes('quark');
+            const needsQuarkFix = isQuark && (st.webdav_policy !== 'native_proxy' || !st.web_proxy);
+            return `<div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div style="min-width:0;">
+                  <div class="truncate" style="font-size:13.5px;font-weight:700;">${esc(st.mount_path)}</div>
+                  <div class="mono" style="font-size:11.5px;color:var(--c-text-muted);margin-top:2px;">${esc(st.driver)} · ${esc(st.webdav_policy || '302_redirect')}</div>
+                </div>
+                <span class="pill ${st.disabled ? 'pill-muted' : (st.status === 'work' ? 'pill-success' : 'pill-warn')}">${st.disabled ? '已停用' : esc(st.status || '正常')}</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                <button type="button" class="btn btn-ghost btn-sm" data-st-act="${st.disabled ? 'enable' : 'disable'}" data-st-id="${st.id}">${st.disabled ? '启用' : '停用'}</button>
+                ${needsQuarkFix ? `<button type="button" class="btn btn-primary btn-sm" data-st-quark="${idx}">一键修复夸克 native_proxy</button>` : ''}
+                <button type="button" class="btn btn-danger btn-sm" data-st-act="delete" data-st-id="${st.id}">删除</button>
+              </div>
+            </div>`;
+          }).join('') || '<div class="card empty-state">暂无存储挂载（可点击右上角“打开完整 Web 后台”添加 94+ 网盘驱动）</div>'}
+        </div>
+      ` : `
+        <div class="card" style="overflow:hidden;">
+          ${users.map((u, idx) => {
+            const hasWebDavManage = ((Number(u.permission) || 0) & 0x3FF) === 0x3FF;
+            return `<div style="padding:12px 16px;border-bottom:1px solid var(--c-border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:13.5px;font-weight:700;">${esc(u.username)} <span class="pill pill-muted mono" style="margin-left:6px;">${esc(u.base_path || '/')}</span></div>
+                <div class="mono" style="font-size:11.5px;color:var(--c-text-muted);margin-top:3px;">权限位: 0x${(Number(u.permission)||0).toString(16).toUpperCase()}</div>
+              </div>
+              ${hasWebDavManage
+                ? `<span class="pill pill-success">WebDAV 完整读写已开启</span>`
+                : `<button type="button" class="btn btn-primary btn-sm" data-user-fix="${idx}">一键修复 WebDAV 管理权限</button>`}
+            </div>`;
+          }).join('') || '<div class="empty-state">暂无用户数据</div>'}
+        </div>
+      `}
+    `;
+  }
+
+  // ==================== 5. MOUNT / SYNC / LOCAL SERVICE (THIN OS BRIDGE) ====================
+  function renderMountServiceView() {
+    const caps = state.host.capabilities || {};
+    const ms = state.host.mount_status || {};
+    const svc = state.host.local_service || {};
+    const syncTasks = state.host.sync_tasks || [];
+    const logs = (state.host.service_log_preview && state.host.service_log_preview.length)
+      ? state.host.service_log_preview : state.engineLogs;
+
+    return `
+      <div class="toolbar">
+        <div>
+          <div style="font-size:16px;font-weight:700;">系统挂载、双向同步与本机服务</div>
+          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">统一界面展示全部状态；点击系统级操作时自动调用当前设备薄原生桥接层</div>
+        </div>
+        <span class="pill ${svc.running === false ? 'pill-warn' : 'pill-success'} mono">${esc(svc.label || 'OpenList 本机引擎在线')}</span>
+      </div>
+
+      <div class="grid-2">
+        ${(caps.rclone || caps.finder_mount) ? `
+          <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:14px;font-weight:700;">虚拟磁盘挂载 (rclone WebDAV)</span>
+              <span class="pill ${ms.mounted ? 'pill-success' : 'pill-muted'}">${ms.mounted ? esc(ms.mount_point || '已挂载') : '未挂载'}</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--c-text-muted);">${esc(ms.detail || '支持 WebDAV 管理权限自愈与无损大文件流式挂载')}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <button type="button" class="btn btn-primary btn-sm" data-host-act="${ms.mounted ? 'open_mount' : 'mount_disk'}">${ms.mounted ? '在文件管理器打开' : '立即挂载虚拟磁盘'}</button>
+              ${ms.mounted ? `<button type="button" class="btn btn-ghost btn-sm" data-host-act="unmount_disk">卸载</button>` : ''}
+              <button type="button" class="btn btn-ghost btn-sm" data-host-act="open_native_mount">高级挂载选项</button>
+            </div>
+          </div>
+        ` : ''}
+
+        ${caps.cfapi ? `
+          <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:14px;font-weight:700;">按需同步占位符 (Windows CFAPI)</span>
+              <span class="pill pill-primary">${esc(ms.cfapi_state || '2MB 双缓冲就绪')}</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--c-text-muted);">支持“始终保留在设备 / 释放空间”双向同步与云盘内安全重命名移动保护。</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <button type="button" class="btn btn-primary btn-sm" data-host-act="open_cfapi">打开同步根目录</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-host-act="refresh_cfapi">立即刷新占位符</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:14px;font-weight:700;">本机 OpenList 内核与统一引擎</span>
+            <span class="pill pill-success mono">${esc(svc.port ? ('端口 ' + svc.port) : '127.0.0.1')}</span>
+          </div>
+          <div style="font-size:12.5px;color:var(--c-text-muted);">${esc(svc.detail || '内置 OpenList + Glass Go 引擎双核守护，支持全盘 SQLite 索引与断点恢复。')}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button type="button" class="btn btn-ghost btn-sm" data-host-act="restart_service">重启本机服务</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-host-act="rebuild_index">刷新全站索引</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-host-act="export_diagnostics">导出诊断日志包</button>
+          </div>
+        </div>
+
+        ${caps.sync ? `
+          <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:14px;font-weight:700;">本地目录双向同步 (${syncTasks.length})</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-host-act="manage_sync">管理同步任务</button>
+            </div>
+            ${syncTasks.map(t => `<div style="padding:8px 10px;border-radius:10px;background:var(--c-muted);font-size:12px;">
+              <div style="font-weight:600;">${esc(t.name || t.local_path)}</div>
+              <div class="mono truncate" style="color:var(--c-text-muted);">${esc(t.local_path)} <-> ${esc(t.remote_path)}</div>
+            </div>`).join('') || '<div style="font-size:12px;color:var(--c-text-muted);">暂未配置双向本地同步目录</div>'}
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:13.5px;font-weight:700;">统一引擎与服务实时日志</span>
+          <span class="mono" style="font-size:11.5px;color:var(--c-text-muted);">最近 ${logs.length} 条</span>
+        </div>
+        <pre class="log-console">${esc(logs.slice(-80).join('\n') || '暂无日志输出')}</pre>
+      </div>
+    `;
+  }
+
+  // ==================== 6. UNIFIED SETTINGS & 4-PLATFORM CONFIG BUNDLE ====================
+  function renderSettingsView() {
+    const sc = state.syncConfig || {};
+    return `
+      <div>
+        <div style="font-size:16px;font-weight:700;">全局设置 · 一端导出，四端通用</div>
+        <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">Apple Liquid Glass 2.0 视觉、触控适配（幻X / iPad mini 8 / iPhone Duo / 触屏 MacBook Pro）与无中心云端同步</div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:13.5px;font-weight:700;">外观与多端触控体验</div>
+          <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
+            <span>深色模式（Apple Liquid Glass Dark）</span>
+            <input type="checkbox" id="setDarkChk" ${state.theme==='dark'?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
+            <span>降低透明度（遵循无障碍高对比模式）</span>
+            <input type="checkbox" id="setReduceTransChk" ${state.reducedTransparency?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
+            <span>大触控目标模式（44pt+，适合幻X与触屏 Mac）</span>
+            <input type="checkbox" id="setTouchLargeChk" ${state.touchLarge?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
+            <span>文件管理默认隐藏 NFO / Poster 附属文件</span>
+            <input type="checkbox" id="setHideSidecarChk" ${state.hideSidecar?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
+          </label>
+        </div>
+
+        <div class="card card-pad" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:13.5px;font-weight:700;">四端配置互导与诊断</div>
+            <div style="font-size:12.5px;color:var(--c-text-muted);line-height:1.55;">
+              导出标准 JSON 配置包（包含媒体库目录、NAS 设备、刮削配置、歌单、书架、收藏与界面偏好），在 Windows / macOS / iOS / Android 任意一端导入即同步生效。
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button type="button" id="exportCfgBtn" class="btn btn-primary btn-sm">导出四端配置包</button>
+            <button type="button" id="importCfgBtn" class="btn btn-ghost btn-sm">导入配置包</button>
+            <button type="button" id="exportDiagBtn" class="btn btn-ghost btn-sm">一键导出诊断日志</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-host-act="open_native_settings">本机高级选项</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div style="font-size:13.5px;font-weight:700;">无中心 .glass/ 云端元数据增量同步</div>
+            <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">各端保留独立 SQLite，自动通过云盘 /.glass/ 同步进度、收藏、歌单与批注</div>
+          </div>
+          <span class="pill ${sc.enabled ? 'pill-success' : 'pill-muted'}">${sc.enabled ? '自动同步已开启' : '未开启'}</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+          <button type="button" id="toggleGlassSyncBtn" class="btn btn-ghost btn-sm">${sc.enabled ? '关闭云端同步' : '开启云端同步'}</button>
+          <button type="button" id="runGlassSyncNowBtn" class="btn btn-primary btn-sm">立即执行增量同步</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderWorkspace() {
+    const el = document.getElementById('workspaceScroll');
+    if (state.nav === 'files') el.innerHTML = renderFilesView();
+    else if (state.nav === 'transfers') el.innerHTML = renderTransfersView();
+    else if (state.nav === 'nas') el.innerHTML = renderNasView();
+    else if (state.nav === 'cloud') el.innerHTML = renderCloudAdminView();
+    else if (state.nav === 'mount') el.innerHTML = renderMountServiceView();
+    else if (state.nav === 'settings') el.innerHTML = renderSettingsView();
+    bindWorkspaceEvents();
+  }
+
+  function bindWorkspaceEvents() {
+    const el = document.getElementById('workspaceScroll');
+
+    // Files interactions
+    el.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => loadFiles(b.dataset.cd, false));
+    const upBtn = document.getElementById('parentDirBtn');
+    if (upBtn) upBtn.onclick = () => {
+      const parts = state.currentPath.split('/').filter(Boolean);
+      parts.pop();
+      loadFiles('/' + parts.join('/'), false);
+    };
+    const exitS = document.getElementById('exitSearchBtn');
+    if (exitS) exitS.onclick = () => { document.getElementById('globalSearchInput').value = ''; loadFiles(state.currentPath, false); };
+    const retryF = document.getElementById('retryFilesBtn');
+    if (retryF) retryF.onclick = () => loadFiles(state.currentPath, true);
+
+    const toggleSc = document.getElementById('toggleSidecarBtn');
+    if (toggleSc) toggleSc.onclick = () => {
+      state.hideSidecar = !state.hideSidecar;
+      apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ hide_sidecar: String(state.hideSidecar) }) }).catch(()=>{});
+      renderWorkspace();
+    };
+    const toggleVm = document.getElementById('toggleViewModeBtn');
+    if (toggleVm) toggleVm.onclick = () => {
+      state.viewMode = state.viewMode === 'list' ? 'grid' : 'list';
+      apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ view_mode: state.viewMode }) }).catch(()=>{});
+      renderWorkspace();
+    };
+    const mkdirTop = document.getElementById('mkdirTopBtn');
+    if (mkdirTop) mkdirTop.onclick = async () => {
+      const nm = prompt('新建文件夹名称：');
+      if (!nm || !nm.trim()) return;
+      const target = (state.currentPath === '/' ? '' : state.currentPath) + '/' + nm.trim();
+      const res = await apiFetch('/v1/app/fs/mkdir', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: target }) });
+      if (res.ok) { showToast('已创建文件夹：' + nm.trim()); loadFiles(state.currentPath, true); }
+      else showToast('创建失败：' + (res.error || '未知错误'));
+    };
+    const upTop = document.getElementById('uploadTopBtn');
+    if (upTop) upTop.onclick = () => document.getElementById('hiddenUploadInput').click();
+
+    const items = visibleFiles();
+    const chkAll = document.getElementById('chkAllFiles');
+    if (chkAll) chkAll.onchange = () => {
+      if (chkAll.checked) items.forEach(i => state.selectedPaths.add(i.path));
+      else state.selectedPaths.clear();
+      renderWorkspace();
+    };
+    el.querySelectorAll('.f-chk').forEach(cb => {
+      cb.onclick = e => e.stopPropagation();
+      cb.onchange = () => {
+        const idx = Number(cb.dataset.fidx);
+        const it = items[idx];
+        if (!it) return;
+        if (cb.checked) state.selectedPaths.add(it.path);
+        else state.selectedPaths.delete(it.path);
+        state.lastSelectedIdx = idx;
+        renderWorkspace();
+      };
+    });
+    el.querySelectorAll('.f-inspect').forEach(btn => {
+      btn.onclick = e => { e.stopPropagation(); inspectItem(items[Number(btn.dataset.fidx)]); };
+    });
+    el.querySelectorAll('[data-fidx].file-row, [data-fidx].file-card').forEach(row => {
+      row.onclick = e => {
+        const idx = Number(row.dataset.fidx);
+        const it = items[idx];
+        if (!it) return;
+        if (e.shiftKey && state.lastSelectedIdx >= 0) {
+          const [a, b] = [Math.min(state.lastSelectedIdx, idx), Math.max(state.lastSelectedIdx, idx)];
+          for (let k = a; k <= b; k++) if (items[k]) state.selectedPaths.add(items[k].path);
+          renderWorkspace();
+          return;
+        }
+        if (e.ctrlKey || e.metaKey) {
+          if (state.selectedPaths.has(it.path)) state.selectedPaths.delete(it.path);
+          else state.selectedPaths.add(it.path);
+          state.lastSelectedIdx = idx;
+          renderWorkspace();
+          return;
+        }
+        if (it.is_dir) loadFiles(it.path, false);
+        else openItemAction(it);
+      };
+      row.ondblclick = () => {
+        const it = items[Number(row.dataset.fidx)];
+        if (it) openItemAction(it);
+      };
+    });
+
+    const bMove = document.getElementById('batchMoveBtn');
+    if (bMove) bMove.onclick = () => openFolderPicker('move');
+    const bCopy = document.getElementById('batchCopyBtn');
+    if (bCopy) bCopy.onclick = () => openFolderPicker('copy');
+    const bClr = document.getElementById('batchClearBtn');
+    if (bClr) bClr.onclick = () => { state.selectedPaths.clear(); renderWorkspace(); };
+    const bRen = document.getElementById('batchRenameBtn');
+    if (bRen) bRen.onclick = async () => {
+      const p = Array.from(state.selectedPaths)[0];
+      const oldName = p.split('/').pop();
+      const next = prompt('重命名为：', oldName);
+      if (!next || !next.trim() || next.trim() === oldName) return;
+      const res = await apiFetch('/v1/app/fs/rename', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: p, new_name: next.trim() }) });
+      if (res.ok) { showToast('重命名成功'); loadFiles(state.currentPath, true); }
+      else showToast('重命名失败：' + (res.error || ''));
+    };
+    const bDel = document.getElementById('batchDeleteBtn');
+    if (bDel) bDel.onclick = async () => {
+      const names = Array.from(state.selectedPaths).map(p => p.split('/').pop());
+      if (!confirm(`确定删除选中的 ${names.length} 个项目吗？`)) return;
+      const res = await apiFetch('/v1/app/fs/remove', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, dir: state.currentPath, names }) });
+      if (res.ok) { showToast(`已删除 ${names.length} 项`); loadFiles(state.currentPath, true); }
+      else showToast('删除失败：' + (res.error || ''));
+    };
+
+    const closeInsp = document.getElementById('closeInspBtn');
+    if (closeInsp) closeInsp.onclick = () => { state.inspectorItem = null; renderWorkspace(); };
+    const inspOpen = document.getElementById('inspOpenBtn');
+    if (inspOpen && state.inspectorItem) inspOpen.onclick = () => openItemAction(state.inspectorItem);
+    const inspDl = document.getElementById('inspDownloadBtn');
+    if (inspDl && state.inspectorItem) inspDl.onclick = () => {
+      const u = `/v1/app/fs/stream?site_id=${encodeURIComponent(SITE_ID)}&path=${encodeURIComponent(state.inspectorItem.path)}&k=${encodeURIComponent(APP_KEY)}&download=1`;
+      if (!emitHost({ type: 'download_file', remote_path: state.inspectorItem.path, name: state.inspectorItem.name, size: state.inspectorItem.size || 0, sign: state.inspectorItem.sign || '' })) {
+        window.open(u, '_blank');
+      }
+      showToast('已开始下载：' + state.inspectorItem.name);
+    };
+    const inspCopy = document.getElementById('inspCopyLinkBtn');
+    if (inspCopy && state.inspectorDetail && state.inspectorDetail.share_url) inspCopy.onclick = () => {
+      navigator.clipboard && navigator.clipboard.writeText(state.inspectorDetail.share_url).catch(()=>{});
+      emitHost({ type: 'copy_text', text: state.inspectorDetail.share_url });
+      showToast('已复制 OpenList 直链地址');
+    };
+    el.querySelectorAll('[data-add-hub]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!state.inspectorItem) return;
+        const kind = btn.dataset.addHub;
+        await apiFetch('/v1/app/add-to-hub', {
+          method: 'POST',
+          body: JSON.stringify({ site_id: SITE_ID, root_path: state.inspectorItem.path, kind, label: state.inspectorItem.name })
+        });
+        showToast(`已将「${state.inspectorItem.name}」加入对应中心库`);
+      };
+    });
+
+    // Transfers interactions
+    el.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { state.transferFilter = b.dataset.tf; renderWorkspace(); });
+    const clrDone = document.getElementById('clearDoneTransfersBtn');
+    if (clrDone) clrDone.onclick = async () => {
+      await apiFetch('/v1/app/transfers/action', { method: 'POST', body: JSON.stringify({ action: 'clear_completed' }) });
+      emitHost({ type: 'clear_completed_transfers' });
+      refreshAppState(true);
+    };
+    el.querySelectorAll('[data-cancel-transfer]').forEach(b => {
+      b.onclick = async () => {
+        if (b.dataset.tsrc === 'host') emitHost({ type: 'cancel_transfer', id: b.dataset.cancelTransfer });
+        else await apiFetch('/v1/app/transfers/action', { method: 'POST', body: JSON.stringify({ action: 'cancel', id: b.dataset.cancelTransfer }) });
+        refreshAppState(true);
+      };
+    });
+
+    // NAS interactions
+    const addNas = document.getElementById('addNasBtn') || document.getElementById('addFirstNasBtn');
+    if (addNas) addNas.onclick = () => openNasEditor(null);
+    const editNas = document.getElementById('editCurNasBtn');
+    if (editNas) editNas.onclick = () => openNasEditor(state.nasDevices.find(d => d.device_id === state.nasActiveId));
+    const nasSel = document.getElementById('nasDeviceSelect');
+    if (nasSel) nasSel.onchange = () => { state.nasActiveId = nasSel.value; state.nasOverview = null; loadNasSubTab(); };
+    const retryNas = document.getElementById('retryNasBtn');
+    if (retryNas) retryNas.onclick = () => loadNasSubTab();
+    el.querySelectorAll('[data-nas-tab]').forEach(b => b.onclick = () => { state.nasSubTab = b.dataset.nasTab; loadNasSubTab(); });
+    el.querySelectorAll('[data-docker-act]').forEach(b => {
+      b.onclick = async () => {
+        showToast(`正在${b.textContent}容器 ${b.dataset.dockerName}...`);
+        const res = await apiFetch('/v1/app/nas/docker/action', {
+          method: 'POST',
+          body: JSON.stringify({ device_id: state.nasActiveId, name: b.dataset.dockerName, action: b.dataset.dockerAct })
+        });
+        showToast(res.ok ? `容器 ${b.dataset.dockerName} 操作成功` : ('操作失败：' + (res.error || '')));
+        loadNasSubTab();
+      };
+    });
+    el.querySelectorAll('[data-docker-log]').forEach(b => {
+      b.onclick = async () => {
+        const name = b.dataset.dockerLog;
+        document.getElementById('logModalTitle').textContent = `Docker 容器日志 · ${name}`;
+        document.getElementById('logModalBody').textContent = '正在拉取 DSM Container Manager 日志...';
+        document.getElementById('logModalDlg').showModal();
+        try {
+          const res = await apiFetch(`/v1/app/nas/docker/logs?device_id=${encodeURIComponent(state.nasActiveId)}&name=${encodeURIComponent(name)}`);
+          const lines = (res.lines || []).map(l => `[${l.time || '-'}] [${(l.level||'info').toUpperCase()}] ${l.message}`);
+          document.getElementById('logModalBody').textContent = lines.length ? lines.join('\n') : (res.error || '该容器今日暂无日志输出');
+        } catch (e) {
+          document.getElementById('logModalBody').textContent = '拉取日志失败：' + e.message;
+        }
+      };
+    });
+    const nasUp = document.getElementById('nasFilesUpBtn');
+    if (nasUp) nasUp.onclick = () => {
+      const parts = state.nasFilesPath.split('/').filter(Boolean);
+      parts.pop();
+      state.nasFilesPath = parts.length ? ('/' + parts.join('/')) : '';
+      loadNasSubTab();
+    };
+    el.querySelectorAll('[data-nas-fidx]').forEach(r => {
+      r.onclick = () => {
+        const f = state.nasFiles[Number(r.dataset.nasFidx)];
+        if (!f) return;
+        if (f.is_dir) { state.nasFilesPath = f.path; loadNasSubTab(); return; }
+        const streamURL = `${location.origin}/v1/app/nas/files/stream?device_id=${encodeURIComponent(state.nasActiveId)}&path=${encodeURIComponent(f.path)}&k=${encodeURIComponent(APP_KEY)}`;
+        if (!emitHost({ type: 'open_stream_url', url: streamURL, name: f.name, size: f.size || 0 })) {
+          window.open(streamURL, '_blank');
+        }
+      };
+    });
+    el.querySelectorAll('[data-nas-person]').forEach(b => {
+      b.onclick = () => { state.nasActivePerson = b.dataset.nasPerson; state.nasPhotosOffset = 0; loadNasSubTab(false); };
+    });
+    const phMore = document.getElementById('nasPhotosMoreBtn');
+    if (phMore) phMore.onclick = () => loadNasSubTab(true);
+    el.querySelectorAll('[data-qb-act]').forEach(b => {
+      b.onclick = async () => {
+        await apiFetch('/v1/app/nas/qb/action', { method: 'POST', body: JSON.stringify({ device_id: state.nasActiveId, action: b.dataset.qbAct, hashes: b.dataset.qbHash }) });
+        showToast('已发送 qBittorrent 指令');
+        setTimeout(() => loadNasSubTab(), 600);
+      };
+    });
+    const addQb = document.getElementById('addQbMagnetBtn');
+    if (addQb) addQb.onclick = async () => {
+      const u = prompt('粘贴磁力链接或 HTTP 种子地址：');
+      if (!u || !u.trim()) return;
+      const res = await apiFetch('/v1/app/nas/qb/action', { method: 'POST', body: JSON.stringify({ device_id: state.nasActiveId, action: 'add', urls: u.trim() }) });
+      showToast(res.ok ? '已添加至 qBittorrent' : ('添加失败：' + (res.error || '')));
+      loadNasSubTab();
+    };
+    el.querySelectorAll('[data-a2-act]').forEach(b => {
+      b.onclick = async () => {
+        await apiFetch('/v1/app/nas/aria2/action', { method: 'POST', body: JSON.stringify({ device_id: state.nasActiveId, action: b.dataset.a2Act, gid: b.dataset.a2Gid }) });
+        loadNasSubTab();
+      };
+    });
+    const addA2 = document.getElementById('addAria2Btn');
+    if (addA2) addA2.onclick = async () => {
+      const u = prompt('输入 Aria2 下载链接：');
+      if (!u || !u.trim()) return;
+      const res = await apiFetch('/v1/app/nas/aria2/action', { method: 'POST', body: JSON.stringify({ device_id: state.nasActiveId, action: 'add', uri: u.trim() }) });
+      showToast(res.ok ? '已推送至 Aria2' : ('推送失败：' + (res.error || '')));
+      loadNasSubTab();
+    };
+
+    // Cloud Admin interactions
+    el.querySelectorAll('[data-admin-tab]').forEach(b => b.onclick = () => { state.adminSubTab = b.dataset.adminTab; renderWorkspace(); });
+    const relSt = document.getElementById('reloadStoragesBtn');
+    if (relSt) relSt.onclick = async () => {
+      const res = await apiFetch('/v1/app/admin/storage/action', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, action: 'reload_all' }) });
+      showToast(res.ok ? '已重载所有网盘挂载' : ('失败：' + (res.error || '')));
+      loadCloudAdmin();
+    };
+    const openAdm = document.getElementById('openWebAdminBtn');
+    if (openAdm) openAdm.onclick = () => {
+      const u = (state.openlistURL || 'http://127.0.0.1:5244') + '/@manage';
+      if (!emitHost({ type: 'open_external_url', url: u })) window.open(u, '_blank');
+    };
+    el.querySelectorAll('[data-st-act]').forEach(b => {
+      b.onclick = async () => {
+        if (b.dataset.stAct === 'delete' && !confirm('确定删除该存储挂载吗？')) return;
+        const res = await apiFetch('/v1/app/admin/storage/action', {
+          method: 'POST',
+          body: JSON.stringify({ site_id: SITE_ID, action: b.dataset.stAct, id: Number(b.dataset.stId) })
+        });
+        showToast(res.ok ? '挂载状态已更新' : ('失败：' + (res.error || '')));
+        loadCloudAdmin();
+      };
+    });
+    el.querySelectorAll('[data-st-quark]').forEach(b => {
+      b.onclick = async () => {
+        const stObj = state.adminStorages[Number(b.dataset.stQuark)];
+        const res = await apiFetch('/v1/app/admin/storage/action', {
+          method: 'POST',
+          body: JSON.stringify({ site_id: SITE_ID, action: 'fix_quark', storage: stObj })
+        });
+        showToast(res.ok ? '已切换夸克网盘为 native_proxy + web_proxy' : ('修复失败：' + (res.error || '')));
+        loadCloudAdmin();
+      };
+    });
+    el.querySelectorAll('[data-user-fix]').forEach(b => {
+      b.onclick = async () => {
+        const uObj = state.adminUsers[Number(b.dataset.userFix)];
+        const res = await apiFetch('/v1/app/admin/user/fix-webdav', {
+          method: 'POST',
+          body: JSON.stringify({ site_id: SITE_ID, user: uObj })
+        });
+        showToast(res.ok ? '已修复 WebDAV 完整管理权限' : ('修复失败：' + (res.error || '')));
+        loadCloudAdmin();
+      };
+    });
+
+    // Mount / Service / Native Bridge buttons
+    el.querySelectorAll('[data-host-act]').forEach(b => {
+      b.onclick = () => {
+        const ok = emitHost({ type: 'host_action', action: b.dataset.hostAct });
+        if (!ok) showToast('此功能需要对应操作系统的本地薄原生壳支持');
+      };
+    });
+
+    // Settings interactions
+    const setDark = document.getElementById('setDarkChk');
+    if (setDark) setDark.onchange = () => { state.theme = setDark.checked ? 'dark' : 'light'; applyTheme(); emitHost({ type: 'set_theme', theme: state.theme }); };
+    const setRed = document.getElementById('setReduceTransChk');
+    if (setRed) setRed.onchange = () => {
+      state.reducedTransparency = setRed.checked;
+      applyTheme();
+      apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ reduced_transparency: String(state.reducedTransparency) }) }).catch(()=>{});
+    };
+    const setTch = document.getElementById('setTouchLargeChk');
+    if (setTch) setTch.onchange = () => {
+      state.touchLarge = setTch.checked;
+      applyTheme();
+      apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ touch_large: String(state.touchLarge) }) }).catch(()=>{});
+    };
+    const setHid = document.getElementById('setHideSidecarChk');
+    if (setHid) setHid.onchange = () => {
+      state.hideSidecar = setHid.checked;
+      apiFetch('/v1/app/prefs', { method: 'POST', body: JSON.stringify({ hide_sidecar: String(state.hideSidecar) }) }).catch(()=>{});
+    };
+    const expCfg = document.getElementById('exportCfgBtn');
+    if (expCfg) expCfg.onclick = async () => {
+      if (emitHost({ type: 'host_action', action: 'export_config' })) return;
+      const data = await apiFetch('/v1/config/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `OpenListDrive-Glass-Config-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      showToast('已导出四端通用配置文件');
+    };
+    const impCfg = document.getElementById('importCfgBtn');
+    if (impCfg) impCfg.onclick = () => {
+      if (emitHost({ type: 'host_action', action: 'import_config' })) return;
+      document.getElementById('hiddenConfigImportInput').click();
+    };
+    const expDiag = document.getElementById('exportDiagBtn');
+    if (expDiag) expDiag.onclick = () => {
+      if (!emitHost({ type: 'host_action', action: 'export_diagnostics' })) {
+        const blob = new Blob([(state.engineLogs || []).join('\n')], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `OpenListDrive-Engine-Logs.txt`;
+        a.click();
+      }
+      showToast('正在导出诊断日志包...');
+    };
+    const togSync = document.getElementById('toggleGlassSyncBtn');
+    if (togSync) togSync.onclick = async () => {
+      const next = Object.assign({}, state.syncConfig, { enabled: !state.syncConfig.enabled });
+      await apiFetch('/v1/sync/config', { method: 'POST', body: JSON.stringify(next) });
+      await refreshAppState(true);
+      showToast(next.enabled ? '已开启 .glass/ 云端同步' : '已关闭云端同步');
+    };
+    const runSync = document.getElementById('runGlassSyncNowBtn');
+    if (runSync) runSync.onclick = async () => {
+      showToast('正在执行 .glass/ 增量同步...');
+      try {
+        await apiFetch('/v1/sync/run', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID }) });
+        showToast('云端 .glass/ 增量同步已完成');
+      } catch (e) { showToast('同步提示：' + e.message); }
+    };
+  }
+
+  // --- Global Bindings ---
+  document.querySelectorAll('[data-nav]').forEach(b => b.addEventListener('click', () => switchNav(b.dataset.nav)));
+  document.querySelectorAll('[data-close-dlg]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.closeDlg).close()));
+
+  document.getElementById('themeToggleBtn').onclick = () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme();
+    emitHost({ type: 'set_theme', theme: state.theme });
+  };
+  document.getElementById('refreshTopBtn').onclick = () => {
+    if (state.nav === 'files') loadFiles(state.currentPath, true);
+    else if (state.nav === 'nas') loadNasSubTab();
+    else if (state.nav === 'cloud') loadCloudAdmin();
+    else window.__glassAppRefresh();
+  };
+  document.getElementById('siteSelect').onchange = e => {
+    const val = e.target.value;
+    if (val === '__add__') {
+      emitHost({ type: 'add_site' });
+      renderTopChrome();
+      return;
+    }
+    SITE_ID = val;
+    emitHost({ type: 'select_site', site_id: val });
+    setTimeout(() => refreshAppState(true), 400);
+  };
+  document.getElementById('footerExplorerBtn').onclick = () => emitHost({ type: 'host_action', action: 'open_mount' });
+
+  const gSearch = document.getElementById('globalSearchInput');
+  gSearch.addEventListener('keydown', e => {
+    if (e.key === 'Enter') runGlobalSearch(gSearch.value);
+    if (e.key === 'Escape') { gSearch.value = ''; if (state.searchMode) loadFiles(state.currentPath, false); }
+  });
+
+  // Keyboard shortcuts (Ctrl+A / Escape / Ctrl+K)
+  window.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault(); gSearch.focus(); gSearch.select();
+    } else if (state.nav === 'files' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') {
+      e.preventDefault();
+      visibleFiles().forEach(i => state.selectedPaths.add(i.path));
+      renderWorkspace();
+    } else if (e.key === 'Escape' && state.selectedPaths.size > 0) {
+      state.selectedPaths.clear();
+      renderWorkspace();
+    }
+  });
+
+  // Folder Picker Dialog Actions
+  document.getElementById('pickerMkdirBtn').onclick = async () => {
+    const nm = prompt('在目标目录下新建文件夹：');
+    if (!nm || !nm.trim()) return;
+    const target = (state.pickerPath === '/' ? '' : state.pickerPath) + '/' + nm.trim();
+    const res = await apiFetch('/v1/app/fs/mkdir', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: target }) });
+    if (res.ok) await loadPickerDirs(state.pickerPath);
+    else showToast('创建失败：' + (res.error || ''));
+  };
+  document.getElementById('pickerConfirmBtn').onclick = async () => {
+    const names = Array.from(state.selectedPaths).map(p => p.split('/').pop());
+    const endpoint = state.pickerAction === 'move' ? '/v1/app/fs/move' : '/v1/app/fs/copy';
+    document.getElementById('folderPickerDlg').close();
+    showToast(`正在执行${state.pickerAction==='move'?'移动':'复制'} (${names.length} 项)...`);
+    try {
+      const res = await apiFetch(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ site_id: SITE_ID, src_dir: state.currentPath, dst_dir: state.pickerPath, names })
+      });
+      if (res.mode === 'cross_drive_stream') {
+        showToast(res.note || '已转入后台跨盘流式中转，可在传输中心查看进度');
+        refreshAppState(false);
+      } else if (res.ok) {
+        showToast(`${state.pickerAction==='move'?'移动':'复制'}完成`);
+        loadFiles(state.currentPath, true);
+      } else {
+        showToast('操作失败：' + (res.error || ''));
+      }
+    } catch (e) { showToast('操作失败：' + e.message); }
+  };
+
+  // NAS Device Save Form
+  document.getElementById('nasDeviceForm').onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = Object.fromEntries(fd.entries());
+    try {
+      const res = await apiFetch('/v1/app/nas/devices', { method: 'POST', body: JSON.stringify(payload) });
+      document.getElementById('nasDeviceDlg').close();
+      await loadNasDevices();
+      if (res.device_id) state.nasActiveId = res.device_id;
+      showToast('NAS 设备已保存，正在自动连接...');
+      loadNasSubTab();
+    } catch (err) { showToast('保存失败：' + err.message); }
+  };
+
+  // Mobile More Sheet
+  document.getElementById('mobileMoreBtn').onclick = () => {
+    const items = [
+      ['music', '音乐中心'], ['books', '图书中心'], ['transfers', '传输中心'],
+      ['cloud', '云盘站点与后台'], ['mount', '挂载 · 同步 · 服务'], ['settings', '全局设置']
+    ];
+    const grid = document.getElementById('mobileMoreGrid');
+    grid.innerHTML = items.map(([k, lbl]) =>
+      `<button type="button" class="btn btn-ghost" style="min-height:48px;" data-more-nav="${k}">${lbl}</button>`
+    ).join('');
+    grid.querySelectorAll('[data-more-nav]').forEach(b => b.onclick = () => {
+      document.getElementById('mobileMoreDlg').close();
+      switchNav(b.dataset.moreNav);
+    });
+    document.getElementById('mobileMoreDlg').showModal();
+  };
+
+  // Drag & Drop Upload + File Input Upload + Config Import
+  document.getElementById('hiddenUploadInput').onchange = e => {
+    uploadWebFiles(e.target.files);
+    e.target.value = '';
+  };
+  document.getElementById('hiddenConfigImportInput').onchange = async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const raw = JSON.parse(await f.text());
+      await apiFetch('/v1/config/import', { method: 'POST', body: JSON.stringify({ target_site_id: SITE_ID, engine_data: raw.engine_data || raw }) });
+      showToast('配置包导入成功，所有端同步数据已生效');
+      refreshAppState(true);
+    } catch (err) { showToast('导入失败：' + err.message); }
+  };
+
+  let dragCounter = 0;
+  window.addEventListener('dragenter', e => {
+    if (state.nav !== 'files') return;
+    e.preventDefault();
+    dragCounter++;
+    document.getElementById('dropOverlay').classList.remove('hidden');
+  });
+  window.addEventListener('dragover', e => { if (state.nav === 'files') e.preventDefault(); });
+  window.addEventListener('dragleave', () => {
+    dragCounter = Math.max(0, dragCounter - 1);
+    if (dragCounter === 0) document.getElementById('dropOverlay').classList.add('hidden');
+  });
+  window.addEventListener('drop', e => {
+    if (state.nav !== 'files') return;
+    e.preventDefault();
+    dragCounter = 0;
+    document.getElementById('dropOverlay').classList.add('hidden');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadWebFiles(e.dataTransfer.files);
+  });
+
+  // Periodic background telemetry refresh (transfers & service status)
+  setInterval(() => {
+    if (state.nav === 'transfers' || state.nav === 'mount') refreshAppState(true);
+    else refreshAppState(false);
+  }, 4500);
+
+  // Boot!
+  applyTheme();
+  refreshAppState(false).then(() => switchNav(state.nav));
+})();
+</script>
+</body>
+</html>

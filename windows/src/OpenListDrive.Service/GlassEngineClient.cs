@@ -674,6 +674,33 @@ public sealed class GlassEngineClient : IDisposable
         catch { }
     }
 
+    public async Task<bool> BootstrapAppAsync(object payload, CancellationToken ct = default)
+    {
+        if (!await EnsureStartedAsync(ct).ConfigureAwait(false)) return false;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/app/bootstrap", payload);
+            using var resp = await _longHttp.SendAsync(req, ct).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Shared.Warn("GlassEngine", $"BootstrapAppAsync failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public async Task PushAppHostStateAsync(object payload, CancellationToken ct = default)
+    {
+        if (!IsRunning) return;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/v1/app/host-state", payload);
+            using var _ = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
     public async Task<bool> ImportConfigBundleJsonAsync(string jsonBody, CancellationToken ct = default)
     {
         if (!await EnsureStartedAsync(ct)) return false;

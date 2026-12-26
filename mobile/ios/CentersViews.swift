@@ -889,7 +889,7 @@ private struct MobileBookWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-private struct MobileBookReaderStage: View {
+struct MobileBookReaderStage: View {
     let drive: Drive
     let book: Entry
     let onClose: () -> Void

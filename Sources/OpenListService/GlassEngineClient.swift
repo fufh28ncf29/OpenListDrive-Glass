@@ -150,6 +150,30 @@ public actor GlassEngineClient {
         return try? JSONDecoder().decode(LyricsResultDTO.self, from: data)
     }
 
+    public func bootstrapApp(_ body: Data) async -> Bool {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/app/bootstrap") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = body
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return true
+    }
+
+    public func pushAppHostState(_ body: Data) async {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/app/host-state") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 8
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = body
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
     public func exportConfigBundleData() async -> Data? {
         guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/config/export") else { return nil }
         var req = URLRequest(url: url)

@@ -412,6 +412,28 @@ internal object AndroidGlassEngineClient {
         }.getOrDefault(false)
     }
 
+    fun bootstrapApp(payloadJson: String): Boolean {
+        val p = port
+        if (p <= 0) return false
+        return runCatching {
+            val req = reqBuilder("/v1/app/bootstrap")
+                .post(payloadJson.toRequestBody(jsonType))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    fun pushAppHostState(payloadJson: String): Boolean {
+        val p = port
+        if (p <= 0) return false
+        return runCatching {
+            val req = reqBuilder("/v1/app/host-state")
+                .post(payloadJson.toRequestBody(jsonType))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     fun bootstrapBooks(payloadJson: String): Boolean {
         if (port <= 0) return false
         return runCatching {

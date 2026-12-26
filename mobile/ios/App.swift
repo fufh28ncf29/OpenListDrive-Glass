@@ -223,67 +223,39 @@ private struct RootShellView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedTab: AppTab = .files
     @State private var showAddRemote = false
+    @State private var showNativeSettings = false
     @State private var exportItem: ShareItem?
     @State private var incomingFileURL: URL?
     @State private var incomingUploadStatus: String?
     @State private var incomingToast: String?
 
     var body: some View {
-        GeometryReader { proxy in
-            let layout = DriveWindowLayout(width: proxy.size.width, height: proxy.size.height,
-                                           tablet: UIDevice.current.userInterfaceIdiom == .pad)
+        GeometryReader { _ in
             if let drive = session.activeDrive {
-                if layout.sidebar {
-                    // Adaptive Split View for iPad mini & unfolded iPhone Duo!
-                    NavigationSplitView {
-                        List(AppTab.allCases, selection: Binding<AppTab?>(
-                            get: { selectedTab },
-                            set: { if let v = $0 { selectedTab = v } }
-                        )) { tab in
-                            Label(tab.rawValue, systemImage: tab.icon).tag(tab)
-                        }
-                        .navigationTitle("OpenList Drive")
-                        .navigationSplitViewColumnWidth(min: 175, ideal: layout.tablet ? 216 : 184, max: 248)
-                        .safeAreaInset(edge: .bottom) {
-                            siteStatusPill(drive: drive)
-                                .padding(12)
-                        }
-                    } detail: {
-                        tabContent(for: selectedTab, drive: drive, hasBottomTabBar: false)
-                    }
-                } else {
-                    TabView(selection: $selectedTab) {
-                        tabContent(for: .files, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.files.rawValue, systemImage: AppTab.files.icon) }
-                            .tag(AppTab.files)
-
-                        tabContent(for: .photos, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.photos.rawValue, systemImage: AppTab.photos.icon) }
-                            .tag(AppTab.photos)
-
-                        tabContent(for: .cinema, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.cinema.rawValue, systemImage: AppTab.cinema.icon) }
-                            .tag(AppTab.cinema)
-
-                        tabContent(for: .music, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.music.rawValue, systemImage: AppTab.music.icon) }
-                            .tag(AppTab.music)
-
-                        tabContent(for: .books, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.books.rawValue, systemImage: AppTab.books.icon) }
-                            .tag(AppTab.books)
-
-                        tabContent(for: .devices, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.devices.rawValue, systemImage: AppTab.devices.icon) }
-                            .tag(AppTab.devices)
-
-                        tabContent(for: .settings, drive: drive, hasBottomTabBar: true)
-                            .tabItem { Label(AppTab.settings.rawValue, systemImage: AppTab.settings.icon) }
-                            .tag(AppTab.settings)
-                    }
-                }
+                IOSUnifiedShellView(
+                    session: session,
+                    drive: drive,
+                    onAddSite: { showAddRemote = true },
+                    onExportDiagnostics: {
+                        let ctx = "ActiveSite=\(session.activeSite.name) | isLocal=\(session.activeSite.isLocal)"
+                        exportItem = ShareItem(url: MobileDiagnostics.shared.buildExportableReportURL(extraContext: ctx))
+                    },
+                    onOpenNativeSettings: { showNativeSettings = true }
+                )
             } else {
                 startupView
+            }
+        }
+        .sheet(isPresented: $showNativeSettings) {
+            if let drive = session.activeDrive {
+                NavigationStack {
+                    SettingsView(session: session, drive: drive, albumRoot: $albumRoot)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("完成") { showNativeSettings = false }
+                            }
+                        }
+                }
             }
         }
         .sheet(isPresented: $showAddRemote) {

@@ -22,6 +22,8 @@ type EngineConfigData struct {
 	Playlists      []db.PlaylistRow      `json:"playlists"`
 	BookLibrary    json.RawMessage       `json:"book_library,omitempty"`
 	CinemaSettings *db.CinemaSettingsRow `json:"cinema_settings,omitempty"`
+	NasDevices     []db.NasDeviceRow     `json:"nas_devices,omitempty"`
+	AppPrefs       map[string]string     `json:"app_prefs,omitempty"`
 }
 
 type configImportRequest struct {
@@ -33,6 +35,8 @@ type configImportRequest struct {
 	Playlists      []db.PlaylistRow      `json:"playlists,omitempty"`
 	BookLibrary    json.RawMessage       `json:"book_library,omitempty"`
 	CinemaSettings *db.CinemaSettingsRow `json:"cinema_settings,omitempty"`
+	NasDevices     []db.NasDeviceRow     `json:"nas_devices,omitempty"`
+	AppPrefs       map[string]string     `json:"app_prefs,omitempty"`
 }
 
 func deterministicScopeID(siteID, kind, rootPath string) string {
@@ -94,9 +98,11 @@ func (s *Server) registerConfigBundle() {
 		if cs, err := s.Store.GetCinemaSettings(ctx); err == nil {
 			cinemaCfgPtr = &cs
 		}
+		nasDevices, _ := s.Store.ListNasDevices(ctx)
+		appPrefs, _ := s.Store.GetAppPrefs(ctx)
 
 		out := EngineConfigData{
-			SchemaVersion:  1,
+			SchemaVersion:  2,
 			ExportedAt:     time.Now().UTC().Format(time.RFC3339),
 			Scopes:         scopes,
 			Favorites:      favorites,
@@ -104,6 +110,8 @@ func (s *Server) registerConfigBundle() {
 			Playlists:      playlists,
 			BookLibrary:    bookLib,
 			CinemaSettings: cinemaCfgPtr,
+			NasDevices:     nasDevices,
+			AppPrefs:       appPrefs,
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	})
@@ -128,11 +136,22 @@ func (s *Server) registerConfigBundle() {
 		bookLib := req.BookLibrary
 
 		cinemaCfg := req.CinemaSettings
+		nasDevices := append([]db.NasDeviceRow{}, req.NasDevices...)
+		appPrefs := map[string]string{}
+		for k, v := range req.AppPrefs {
+			appPrefs[k] = v
+		}
 		if req.EngineData != nil {
 			scopes = append(scopes, req.EngineData.Scopes...)
 			favorites = append(favorites, req.EngineData.Favorites...)
 			skips = append(skips, req.EngineData.SkipConfigs...)
 			playlists = append(playlists, req.EngineData.Playlists...)
+			nasDevices = append(nasDevices, req.EngineData.NasDevices...)
+			for k, v := range req.EngineData.AppPrefs {
+				if _, exists := appPrefs[k]; !exists {
+					appPrefs[k] = v
+				}
+			}
 			if len(bookLib) == 0 && len(req.EngineData.BookLibrary) > 0 {
 				bookLib = req.EngineData.BookLibrary
 			}
@@ -142,6 +161,18 @@ func (s *Server) registerConfigBundle() {
 		}
 		if cinemaCfg != nil && (strings.TrimSpace(cinemaCfg.TmdbAPIKey) != "" || strings.TrimSpace(cinemaCfg.TmdbAPIBase) != "") {
 			_ = s.Store.SaveCinemaSettings(ctx, *cinemaCfg)
+		}
+		importedNas := 0
+		for _, nd := range nasDevices {
+			if strings.TrimSpace(nd.DeviceID) == "" && strings.TrimSpace(nd.Name) == "" {
+				continue
+			}
+			if err := s.Store.UpsertNasDevice(ctx, nd); err == nil {
+				importedNas++
+			}
+		}
+		if len(appPrefs) > 0 {
+			_ = s.Store.SetAppPrefsBulk(ctx, appPrefs)
 		}
 
 		importedScopes := 0
@@ -241,6 +272,8 @@ func (s *Server) registerConfigBundle() {
 			"imported_skip_configs": importedSkips,
 			"imported_playlists":    importedPlaylists,
 			"imported_book_library": importedBookLib,
+			"imported_nas_devices":  importedNas,
+			"imported_app_prefs":    len(appPrefs),
 		})
 	})
 }

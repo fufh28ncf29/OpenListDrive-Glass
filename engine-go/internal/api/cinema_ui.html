@@ -670,6 +670,9 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   function emitHost(payload) {
     try {
       const msg = Object.assign({ site_id: SITE_ID }, payload);
+      if (window.parent && window.parent !== window && typeof window.parent.__glassHubBridge === 'function') {
+        return window.parent.__glassHubBridge('cinema', msg);
+      }
       if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage(msg);
         return true;

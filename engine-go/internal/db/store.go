@@ -25,7 +25,7 @@ type Store struct {
 	path string
 }
 
-const CurrentSchemaVersion = 5
+const CurrentSchemaVersion = 6
 
 type IndexedFile struct {
 	SiteID     string  `json:"site_id"`
@@ -552,6 +552,37 @@ func (s *Store) RunMigrations() error {
 						default_writeback INTEGER NOT NULL DEFAULT 1,
 						updated_at REAL NOT NULL
 					);
+				`)
+				return err
+			},
+		},
+		{
+			version: 6,
+			desc:    "Add unified app_preferences and nas_devices tables for 4-platform shared Liquid Glass shell",
+			apply: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS nas_devices (
+						device_id TEXT PRIMARY KEY,
+						name TEXT NOT NULL,
+						linked_site_id TEXT NOT NULL DEFAULT '',
+						dsm_lan_url TEXT NOT NULL DEFAULT '',
+						dsm_tailscale_url TEXT NOT NULL DEFAULT '',
+						dsm_quickconnect_id TEXT NOT NULL DEFAULT '',
+						dsm_username TEXT NOT NULL DEFAULT '',
+						dsm_password TEXT NOT NULL DEFAULT '',
+						qb_lan_url TEXT NOT NULL DEFAULT '',
+						qb_tailscale_url TEXT NOT NULL DEFAULT '',
+						qb_username TEXT NOT NULL DEFAULT '',
+						qb_password TEXT NOT NULL DEFAULT '',
+						aria2_url TEXT NOT NULL DEFAULT '',
+						aria2_secret TEXT NOT NULL DEFAULT '',
+						updated_at REAL NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS app_preferences (
+						pref_key TEXT PRIMARY KEY,
+						pref_value TEXT NOT NULL,
+						updated_at REAL NOT NULL
+					) WITHOUT ROWID;
 				`)
 				return err
 			},

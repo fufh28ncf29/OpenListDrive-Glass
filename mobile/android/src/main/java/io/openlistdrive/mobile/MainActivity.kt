@@ -295,7 +295,7 @@ private fun HomeScaffold(
     val prefs = remember { ctx.getSharedPreferences("drive", 0) }
     val scope = rememberCoroutineScope()
 
-    var albumRoot by remember { mutableStateOf(prefs.getString("source", "").orEmpty()) }
+    val albumRoot = remember { prefs.getString("source", "").orEmpty() }
     var thumbBudgetMB by remember { mutableIntStateOf(prefs.getInt("thumbBudgetMB", 256)) }
     var allowFullThumb by remember { mutableStateOf(prefs.getBoolean("fill", true)) }
     var showAdmin by remember { mutableStateOf(false) }
@@ -381,10 +381,6 @@ private fun HomeScaffold(
                     onAddSite = onAddSite,
                     onImportSites = onImportSites,
                     onRemoveSite = onRemoveSite,
-                    onUpdateAlbumRoot = { dir ->
-                        albumRoot = dir
-                        prefs.edit().putString("source", dir).apply()
-                    },
                     onOpenAdmin = { showAdmin = true },
                     onChangeBudget = { thumbBudgetMB = it; prefs.edit().putInt("thumbBudgetMB", it).apply() },
                     onToggleFull = { allowFullThumb = it; prefs.edit().putBoolean("fill", it).apply() }
@@ -680,7 +676,6 @@ private fun SettingsScreen(
     onAddSite: () -> Unit,
     onImportSites: (List<SiteConfig>) -> Unit,
     onRemoveSite: (String) -> Unit,
-    onUpdateAlbumRoot: (String) -> Unit,
     onOpenAdmin: () -> Unit,
     onChangeBudget: (Int) -> Unit,
     onToggleFull: (Boolean) -> Unit
@@ -704,7 +699,6 @@ private fun SettingsScreen(
                         ?: error("无法读取配置文件")
                     val root = org.json.JSONObject(raw)
                     var siteCount = 0
-                    var scopeCount = 0
 
                     // 1. Remote sites
                     val incomingSites = mutableListOf<SiteConfig>()
@@ -730,98 +724,18 @@ private fun SettingsScreen(
                         }
                     }
 
-                    // 2. Scopes (Cinema / Music / Books)
-                    val allScopeObjs = mutableListOf<org.json.JSONObject>()
-                    root.optJSONArray("scopes")?.let { arr ->
-                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { allScopeObjs.add(it) }
-                    }
-                    root.optJSONObject("engine_data")?.optJSONArray("scopes")?.let { arr ->
-                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { allScopeObjs.add(it) }
-                    }
-                    fun mergeScopesInto(prefName: String, allowedKinds: Set<String>): Int {
-                        val sp = ctx.getSharedPreferences(prefName, android.content.Context.MODE_PRIVATE)
-                        val key = "scopes_${drive.siteId}"
-                        val existingArr = runCatching { org.json.JSONArray(sp.getString(key, "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
-                        val seen = mutableSetOf<String>()
-                        val merged = org.json.JSONArray()
-                        for (i in 0 until existingArr.length()) {
-                            val o = existingArr.optJSONObject(i) ?: continue
-                            val p = o.optString("rootPath").trim()
-                            val k = o.optString("kind").trim()
-                            if (p.isNotEmpty() && k.isNotEmpty() && seen.add("$k|$p")) merged.put(o)
-                        }
-                        var added = 0
-                        allScopeObjs.forEach { o ->
-                            val k = o.optString("kind").trim()
-                            var p = o.optString("root_path").ifBlank { o.optString("rootPath") }.trim()
-                            if (p.isNotEmpty() && !p.startsWith("/")) p = "/$p"
-                            if (p.length > 1) p = p.trimEnd('/')
-                            if (k in allowedKinds && p.isNotEmpty() && seen.add("$k|$p")) {
-                                merged.put(org.json.JSONObject().put("rootPath", p).put("kind", k))
-                                added++
-                            }
-                        }
-                        if (added > 0) sp.edit().putString(key, merged.toString()).apply()
-                        return added
-                    }
-                    scopeCount += mergeScopesInto("android_cinema_v2", setOf("movie", "tv", "anime", "video_personal"))
-                    scopeCount += mergeScopesInto("android_music_v2", setOf("music"))
-                    scopeCount += mergeScopesInto("android_books_v1", setOf("books"))
-
-                    // 3. Scraper TMDB Key
-                    root.optJSONObject("scraper")?.let { sc ->
-                        val key = sc.optString("tmdb_api_key").trim()
-                        if (key.isNotEmpty()) {
-                            ctx.getSharedPreferences("android_cinema_v2", android.content.Context.MODE_PRIVATE)
-                                .edit().putString("tmdbKey", key).apply()
-                        }
-                    }
-
-                    // 4. Photos album root
-                    var newAlbumRoot = ""
-                    root.optJSONObject("photos")?.let { ph ->
-                        newAlbumRoot = ph.optString("album_root").trim()
-                        if (newAlbumRoot.isEmpty()) {
-                            val srcs = ph.optJSONArray("sources")
-                            if (srcs != null && srcs.length() > 0) {
-                                newAlbumRoot = srcs.optJSONObject(0)?.optString("remote_path").orEmpty().trim()
-                            }
-                        }
-                    }
+                    val scopeCount = AndroidGlassEngineClient.importLibraryBundle(drive.siteId, root)
 
                     // 5. Music LRCLIB toggle
                     val lrclibOpt = root.optJSONObject("music")?.let { m ->
                         if (m.has("lrclib_enabled")) m.optBoolean("lrclib_enabled", true) else null
                     }
 
-                    // 6. Forward unified engine_data to local engine-go
-                    val engPort = AndroidGlassEngineClient.port
-                    val engToken = AndroidGlassEngineClient.token
-                    if (engPort > 0) {
-                        runCatching {
-                            val reqBody = org.json.JSONObject().put("target_site_id", drive.siteId)
-                            root.optJSONObject("engine_data")?.let { reqBody.put("engine_data", it) }
-                            root.optJSONArray("scopes")?.let { reqBody.put("scopes", it) }
-                            val conn = (java.net.URL("http://127.0.0.1:$engPort/v1/config/import").openConnection() as java.net.HttpURLConnection).apply {
-                                requestMethod = "POST"
-                                connectTimeout = 4000
-                                readTimeout = 6000
-                                doOutput = true
-                                setRequestProperty("Content-Type", "application/json")
-                                if (engToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $engToken")
-                            }
-                            conn.outputStream.use { it.write(reqBody.toString().toByteArray(Charsets.UTF_8)) }
-                            conn.responseCode
-                            conn.disconnect()
-                        }
-                    }
-
                     withContext(Dispatchers.Main) {
                         if (incomingSites.isNotEmpty()) onImportSites(incomingSites)
-                        if (newAlbumRoot.isNotEmpty()) onUpdateAlbumRoot(newAlbumRoot)
                         if (lrclibOpt != null) audioController.lrclibEnabled = lrclibOpt
                     }
-                    "导入完成：远程站点 $siteCount 个、中心目录 $scopeCount 个（已同步刮削、相册、歌词与统一引擎数据）"
+                    "已导入 $siteCount 个远程站点，统一引擎已处理 $scopeCount 个目录"
                 }.getOrElse { "导入失败：${it.message}" }
             }
             toast = resultMsg
@@ -874,7 +788,7 @@ private fun SettingsScreen(
             ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("时光相册与缓存", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("相册目录：${albumRoot.ifEmpty { "未设置" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("旧版相册目录：${albumRoot.ifEmpty { "未设置" }}", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("允许无缩略图时补载小图 (≤12MB)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         Switch(checked = allowFullThumb, onCheckedChange = onToggleFull)
@@ -912,7 +826,7 @@ private fun SettingsScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("跨端配置导出与导入（四端通用）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "导出一份标准 JSON 配置文件（包含远程站点与凭据、三大中心目录、TMDB 刮削密钥、时光相册目录、歌词开关及统一引擎收藏/跳过片头片尾/歌单/在线书源），任意一端导出后均可直接导入其余三端。",
+                        "导出当前站点的媒体目录、收藏和歌单，以及全局设置和远程站点凭据。请妥善保管此文件。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -923,12 +837,7 @@ private fun SettingsScreen(
                                     toast = "正在生成四端通用配置文件…"
                                     val exportedFile = withContext(Dispatchers.IO) {
                                         runCatching {
-                                            val root = org.json.JSONObject()
-                                                .put("schema_version", 1)
-                                                .put("format", "openlistdrive_glass_config")
-                                                .put("exported_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-                                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                                }.format(java.util.Date()))
+                                            val root = AndroidGlassEngineClient.exportLibraryBundle(drive.siteId)
                                                 .put("source_platform", "android")
 
                                             val sitesArr = org.json.JSONArray()
@@ -948,66 +857,8 @@ private fun SettingsScreen(
                                             }
                                             root.put("sites", sitesArr)
 
-                                            val scopesArr = org.json.JSONArray()
-                                            listOf("android_cinema_v2", "android_music_v2", "android_books_v1").forEach { prefName ->
-                                                val sp = ctx.getSharedPreferences(prefName, android.content.Context.MODE_PRIVATE)
-                                                val arr = runCatching { org.json.JSONArray(sp.getString("scopes_${drive.siteId}", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
-                                                for (i in 0 until arr.length()) {
-                                                    val o = arr.optJSONObject(i) ?: continue
-                                                    val rp = o.optString("rootPath").trim()
-                                                    val k = o.optString("kind").trim()
-                                                    if (rp.isNotEmpty() && k.isNotEmpty()) {
-                                                        scopesArr.put(
-                                                            org.json.JSONObject()
-                                                                .put("site_id", drive.siteId)
-                                                                .put("root_path", rp)
-                                                                .put("kind", k)
-                                                                .put("writeback_nfo", k in setOf("movie", "tv", "anime"))
-                                                                .put("label", rp.substringAfterLast('/').ifEmpty { "/" })
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            root.put("scopes", scopesArr)
-
-                                            val tmdbKey = ctx.getSharedPreferences("android_cinema_v2", android.content.Context.MODE_PRIVATE)
-                                                .getString("tmdbKey", "").orEmpty()
-                                            root.put("scraper", org.json.JSONObject()
-                                                .put("tmdb_api_key", tmdbKey)
-                                                .put("tmdb_api_base", "https://api.themoviedb.org/3")
-                                                .put("bangumi_api_base", "https://api.bgm.tv")
-                                                .put("default_writeback", true))
-
-                                            val photoSrcs = org.json.JSONArray()
-                                            if (albumRoot.isNotBlank()) {
-                                                photoSrcs.put(org.json.JSONObject()
-                                                    .put("remote_path", albumRoot)
-                                                    .put("title", albumRoot.substringAfterLast('/').ifEmpty { "时光相册" }))
-                                            }
-                                            root.put("photos", org.json.JSONObject()
-                                                .put("album_root", albumRoot)
-                                                .put("sources", photoSrcs))
-
                                             root.put("music", org.json.JSONObject()
                                                 .put("lrclib_enabled", audioController.lrclibEnabled))
-
-                                            val engPort = AndroidGlassEngineClient.port
-                                            val engToken = AndroidGlassEngineClient.token
-                                            if (engPort > 0) {
-                                                runCatching {
-                                                    val conn = (java.net.URL("http://127.0.0.1:$engPort/v1/config/export").openConnection() as java.net.HttpURLConnection).apply {
-                                                        requestMethod = "GET"
-                                                        connectTimeout = 4000
-                                                        readTimeout = 6000
-                                                        if (engToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $engToken")
-                                                    }
-                                                    if (conn.responseCode in 200..299) {
-                                                        val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                                                        root.put("engine_data", org.json.JSONObject(txt))
-                                                    }
-                                                    conn.disconnect()
-                                                }
-                                            }
 
                                             val outFile = java.io.File(ctx.cacheDir, "OpenListDrive-Glass-Config.json")
                                             outFile.writeText(root.toString(2), Charsets.UTF_8)

@@ -17,6 +17,10 @@ import Foundation
         precondition(key.count == 64 && key == key.lowercased(), "Invalid derived glass-app key")
 
         // 3. Verify MobileGlassEngineClient default disconnected state & live port binding
+        let body = MobileGlassEngineClient.libraryImportPayload(
+            ["sites": ["native-only"], "engine_data": ["scopes": [String]()]], site: "target")
+        precondition(body["sites"] == nil && body["engine_data"] != nil)
+        precondition((body["target_site_id"] as? String) == "target")
         let client = MobileGlassEngineClient.shared
         precondition(!client.isConnected)
         client.port = 18422

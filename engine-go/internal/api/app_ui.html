@@ -841,7 +841,7 @@
   const mirrors = ['scope_deleted', 'scraper_saved'];
   const messagesByPlatform = {
     windows: [...desktop, ...mirrors, 'set_theme'], macos: [...desktop, ...mirrors],
-    ios: mirrors, android: ['open_sources']
+    ios: [], android: ['open_sources']
   };
   const commonActions = ['export_config', 'import_config', 'export_diagnostics', 'restart_service', 'open_native_settings'];
   const desktopActions = ['open_mount', 'mount_disk', 'unmount_disk', 'open_native_mount', 'manage_sync', 'rebuild_index'];
@@ -2389,7 +2389,7 @@
     const expCfg = document.getElementById('exportCfgBtn');
     if (expCfg) expCfg.onclick = async () => {
       if (emitHost({ type: 'host_action', action: 'export_config' })) return;
-      const data = await apiFetch('/v1/config/export');
+      const data = await apiFetch('/v1/config/export?format=bundle&site_id=' + encodeURIComponent(SITE_ID));
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -2557,8 +2557,8 @@
     if (!f) return;
     try {
       const raw = JSON.parse(await f.text());
-      await apiFetch('/v1/config/import', { method: 'POST', body: JSON.stringify({ target_site_id: SITE_ID, engine_data: raw.engine_data || raw }) });
-      showToast('配置包导入成功，所有端同步数据已生效');
+      await apiFetch('/v1/config/import', { method: 'POST', body: JSON.stringify({ target_site_id: SITE_ID, engine_data: raw.engine_data || (raw.schema_version === 2 ? raw : undefined), scopes: raw.scopes, scraper: raw.scraper, photos: raw.photos }) });
+      showToast('已导入当前站点的引擎配置');
       refreshAppState(true);
     } catch (err) { showToast('导入失败：' + err.message); }
   };

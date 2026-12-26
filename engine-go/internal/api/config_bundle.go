@@ -141,6 +141,29 @@ func (s *Server) registerConfigBundle() {
 			NasDevices:     nasDevices,
 			AppPrefs:       appPrefs,
 		}
+		if r.URL.Query().Get("format") == "bundle" {
+			// Compatibility fields are derived from exactly the same snapshot.
+			sources := []map[string]string{}
+			album := ""
+			for _, sc := range scopes {
+				if sc.Kind == "photos" {
+					if album == "" {
+						album = sc.RootPath
+					}
+					sources = append(sources, map[string]string{"remote_path": sc.RootPath, "title": sc.Label})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"schema_version": 1,
+				"format":         "openlistdrive_glass_config",
+				"exported_at":    out.ExportedAt,
+				"engine_data":    out,
+				"scopes":         scopes,
+				"scraper":        cinemaCfgPtr,
+				"photos":         map[string]any{"album_root": album, "sources": sources},
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(out)
 	})
 

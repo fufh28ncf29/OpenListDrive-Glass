@@ -412,6 +412,30 @@ internal object AndroidGlassEngineClient {
         }.getOrDefault(false)
     }
 
+    fun exportLibraryBundle(site: String): JSONObject {
+        val req = reqBuilder("/v1/config/export?format=bundle&site_id=" + enc(site)).build()
+        return http.newCall(req).execute().use { response ->
+            check(response.isSuccessful) { "读取媒体库失败" }
+            JSONObject(response.body!!.string()).also { it.getJSONObject("engine_data").getJSONArray("scopes") }
+        }
+    }
+
+    fun importLibraryBundle(site: String, root: JSONObject): Int {
+        val body = JSONObject().put("target_site_id", site)
+        // Keep remote site credentials and native preferences in the shell.
+        for (key in listOf("engine_data", "scopes", "scraper", "photos")) {
+            if (root.has(key)) body.put(key, root.get(key))
+        }
+        if (!body.has("engine_data") && root.optInt("schema_version") == 2) body.put("engine_data", root)
+        val req = reqBuilder("/v1/config/import").post(body.toString().toRequestBody(jsonType)).build()
+        return http.newCall(req).execute().use { response ->
+            check(response.isSuccessful) { "媒体库导入未完成" }
+            val result = JSONObject(response.body!!.string())
+            check(result.getBoolean("ok")) { "媒体库导入未完成" }
+            result.getInt("imported_scopes")
+        }
+    }
+
     fun bootstrapApp(payloadJson: String): Boolean {
         val p = port
         if (p <= 0) return false

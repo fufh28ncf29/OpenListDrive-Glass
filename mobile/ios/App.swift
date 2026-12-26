@@ -492,7 +492,7 @@ private struct SettingsView: View {
 
                 // Section 2: Cloud Photos Preferences
                 Section("时光相册配置") {
-                    LabeledContent("当前相册目录", value: albumRoot.isEmpty ? "未设置" : albumRoot)
+                    LabeledContent("旧版相册目录", value: albumRoot.isEmpty ? "未设置" : albumRoot)
                     Picker("缩略图磁盘上限 (LRU)", selection: $thumbBudgetMB) {
                         Text("128 MB").tag(128)
                         Text("256 MB（推荐）").tag(256)
@@ -536,7 +536,7 @@ private struct SettingsView: View {
 
                 // Section 4: Universal Cross-Platform Config Export & Import
                 Section("跨端配置导出与导入（四端通用）") {
-                    Text("导出一份标准 JSON 配置文件（包含远程站点与凭据、三大中心目录、TMDB 刮削设置、时光相册目录、歌词开关及统一引擎收藏/跳过片头片尾/歌单/在线书源），任意一端导出后均可直接导入其余三端。")
+                    Text("导出当前站点的媒体目录、收藏和歌单，以及全局设置和远程站点凭据。请妥善保管此文件。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -633,59 +633,14 @@ private struct SettingsView: View {
             ]
         }
 
-        let store = MobileCentersStore.shared
-        let scopesList: [[String: Any]] = store.scopes.map { sc in
-            [
-                "scope_id": sc.id,
-                "site_id": session.activeSiteID,
-                "root_path": sc.rootPath,
-                "kind": sc.kind,
-                "writeback_nfo": sc.writebackNfo,
-                "label": (sc.rootPath as NSString).lastPathComponent
-            ]
+        guard var payload = await MobileGlassEngineClient.shared.exportLibraryBundle(site: drive.siteID),
+              let scopesList = payload["scopes"] as? [[String: Any]] else {
+            statusBanner = "无法读取当前站点的媒体库，未生成配置文件"
+            return
         }
-
-        var photoSrcs: [[String: Any]] = []
-        if !albumRoot.isEmpty {
-            photoSrcs.append([
-                "remote_path": albumRoot,
-                "title": (albumRoot as NSString).lastPathComponent
-            ])
-        }
-
-        var payload: [String: Any] = [
-            "schema_version": 1,
-            "format": "openlistdrive_glass_config",
-            "exported_at": ISO8601DateFormatter().string(from: Date()),
-            "source_platform": "ios",
-            "sites": sitesList,
-            "scopes": scopesList,
-            "scraper": [
-                "tmdb_api_key": store.tmdbApiKey,
-                "tmdb_api_base": store.tmdbApiBase,
-                "bangumi_api_base": "https://api.bgm.tv",
-                "default_writeback": store.defaultWriteback
-            ],
-            "photos": [
-                "album_root": albumRoot,
-                "sources": photoSrcs
-            ],
-            "music": [
-                "lrclib_enabled": MobileAudioPlayerController.shared.lrclibAutoFetchEnabled
-            ]
-        ]
-
-        let engPort = MobileGlassEngineClient.shared.port
-        let engToken = MobileGlassEngineClient.shared.token
-        if engPort > 0, let url = URL(string: "http://127.0.0.1:\(engPort)/v1/config/export") {
-            var req = URLRequest(url: url)
-            if !engToken.isEmpty { req.setValue("Bearer \(engToken)", forHTTPHeaderField: "Authorization") }
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let engObj = try? JSONSerialization.jsonObject(with: data) {
-                payload["engine_data"] = engObj
-            }
-        }
+        payload["source_platform"] = "ios"
+        payload["sites"] = sitesList
+        payload["music"] = ["lrclib_enabled": MobileAudioPlayerController.shared.lrclibAutoFetchEnabled]
 
         guard let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
             statusBanner = "导出配置文件失败"
@@ -712,7 +667,10 @@ private struct SettingsView: View {
         }
 
         var importedSites = 0
-        var importedScopes = 0
+        guard let importedScopes = await MobileGlassEngineClient.shared.importLibraryBundle(root, site: drive.siteID) else {
+            statusBanner = "媒体库导入未完成，请检查本机引擎后重试"
+            return
+        }
 
         if let sitesArr = root["sites"] as? [[String: Any]] {
             var incoming: [SiteConfig] = []
@@ -734,65 +692,11 @@ private struct SettingsView: View {
             if !incoming.isEmpty { session.importSites(incoming) }
         }
 
-        let store = MobileCentersStore.shared
-        var incomingScopes = (root["scopes"] as? [[String: Any]]) ?? []
-        if let eng = root["engine_data"] as? [String: Any],
-           let engScopes = eng["scopes"] as? [[String: Any]] {
-            incomingScopes.append(contentsOf: engScopes)
-        }
-        var seen = Set(store.scopes.map { "\($0.kind)|\($0.rootPath)" })
-        for o in incomingScopes {
-            var rp = (o["root_path"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let kind = (o["kind"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if rp.isEmpty || kind.isEmpty { continue }
-            if !rp.hasPrefix("/") { rp = "/" + rp }
-            if rp.count > 1 && rp.hasSuffix("/") { rp.removeLast() }
-            guard seen.insert("\(kind)|\(rp)").inserted else { continue }
-            let wb = o["writeback_nfo"] as? Bool ?? ["movie", "tv", "anime"].contains(kind)
-            store.scopes.append(MobileCenterScope(rootPath: rp, kind: kind, writebackNfo: wb))
-            importedScopes += 1
-        }
-        if let scObj = root["scraper"] as? [String: Any] {
-            let key = (scObj["tmdb_api_key"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !key.isEmpty { store.tmdbApiKey = key }
-            if let base = scObj["tmdb_api_base"] as? String, !base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                store.tmdbApiBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if let wb = scObj["default_writeback"] as? Bool {
-                store.defaultWriteback = wb
-            }
-        }
-        store.save()
-
-        if let phObj = root["photos"] as? [String: Any] {
-            var newRoot = (phObj["album_root"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if newRoot.isEmpty, let srcs = phObj["sources"] as? [[String: Any]], let first = srcs.first?["remote_path"] as? String {
-                newRoot = first.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if !newRoot.isEmpty { albumRoot = newRoot }
-        }
-
         if let mObj = root["music"] as? [String: Any], let lr = mObj["lrclib_enabled"] as? Bool {
             MobileAudioPlayerController.shared.lrclibAutoFetchEnabled = lr
         }
 
-        let engPort = MobileGlassEngineClient.shared.port
-        let engToken = MobileGlassEngineClient.shared.token
-        if engPort > 0, let apiURL = URL(string: "http://127.0.0.1:\(engPort)/v1/config/import") {
-            var reqBody: [String: Any] = ["target_site_id": session.activeSiteID]
-            if let engData = root["engine_data"] { reqBody["engine_data"] = engData }
-            if let scopesRaw = root["scopes"] { reqBody["scopes"] = scopesRaw }
-            if let body = try? JSONSerialization.data(withJSONObject: reqBody) {
-                var req = URLRequest(url: apiURL)
-                req.httpMethod = "POST"
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                if !engToken.isEmpty { req.setValue("Bearer \(engToken)", forHTTPHeaderField: "Authorization") }
-                req.httpBody = body
-                _ = try? await URLSession.shared.data(for: req)
-            }
-        }
-
-        statusBanner = "导入完成：远程站点 \(importedSites) 个、中心目录 \(importedScopes) 个（已同步刮削、相册、歌词与统一引擎数据）"
+        statusBanner = "已导入 \(importedSites) 个远程站点，统一引擎已处理 \(importedScopes) 个目录"
     }
 
     private func refreshStorage() async {

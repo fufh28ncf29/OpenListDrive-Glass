@@ -69,6 +69,18 @@ class UnifiedShellContractTest {
             assertEquals(1, lrc!!.first.size)
             assertEquals("Come Alive", lrc.first[0].text)
             assertEquals("覆灭重生", lrc.first[0].translation)
+
+            server.enqueue(MockResponse().setBody("""{"engine_data":{"scopes":[]}}"""))
+            val bundle = AndroidGlassEngineClient.exportLibraryBundle("a+b")
+            assertEquals("a+b", request().requestUrl?.queryParameter("site_id"))
+            server.enqueue(MockResponse().setBody("""{"ok":true,"imported_scopes":0}"""))
+            bundle.put("sites", org.json.JSONArray().put("native-only"))
+            assertEquals(0, AndroidGlassEngineClient.importLibraryBundle("dest", bundle))
+            val payload = org.json.JSONObject(request().body.readUtf8())
+            assertEquals("dest", payload.getString("target_site_id"))
+            assertFalse(payload.has("sites"))
+            server.enqueue(MockResponse().setResponseCode(500))
+            assertTrue(runCatching { AndroidGlassEngineClient.importLibraryBundle("dest", bundle) }.isFailure)
         } finally {
             AndroidGlassEngineClient.port = previousPort
             AndroidGlassEngineClient.token = previousToken

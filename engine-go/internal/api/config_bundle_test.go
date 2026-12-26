@@ -85,6 +85,21 @@ func TestCrossPlatformConfigBundleRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected exported counts: %+v", exported)
 	}
 
+	reqExport.URL.RawQuery = "format=bundle"
+	bundleResponse, err := http.DefaultClient.Do(reqExport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bundleResponse.Body.Close()
+	var bundle configImportRequest
+	if err := json.NewDecoder(bundleResponse.Body).Decode(&bundle); err != nil {
+		t.Fatal(err)
+	}
+	if bundle.EngineData == nil || len(bundle.Scopes) != 1 || len(bundle.EngineData.Scopes) != 1 ||
+		bundle.Scopes[0].ScopeID != bundle.EngineData.Scopes[0].ScopeID {
+		t.Fatal("compatibility fields and engine snapshot diverged")
+	}
+
 	// 2. Import into a fresh target engine (e.g., Windows / Android / iOS) mapped to a new site ID
 	dstStore, err := db.Open(filepath.Join(t.TempDir(), "dst.db"))
 	if err != nil {

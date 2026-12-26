@@ -4,7 +4,7 @@ import UIKit
 import WebKit
 import CryptoKit
 
-// Legacy preferences for migration and native configuration exchange only.
+// Read-only legacy preferences for migration into the engine.
 
 struct MobileCenterScope: Identifiable, Codable, Hashable {
     var id: String = UUID().uuidString
@@ -30,12 +30,6 @@ final class MobileCentersStore: ObservableObject {
         }
     }
 
-    func save() {
-        if let d = try? JSONEncoder().encode(scopes) { UserDefaults.standard.set(d, forKey: "mob.centers.scopes.v1") }
-        UserDefaults.standard.set(tmdbApiKey, forKey: "mob.centers.tmdb.key")
-        UserDefaults.standard.set(tmdbApiBase, forKey: "mob.centers.tmdb.base")
-        UserDefaults.standard.set(defaultWriteback, forKey: "mob.centers.wb")
-    }
 }
 
 // MARK: - 3. iOS / iPhone Duo / iPad mini 8 Books & Comics Center (Unified WKURLSchemeHandler + Local Disk Cache — ZERO private WebKit KVC!)

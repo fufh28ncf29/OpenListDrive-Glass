@@ -326,20 +326,6 @@ struct IOSUnifiedShellView: View {
                 onOpenNativeSettings()
             }
 
-        case "scope_deleted":
-            if let rp = payload["root_path"] as? String, !rp.isEmpty {
-                MobileCentersStore.shared.scopes.removeAll { $0.rootPath.caseInsensitiveCompare(rp) == .orderedSame }
-                MobileCentersStore.shared.save()
-            }
-
-        case "scraper_saved":
-            if let cfg = payload["config"] as? [String: Any] {
-                if let k = cfg["tmdb_api_key"] as? String { MobileCentersStore.shared.tmdbApiKey = k }
-                if let b = cfg["tmdb_api_base"] as? String, !b.isEmpty { MobileCentersStore.shared.tmdbApiBase = b }
-                if let wb = cfg["default_writeback"] as? Bool { MobileCentersStore.shared.defaultWriteback = wb }
-                MobileCentersStore.shared.save()
-            }
-
         default:
             break
         }

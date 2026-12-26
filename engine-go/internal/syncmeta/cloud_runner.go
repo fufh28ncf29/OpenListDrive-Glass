@@ -37,6 +37,7 @@ type CloudSyncSummary struct {
 // CloudRunner executes serverless push + pull cycles against OpenList `/api/fs/*` APIs
 // and optionally runs a background periodic ticker with offline retry resilience.
 type CloudRunner struct {
+	cycle sync.Mutex
 	Client *http.Client
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -58,9 +59,11 @@ func (r *CloudRunner) StartPeriodic(st *db.Store, req CloudSyncRequest, interval
 	if interval < 15*time.Second {
 		interval = 60 * time.Second
 	}
-	r.StopPeriodic()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.mu.Lock()
+	if r.cancel != nil {
+		r.cancel()
+	}
 	r.cancel = cancel
 	r.mu.Unlock()
 
@@ -68,15 +71,7 @@ func (r *CloudRunner) StartPeriodic(st *db.Store, req CloudSyncRequest, interval
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
-			sum, err := r.RunOnce(ctx, st, req)
-			r.mu.Lock()
-			if err != nil {
-				r.lastErr = err.Error()
-			} else {
-				r.last = &sum
-				r.lastErr = ""
-			}
-			r.mu.Unlock()
+			_, _ = r.RunOnce(ctx, st, req)
 
 			select {
 			case <-ctx.Done():
@@ -97,7 +92,28 @@ func (r *CloudRunner) StopPeriodic() {
 }
 
 func (r *CloudRunner) RunOnce(ctx context.Context, st *db.Store, req CloudSyncRequest) (CloudSyncSummary, error) {
+	// Both manual runs and the periodic worker own the same outbox cursor.
+	r.cycle.Lock()
+	defer r.cycle.Unlock()
+	if err := ctx.Err(); err != nil { return CloudSyncSummary{}, err }
+	result, err := r.run(ctx, st, req)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.lastErr = err.Error()
+	} else {
+		result.CompletedAtUnix = time.Now().Unix()
+		r.last = &result
+		r.lastErr = ""
+	}
+	return result, err
+}
+
+func (r *CloudRunner) run(ctx context.Context, st *db.Store, req CloudSyncRequest) (CloudSyncSummary, error) {
 	base := strings.TrimRight(strings.TrimSpace(req.OpenListBaseURL), "/")
+	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return CloudSyncSummary{}, fmt.Errorf("invalid OpenList sync endpoint")
+	}
 	if base == "" {
 		return CloudSyncSummary{}, fmt.Errorf("missing openlist_base_url")
 	}
@@ -132,7 +148,8 @@ func (r *CloudRunner) RunOnce(ctx context.Context, st *db.Store, req CloudSyncRe
 	}
 
 	// 3. PUSH local outbox deltas since last pushed seq
-	lastPushed, _ := st.GetPeerSeq(ctx, "__self_pushed__:"+cfg.DeviceID)
+	lastPushed, err := st.GetPeerSeq(ctx, "__self_pushed__:"+cfg.DeviceID)
+	if err != nil { return summary, err }
 	deltaBytes, endSeq, count, err := ExportDeltaJSONL(ctx, st, cfg, lastPushed, 1000)
 	if err != nil {
 		return summary, fmt.Errorf("export delta: %w", err)
@@ -142,10 +159,14 @@ func (r *CloudRunner) RunOnce(ctx context.Context, st *db.Store, req CloudSyncRe
 		if err := r.openlistPut(ctx, base, req.OpenListToken, cloudPath, deltaBytes); err != nil {
 			return summary, fmt.Errorf("upload delta %s: %w", cloudPath, err)
 		}
-		_ = st.SetPeerSeq(ctx, "__self_pushed__:"+cfg.DeviceID, endSeq)
 		summary.PushedCount = count
 		summary.PushedEndSeq = endSeq
 		summary.PushedCloudPath = cloudPath
+	}
+
+	// A full batch may contain only disabled entities. Do not get stuck on it.
+	if endSeq > lastPushed {
+		if err := st.SetPeerSeq(ctx, "__self_pushed__:"+cfg.DeviceID, endSeq); err != nil { return summary, err }
 	}
 
 	// 4. PULL peer device delta files (`/.glass/changes/<peer_device_id>/*.jsonl`)
@@ -158,10 +179,11 @@ func (r *CloudRunner) RunOnce(ctx context.Context, st *db.Store, req CloudSyncRe
 			continue
 		}
 		peerID := entry.Name
-		peerLastSeq, _ := st.GetPeerSeq(ctx, peerID)
+		peerLastSeq, err := st.GetPeerSeq(ctx, peerID)
+		if err != nil { return summary, err }
 		files, err := r.openlistList(ctx, base, req.OpenListToken, changesRoot+"/"+peerID)
 		if err != nil {
-			continue
+			return summary, fmt.Errorf("list peer changes: %w", err)
 		}
 		type seqFile struct {
 			seq  int64
@@ -187,11 +209,11 @@ func (r *CloudRunner) RunOnce(ctx context.Context, st *db.Store, req CloudSyncRe
 			remoteFile := changesRoot + "/" + peerID + "/" + pf.name
 			raw, err := r.openlistDownload(ctx, base, req.OpenListToken, remoteFile, pf.sign)
 			if err != nil {
-				break
+				return summary, fmt.Errorf("read peer change %s: %w", pf.name, err)
 			}
 			rep, err := ApplyPeerDeltaJSONL(ctx, st, cfg, peerID, raw)
 			if err != nil {
-				break
+				return summary, fmt.Errorf("read peer change %s: %w", pf.name, err)
 			}
 			aggReport.Applied += rep.Applied
 			aggReport.SkippedOlder += rep.SkippedOlder
@@ -206,10 +228,6 @@ func (r *CloudRunner) RunOnce(ctx context.Context, st *db.Store, req CloudSyncRe
 		}
 	}
 
-	r.mu.Lock()
-	r.last = &summary
-	r.lastErr = ""
-	r.mu.Unlock()
 	return summary, nil
 }
 
@@ -254,15 +272,27 @@ func (r *CloudRunner) openlistPut(ctx context.Context, base, token, remotePath s
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if err := json.Unmarshal(raw, &env); err == nil && env.Code != 0 && env.Code != 200 {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil { return err }
+	if err := json.Unmarshal(raw, &env); err != nil || env.Code != 200 {
 		return fmt.Errorf("put %s api code %d: %s", remotePath, env.Code, env.Message)
 	}
 	return nil
 }
 
 func (r *CloudRunner) openlistList(ctx context.Context, base, token, dirPath string) ([]openlistEntry, error) {
-	body, _ := json.Marshal(map[string]any{"path": db.NormalizePath(dirPath), "page": 1, "per_page": 500, "refresh": true})
+	var result []openlistEntry
+	for page := 1; ; page++ {
+		items, total, err := r.listPage(ctx, base, token, dirPath, page)
+		if err != nil { return nil, err }
+		result = append(result, items...)
+		if total <= len(result) { return result, nil }
+		if len(items) == 0 { return nil, fmt.Errorf("incomplete peer listing: %d/%d", len(result), total) }
+	}
+}
+
+func (r *CloudRunner) listPage(ctx context.Context, base, token, dirPath string, page int) ([]openlistEntry, int, error) {
+	body, _ := json.Marshal(map[string]any{"path": db.NormalizePath(dirPath), "page": page, "per_page": 500, "refresh": true})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/fs/list", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -270,23 +300,24 @@ func (r *CloudRunner) openlistList(ctx context.Context, base, token, dirPath str
 	}
 	resp, err := r.Client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
 	var env struct {
 		Code int `json:"code"`
 		Data struct {
+			Total int `json:"total"`
 			Content []openlistEntry `json:"content"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if env.Code != 200 {
-		return nil, fmt.Errorf("list %s code %d", dirPath, env.Code)
+		return nil, 0, fmt.Errorf("list %s code %d", dirPath, env.Code)
 	}
-	return env.Data.Content, nil
+	return env.Data.Content, env.Data.Total, nil
 }
 
 func (r *CloudRunner) openlistDownload(ctx context.Context, base, token, remotePath, sign string) ([]byte, error) {
@@ -306,5 +337,9 @@ func (r *CloudRunner) openlistDownload(ctx context.Context, base, token, remoteP
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("download %s HTTP %d", remotePath, resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+	const limit = 16 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil { return nil, err }
+	if len(raw) > limit { return nil, fmt.Errorf("delta exceeds 16 MiB") }
+	return raw, nil
 }

@@ -107,3 +107,34 @@ func TestCloudRunnerEndToEndMockOpenListTwoDevices(t *testing.T) {
 		t.Fatalf("iOS did not receive synced progress: %+v", got)
 	}
 }
+
+func TestFailedUploadDoesNotCommitCursor(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.Open(filepath.Join(t.TempDir(), "outbox.db"))
+	if err != nil { t.Fatal(err) }
+	defer st.Close()
+	_, err = st.AppendSyncOutbox(ctx, db.SyncOutboxRow{EntityType:"progress", EntityKey:"key", Payload:"{}", DeviceID:"test"})
+	if err != nil { t.Fatal(err) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte("invalid upload receipt"))
+	}))
+	defer srv.Close()
+	runner := NewCloudRunner()
+	_, err = runner.RunOnce(ctx, st, CloudSyncRequest{OpenListBaseURL:srv.URL, Config:DefaultConfig("test")})
+	if err == nil { t.Fatal("accepted upload without a receipt") }
+	if n, err := st.GetPeerSeq(ctx, "__self_pushed__:test"); err != nil || n != 0 { t.Fatal(n, err) }
+	if _, lastErr, _ := runner.Status(); lastErr == "" { t.Fatal("manual sync failure not visible") }
+}
+
+func TestPeerListingFetchesAllPages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body struct{ Page int }
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		name := "one"
+		if body.Page == 2 { name = "two" }
+		_ = json.NewEncoder(w).Encode(map[string]any{"code":200, "data":map[string]any{"total":2, "content":[]openlistEntry{{Name:name}}}})
+	}))
+	defer srv.Close()
+	got, err := NewCloudRunner().openlistList(context.Background(), srv.URL, "", "/changes")
+	if err != nil || len(got) != 2 || got[1].Name != "two" { t.Fatal(got, err) }
+}

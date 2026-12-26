@@ -491,6 +491,14 @@ async function run() {
     assert.equal(await page.locator('.drive-viewer [aria-label="适应窗口"]').textContent(),'130%');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.drive-viewer',{state:'detached'});
+    await page.click('#dualBtn');
+    await page.locator('#driveSide .file-row',{hasText:'夸克影视'}).dblclick();
+    await page.waitForSelector('#driveSide .file-row:has-text("疑犯追踪")');
+    await page.locator('#driveMain .file-row',{hasText:'双城记.epub'}).click();
+    await page.click('#batchCopyBtn');
+    await page.waitForSelector('#pickerPathBar :text("夸克影视")');
+    await page.keyboard.press('Escape');
+    await page.click('#dualBtn');
     const movieRow=page.locator('.file-row',{hasText:'2026_川西航拍.mp4'});
     await movieRow.click();
     assert.equal(await movieRow.getAttribute('data-selected'),'true');

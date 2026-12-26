@@ -1004,7 +1004,9 @@
       state.prefs = snap.prefs || {};
       state.syncConfig = snap.sync_config || {};
       if (state.host.active_site_id && state.host.active_site_id !== SITE_ID) {
+        resetFiles();
         SITE_ID = state.host.active_site_id;
+        if(state.nav==='files')reloadActiveView=true;
         state.currentPath = '/';
         state.selectedPaths.clear();
         // Reset mounted hubs on site switch so they re-sync cleanly
@@ -1129,6 +1131,39 @@
 
   // ==================== 1. FILES MODULE ====================
   let fileRequest = 0;
+  const wide=matchMedia('(min-width:900px)');
+  const right={enabled:false,path:'/',files:[],loading:false,error:'',request:0};
+  let sourceRight=false;
+  const split=()=>right.enabled && wide.matches && !state.searchMode;
+  function resetFiles(){
+    right.enabled=false;right.request++;right.files=[];right.path='/';
+    state.files=[];state.currentPath='/';state.pathScrollMemory={};state.inspectorItem=null;
+    sourceRight=false;state.selectedPaths.clear();fileRequest++;
+    document.querySelectorAll('dialog[open]').forEach(d=>d.close());
+  }
+  wide.addEventListener('change',()=>{
+    if(right.enabled){state.selectedPaths.clear();sourceRight=false;if(state.nav==='files')renderWorkspace()}
+  });
+  const listDirectory=(path,refresh)=>apiFetch('/v1/app/fs/list',{
+    method:'POST',body:JSON.stringify({site_id:SITE_ID,path,refresh,page:1,per_page:0})
+  });
+  async function browseRight(path,refresh=false){
+    const request=++right.request;
+    if(sourceRight)state.selectedPaths.clear();
+    right.path=path;right.loading=true;right.error='';right.files=[];
+    state.inspectorItem=null;renderWorkspace();
+    try{
+      const result=await listDirectory(path,refresh);
+      if(request!==right.request)return;
+      right.files=result.items||[];right.error=result.error||'';
+    }catch(err){if(request!==right.request)return;right.error=err.message}
+    right.loading=false;
+    if(split()&&state.nav==='files')renderWorkspace();
+  }
+  function reloadPanes(){
+    if(split())browseRight(right.path,true);
+    loadFiles(state.currentPath,true);
+  }
 
   // OpenList batches accept exactly one source directory. Never infer it
   // from the folder displayed behind a global search result.
@@ -1160,10 +1195,7 @@
     renderWorkspace();
 
     try {
-      const res = await apiFetch('/v1/app/fs/list', {
-        method: 'POST',
-        body: JSON.stringify({ site_id: SITE_ID, path: state.currentPath, refresh, page: 1, per_page: 0 })
-      });
+      const res = await listDirectory(state.currentPath,refresh);
       if (request !== fileRequest) return;
       state.filesLoading = false;
       if (res.error) {
@@ -1196,7 +1228,7 @@
     state.inspectorItem = null;
     state.selectedPaths.clear();
     state.lastSelectedIdx = -1;
-    state.searchMode = true;
+    state.searchMode = true;sourceRight=false;
     state.searchQuery = q;
     state.filesLoading = true;
     state.filesError = '';
@@ -1273,7 +1305,7 @@
   async function openFolderPicker(action) {
     if (!selectedBatch()) return;
     state.pickerAction = action;
-    state.pickerPath = state.currentPath || '/';
+    state.pickerPath = split()&&!sourceRight&&!right.error ? right.path : state.currentPath || '/';
     const verb = action === 'move' ? '移动' : '复制';
     document.getElementById('pickerTitle').textContent = `${verb} ${state.selectedPaths.size} 个项目到...`;
     document.getElementById('folderPickerDlg').showModal();
@@ -1332,7 +1364,7 @@
     }
     if (ok > 0) {
       showToast(`已成功上传 ${ok} 个文件`);
-      loadFiles(state.currentPath, true);
+      reloadPanes();
     }
   }
 
@@ -1347,7 +1379,14 @@
       }).join('');
 
     const selCount = state.selectedPaths.size;
-    const listHtml = '<div id="driveMain"></div>';
+    const listHtml = `<div class="drive-panes ${split()?'dual':''}">
+      <section>${split()?'<div class="drive-path">左栏 · '+esc(state.currentPath)+'</div>':''}<div id="driveMain"></div></section>
+      ${split()?`<section><div class="drive-path">
+        <button id="rightUp" class="btn btn-ghost btn-sm" aria-label="右栏上一级">${SVG.back}</button>
+        <button id="rightHome" class="btn btn-ghost btn-sm">根目录</button>
+        <span class="truncate" title="${esc(right.path)}">右栏 · ${esc(right.path)}</span>
+      </div><div id="driveSide"></div></section>`:''}
+    </div>`;
     const insp = state.inspectorItem;
     const inspHtml = insp ? `
       <aside class="card card-pad" style="display:flex;flex-direction:column;gap:12px;">
@@ -1388,6 +1427,7 @@
           <div class="breadcrumbs">${state.searchMode ? `<span style="font-weight:700;">搜索结果：「${esc(state.searchQuery)}」</span><button type="button" class="btn btn-ghost btn-sm" id="exitSearchBtn">返回目录</button>` : crumbsHtml}</div>
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+          ${state.searchMode?'':`<button id="dualBtn" class="btn btn-ghost btn-sm" aria-pressed="${split()}">${split()?'单栏':'双栏'}</button>`}
           <button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '已隐藏 NFO/海报' : '显示附属文件'}</button>
           <button type="button" id="toggleViewModeBtn" class="btn btn-ghost btn-sm">${state.viewMode === 'list' ? SVG.grid + '<span>网格</span>' : SVG.list + '<span>列表</span>'}</button>
           <button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button>
@@ -1998,19 +2038,23 @@
 
   const isPhoto = it => !it.is_dir && IMAGE_EXTS.has((it.ext || it.name.split('.').pop()).toLowerCase());
   function mountFiles(el, side=false) {
-    const items = visibleFiles();
+    const items = side?right.files.filter(it=>!state.hideSidecar||!it.is_sidecar):visibleFiles();
     DriveUI.mount(el, {
-      items, selected:state.selectedPaths, grid:state.viewMode==='grid', search:state.searchMode,
-      loading:state.filesLoading, error:state.filesError, label:'全部文件',
+      items, selected:sourceRight===side?state.selectedPaths:new Set(), grid:state.viewMode==='grid', search:!side&&state.searchMode,
+      loading:side?right.loading:state.filesLoading, error:side?right.error:state.filesError, label:side?'右栏':'全部文件',
       bytes:fmtBytes, date:fmtDate, icon:iconForItem, photo:isPhoto,
       select(paths) {
-        state.selectedPaths=paths;
+        if(side!==sourceRight){
+          document.querySelector((side?'#driveMain':'#driveSide')+' .drive-list')?.dispatchEvent(new Event('deselect'));
+        }
+        sourceRight=side;state.selectedPaths=paths;
         document.querySelector('.select-island').hidden=!paths.size;
         document.getElementById('driveCount').textContent='已选 '+paths.size+' 项';
         document.getElementById('batchRenameBtn').hidden=paths.size!==1;
       },
       act(op,it) {
-        if(op==='open')return openItemAction(it);
+        if(op==='open')return side&&it.is_dir?browseRight(it.path):openItemAction(it,items);
+        if(op==='retry'&&side)return browseRight(right.path,true);
         if(op==='retry')return loadFiles(state.currentPath,true);
         if(op==='inspect'||op==='hub'||op==='download'){
           inspectItem(it);
@@ -2049,7 +2093,7 @@
     const exitS = document.getElementById('exitSearchBtn');
     if (exitS) exitS.onclick = () => { document.getElementById('globalSearchInput').value = ''; loadFiles(state.currentPath, false); };
     const retryF = document.getElementById('retryFilesBtn');
-    if (retryF) retryF.onclick = () => loadFiles(state.currentPath, true);
+    if (retryF) retryF.onclick = () => reloadPanes();
 
     const toggleSc = document.getElementById('toggleSidecarBtn');
     if (toggleSc) toggleSc.onclick = () => {
@@ -2070,13 +2114,26 @@
       if (!nm || !nm.trim()) return;
       const target = (state.currentPath === '/' ? '' : state.currentPath) + '/' + nm.trim();
       const res = await apiFetch('/v1/app/fs/mkdir', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: target }) });
-      if (res.ok) { showToast('已创建文件夹：' + nm.trim()); loadFiles(state.currentPath, true); }
+      if (res.ok) { showToast('已创建文件夹：' + nm.trim()); reloadPanes(); }
       else showToast('创建失败：' + (res.error || '未知错误'));
     };
     const upTop = document.getElementById('uploadTopBtn');
     if (upTop) upTop.onclick = () => document.getElementById('hiddenUploadInput').click();
 
-    if(state.nav==='files')mountFiles(document.getElementById('driveMain'));
+    if(state.nav==='files'){
+      mountFiles(document.getElementById('driveMain'));
+      if(split()){
+        mountFiles(document.getElementById('driveSide'),true);
+        document.getElementById('rightHome').onclick=()=>browseRight('/');
+        document.getElementById('rightUp').onclick=()=>browseRight(right.path.slice(0,right.path.lastIndexOf('/'))||'/');
+      }
+      const dual=document.getElementById('dualBtn');
+      if(dual)dual.onclick=()=>{
+        state.selectedPaths.clear();sourceRight=false;state.inspectorItem=null;
+        right.enabled=!right.enabled;
+        if(right.enabled)browseRight(right.path);else {right.request++;renderWorkspace()}
+      };
+    }
     const bMove = document.getElementById('batchMoveBtn');
     if (bMove) bMove.onclick = () => openFolderPicker('move');
     const bCopy = document.getElementById('batchCopyBtn');
@@ -2090,7 +2147,7 @@
       const next = prompt('重命名为：', oldName);
       if (!next || !next.trim() || next.trim() === oldName) return;
       const res = await apiFetch('/v1/app/fs/rename', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: p, new_name: next.trim() }) });
-      if (res.ok) { showToast('重命名成功'); loadFiles(state.currentPath, true); }
+      if (res.ok) { showToast('重命名成功'); reloadPanes(); }
       else showToast('重命名失败：' + (res.error || ''));
     };
     const bDel = document.getElementById('batchDeleteBtn');
@@ -2100,7 +2157,7 @@
       const { dir, names } = batch;
       if (!confirm(`确定删除 ${dir} 中选中的 ${names.length} 个项目吗？`)) return;
       const res = await apiFetch('/v1/app/fs/remove', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, dir, names }) });
-      if (res.ok) { showToast(`已删除 ${names.length} 项`); loadFiles(state.currentPath, true); }
+      if (res.ok) { showToast(`已删除 ${names.length} 项`); reloadPanes(); }
       else showToast('删除失败：' + (res.error || ''));
     };
 
@@ -2373,7 +2430,7 @@
     emitHost({ type: 'set_theme', theme: state.theme });
   };
   document.getElementById('refreshTopBtn').onclick = () => {
-    if (state.nav === 'files') loadFiles(state.currentPath, true);
+    if (state.nav === 'files') reloadPanes();
     else if (state.nav === 'nas') loadNasSubTab();
     else if (state.nav === 'cloud') loadCloudAdmin();
     else window.__glassAppRefresh();
@@ -2385,7 +2442,8 @@
       renderTopChrome();
       return;
     }
-    SITE_ID = val;
+    resetFiles();SITE_ID = val;
+    if(state.nav==='files')loadFiles('/',false);
     emitHost({ type: 'select_site', site_id: val });
     setTimeout(() => refreshAppState(true), 400);
   };
@@ -2404,7 +2462,7 @@
       e.preventDefault(); gSearch.focus(); gSearch.select();
     } else if (state.nav === 'files' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') {
       e.preventDefault();
-      visibleFiles().forEach(i => state.selectedPaths.add(i.path));
+      sourceRight=false;state.selectedPaths=new Set(visibleFiles().map(i=>i.path));
       renderWorkspace();
     } else if (e.key === 'Escape' && state.selectedPaths.size > 0) {
       state.selectedPaths.clear();
@@ -2425,6 +2483,7 @@
     const batch = selectedBatch();
     if (!batch) return;
     const { dir, names } = batch;
+    if (Array.from(state.selectedPaths).some(p=>state.pickerPath===p||state.pickerPath.startsWith(p+'/')))return showToast('不能放入自身或其子目录');
     if (dir === state.pickerPath) return showToast('请选择不同的目标目录');
     const endpoint = state.pickerAction === 'move' ? '/v1/app/fs/move' : '/v1/app/fs/copy';
     document.getElementById('folderPickerDlg').close();
@@ -2439,7 +2498,7 @@
         refreshAppState(false);
       } else if (res.ok) {
         showToast(`${state.pickerAction==='move'?'移动':'复制'}完成`);
-        loadFiles(state.currentPath, true);
+        reloadPanes();
       } else {
         showToast('操作失败：' + (res.error || ''));
       }

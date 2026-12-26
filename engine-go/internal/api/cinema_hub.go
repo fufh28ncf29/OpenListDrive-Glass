@@ -1731,7 +1731,8 @@ func (s *Server) registerCinemaHub() {
 						CanWrite:   true,
 					})
 				}
-				if err := s.Store.ReplaceDirIndexedFiles(ctx, req.SiteID, cur.dir, dirBatch); err == nil {
+				// This is a filtered scan. Never evict music, books or subdirectories.
+				if err := s.Store.UpsertIndexedFiles(ctx, dirBatch); err == nil {
 					totalIndexed += len(dirBatch)
 				}
 			}

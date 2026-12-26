@@ -685,7 +685,7 @@ func (s *Server) registerAppHub() {
 			return
 		}
 		data, _ := res["data"].(map[string]any)
-		rawItems, _ := data["content"].([]any)
+		rawItems, listed := data["content"].([]any)
 		provider := firstContainerString(data, "provider")
 		canWrite, _ := data["write"].(bool)
 
@@ -785,10 +785,17 @@ func (s *Server) registerAppHub() {
 				})
 			}
 		}
-		if len(indexed) > 0 {
-			go func(files []db.IndexedFile) {
-				_ = s.Store.UpsertIndexedFiles(context.Background(), files)
-			}(indexed)
+		if req.SiteID != "" {
+			total, known := data["total"].(float64)
+			complete := listed && known && req.Page <= 1 && total == float64(len(rawItems)) && len(indexed) == len(rawItems)
+			if complete {
+				err = s.Store.ReplaceDirIndexedFiles(r.Context(), req.SiteID, dirPath, indexed)
+			} else if len(indexed) > 0 {
+				err = s.Store.UpsertIndexedFiles(r.Context(), indexed)
+			}
+			if err != nil {
+				s.logDiag("WARN", "Index", "directory update failed: "+err.Error())
+			}
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{

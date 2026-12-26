@@ -30,12 +30,6 @@ func main() {
 	}
 	defer store.Close()
 
-	// One-time safe read-only import from legacy `metadata.db` if present (never writes to legacy DB).
-	legacyPath := filepath.Join(*dataDir, "metadata.db")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	_, _ = store.ImportFromLegacyDatabaseReadOnly(ctx, legacyPath)
-	cancel()
-
 	srv := api.New(store, *token)
 	if *deviceID != "" {
 		srv.SyncCfg.DeviceID = *deviceID
@@ -47,6 +41,17 @@ func main() {
 	defer srv.Close()
 
 	fmt.Printf("READY port=%d token=%s db=%s\n", boundPort, srv.Token, dbPath)
+
+	// Keep the READY handshake independent of the size of a native installation.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	go func() {
+		for _, legacy := range []string{filepath.Join(*dataDir, "Database", "metadata.sqlite"), filepath.Join(*dataDir, "metadata.db")} {
+			if _, err := store.ImportFromLegacyDatabaseReadOnly(ctx, legacy); err != nil {
+				log.Printf("native index import failed: %v", err)
+			}
+		}
+	}()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

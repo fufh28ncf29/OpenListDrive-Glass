@@ -626,62 +626,97 @@ func (s *Store) RunMigrations() error {
 	return nil
 }
 
-// ImportFromLegacyDatabaseReadOnly safely imports existing rows from an older `metadata.db`
-// in READ-ONLY mode without ever modifying or locking the legacy database for writes.
+// Import once, atomically. A restart must not bring back a deleted or renamed file.
 func (s *Store) ImportFromLegacyDatabaseReadOnly(ctx context.Context, legacyPath string) (int, error) {
-	if _, err := os.Stat(legacyPath); err != nil {
+	if _, err := os.Stat(legacyPath); os.IsNotExist(err) {
 		return 0, nil
+	} else if err != nil {
+		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	legacyConn, err := sql.Open(resolveSQLiteDriver(), "file:"+filepath.ToSlash(legacyPath)+"?mode=ro")
+	key := filepath.Clean(legacyPath)
+	var seen bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM native_imports WHERE kind='index' AND identity=?)", key).Scan(&seen); err != nil || seen {
+		return 0, err
+	}
+	legacyConn, err := sql.Open(resolveSQLiteDriver(), "file:"+filepath.ToSlash(key)+"?mode=ro")
 	if err != nil {
 		return 0, err
 	}
 	defer legacyConn.Close()
-
-	imported := 0
 	rows, err := legacyConn.QueryContext(ctx, `
 		SELECT site_id, dir_path, remote_path, name, is_dir, size, COALESCE(modified,0),
 		       COALESCE(sign,''), COALESCE(thumb,''), COALESCE(file_type,0), COALESCE(provider,''), COALESCE(can_write,1)
 		FROM dir_index_entries`)
-	if err == nil {
-		defer rows.Close()
-		tx, txErr := s.db.BeginTx(ctx, nil)
-		if txErr != nil {
-			return 0, txErr
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO dir_index_entries
+		(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	imported := 0
+	for rows.Next() {
+		var sid, dp, rp, nm, sg, th, prov string
+		var isDir, ft, cw int
+		var sz int64
+		var mod float64
+		if err := rows.Scan(&sid, &dp, &rp, &nm, &isDir, &sz, &mod, &sg, &th, &ft, &prov, &cw); err != nil {
+			return 0, err
 		}
-		stmt, _ := tx.PrepareContext(ctx, `
-			INSERT OR IGNORE INTO dir_index_entries
-			(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		for rows.Next() {
-			var sid, dp, rp, nm, sg, th, prov string
-			var isDir, ft, cw int
-			var sz int64
-			var mod float64
-			if err := rows.Scan(&sid, &dp, &rp, &nm, &isDir, &sz, &mod, &sg, &th, &ft, &prov, &cw); err != nil {
-				continue
-			}
-			stableID := ComputeStableFileID(rp, sz, fmt.Sprintf("%.0f", mod))
-			if stmt != nil {
-				if res, e := stmt.ExecContext(ctx, sid, NormalizePath(dp), NormalizePath(rp), nm, isDir, sz, mod, mod, sg, th, ft, prov, cw, stableID); e == nil {
-					if n, _ := res.RowsAffected(); n > 0 {
-						imported++
-					}
-				}
-			}
+		stableID := ComputeStableFileID(rp, sz, fmt.Sprintf("%.0f", mod))
+		res, err := stmt.ExecContext(ctx, sid, NormalizePath(dp), NormalizePath(rp), nm, isDir, sz, mod, mod, sg, th, ft, prov, cw, stableID)
+		if err != nil {
+			return 0, err
 		}
-		if stmt != nil {
-			_ = stmt.Close()
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
 		}
-		_ = tx.Commit()
+		imported += int(n)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO native_imports VALUES ('index',?)", key); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
 	}
 	return imported, nil
 }
 
 func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) error {
+	return s.writeIndex(ctx, "", "", files)
+}
+
+// ReplaceDirIndexedFiles is only for a complete, unfiltered directory listing.
+func (s *Store) ReplaceDirIndexedFiles(ctx context.Context, siteID, dirPath string, files []IndexedFile) error {
+	if siteID == "" {
+		return fmt.Errorf("missing site for directory snapshot")
+	}
+	dir := NormalizePath(dirPath)
+	for _, f := range files {
+		if f.SiteID != siteID || NormalizePath(f.DirPath) != dir || path.Dir(f.RemotePath) != dir {
+			return fmt.Errorf("inconsistent directory snapshot")
+		}
+	}
+	return s.writeIndex(ctx, siteID, dir, files)
+}
+
+func (s *Store) writeIndex(ctx context.Context, siteID, dir string, files []IndexedFile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -690,6 +725,11 @@ func (s *Store) UpsertIndexedFiles(ctx context.Context, files []IndexedFile) err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if siteID != "" {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM dir_index_entries WHERE site_id=? AND dir_path=?", siteID, dir); err != nil {
+			return err
+		}
+	}
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR REPLACE INTO dir_index_entries
 		(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
@@ -831,53 +871,6 @@ func (s *Store) MigrateRenamedDirPrefix(ctx context.Context, siteID, oldDir, new
 		siteID, oldNorm, len(oldPrefix), oldPrefix,
 	)
 
-	return tx.Commit()
-}
-
-// ReplaceDirIndexedFiles refreshes a single scanned directory cleanly, removing deleted/renamed ghost rows
-// while keeping files in child subdirectories untouched.
-func (s *Store) ReplaceDirIndexedFiles(ctx context.Context, siteID, dirPath string, files []IndexedFile) error {
-	normDir := NormalizePath(dirPath)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM dir_index_entries WHERE site_id = ? AND dir_path = ? AND is_dir = 0`, siteID, normDir); err != nil {
-		return err
-	}
-	if len(files) > 0 {
-		stmt, err := tx.PrepareContext(ctx, `
-			INSERT OR REPLACE INTO dir_index_entries
-			(site_id, dir_path, remote_path, name, is_dir, size, modified, created, sign, thumb, file_type, provider, can_write, stable_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for _, f := range files {
-			isDir, canWrite := 0, 0
-			if f.IsDir {
-				isDir = 1
-			}
-			if f.CanWrite {
-				canWrite = 1
-			}
-			sid := f.StableID
-			if sid == "" {
-				sid = ComputeStableFileID(f.RemotePath, f.Size, fmt.Sprintf("%.0f", f.Modified))
-			}
-			if _, err := stmt.ExecContext(ctx,
-				f.SiteID, normDir, NormalizePath(f.RemotePath), f.Name,
-				isDir, f.Size, f.Modified, f.Modified, f.Sign, f.Thumb, f.FileType, f.Provider, canWrite, sid,
-			); err != nil {
-				return err
-			}
-		}
-	}
 	return tx.Commit()
 }
 

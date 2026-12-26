@@ -367,29 +367,23 @@ public actor SyncEngine {
 
         // 4. Plan actions (and evaluate Mass-Delete Guard BEFORE performing any deletion!)
         let allRelPaths = Set(localFiles.keys).union(remoteEntries.keys).union(baselineByRelPath.keys)
-        var pendingLocalDeletes: [(rel: String, localURL: URL, baseline: IndexedFileRecord)] = []
-        var pendingRemoteDeletes: [(rel: String, remote: RemoteFileItem, baseline: IndexedFileRecord)] = []
-
+        var plan: [String: FolderAction] = [:]
+        var totalPendingDeletes = 0
         for rel in allRelPaths {
             let localInfo = localFiles[rel]
             let remoteInfo = remoteEntries[rel]
             let baseline = baselineByRelPath[rel]
-
-            if let localInfo, remoteInfo == nil, let baseline {
-                let localModifiedSinceSync = isLocalModified(localInfo: localInfo, baseline: baseline)
-                if !localModifiedSinceSync && (task.direction == .bidirectional || task.direction == .downloadOnly) {
-                    pendingLocalDeletes.append((rel, localInfo.url, baseline))
-                }
-            } else if localInfo == nil, let remoteInfo, !remoteInfo.isDir, let baseline {
-                let remoteModifiedSinceSync = remoteInfo.contentVersionFingerprint != baseline.contentVersion
-                if !remoteModifiedSinceSync && (task.direction == .bidirectional || task.direction == .uploadOnly) {
-                    pendingRemoteDeletes.append((rel, remoteInfo, baseline))
-                }
+            var localState = localInfo == nil ? 0 : 1
+            var remoteState = remoteInfo == nil ? 0 : 1
+            if let baseline {
+                if let localInfo, isLocalModified(localInfo: localInfo, baseline: baseline) { localState = 2 }
+                if let remoteInfo, remoteInfo.contentVersionFingerprint != baseline.contentVersion { remoteState = 2 }
             }
+            let action: FolderAction = remoteInfo?.isDir == true ? .skip :
+                .plan(task.direction, tracked: baseline != nil, local: localState, remote: remoteState)
+            plan[rel] = action
+            if action == .archiveLocal || action == .removeRemote { totalPendingDeletes += 1 }
         }
-
-        // MASS-DELETE SAFETY GUARD
-        let totalPendingDeletes = pendingLocalDeletes.count + pendingRemoteDeletes.count
         let trackedCount = max(1, baselineByRelPath.count)
         let deleteRatio = Double(totalPendingDeletes) / Double(trackedCount)
         let exceedsThreshold = totalPendingDeletes >= settings.massDeleteThresholdCount ||
@@ -439,10 +433,10 @@ public actor SyncEngine {
             let localURL = localRoot.appendingPathComponent(rel)
 
             do {
-                switch (localInfo, remoteInfo, baseline) {
-                case let (local?, nil, nil):
-                    // New local file -> Upload
-                    guard task.direction != .downloadOnly else { continue }
+                // Execute exactly the same actions counted by the mass-delete guard.
+                switch plan[rel] ?? .skip {
+                case .upload:
+                    guard let local = localInfo else { throw CocoaError(.fileNoSuchFile) }
                     await emitLiveProgress(task, text: "正在上传 (\(index + 1)/\(totalCandidates))：\(local.url.lastPathComponent)")
                     try await ensureRemoteParentDirs(client: client, remotePath: fullRemotePath, root: task.remoteFolderPath)
                     let confirmed = try await client.uploadFileStream(
@@ -452,82 +446,53 @@ public actor SyncEngine {
                     )
                     try await recordSyncedState(siteID: task.siteID, remote: confirmed, localURL: local.url)
                     uploaded += 1
-
-                case let (nil, remote?, nil):
-                    // New remote file -> Download (skipped in uploadOnly and autoBackup)
-                    guard !remote.isDir, task.direction == .bidirectional || task.direction == .downloadOnly else { continue }
+                case .download:
+                    guard let remote = remoteInfo else { throw CocoaError(.fileNoSuchFile) }
+                    let target = localInfo?.url ?? localURL
                     await emitLiveProgress(task, text: "正在下载 (\(index + 1)/\(totalCandidates))：\(remote.name)")
-                    markSelfWrite(localURL)
+                    markSelfWrite(target)
                     let downloadedMeta = try await client.downloadFileStream(
                         remotePath: remote.path,
-                        destinationURL: localURL,
+                        destinationURL: target,
                         verifyChecksum: settings.verifyChecksumWhenSupported
                     )
-                    markSelfWrite(localURL)
-                    try await recordSyncedState(siteID: task.siteID, remote: downloadedMeta, localURL: localURL)
+                    markSelfWrite(target)
+                    try await recordSyncedState(siteID: task.siteID, remote: downloadedMeta, localURL: target)
                     downloaded += 1
-
-                case let (local?, remote?, baseline?):
-                    guard !remote.isDir else { continue }
-                    let localChanged = isLocalModified(localInfo: local, baseline: baseline)
-                    let remoteChanged = remote.contentVersionFingerprint != baseline.contentVersion
-
-                    if localChanged && remoteChanged {
-                        await emitLiveProgress(task, text: "处理并发冲突：\(local.url.lastPathComponent)")
-                        let conflictURL = try ConflictResolver.preserveLocalConflictCopy(at: local.url)
-                        markSelfWrite(conflictURL)
-                        let conflictRemotePath = OpenListPath.joining(
-                            OpenListPath.parent(of: fullRemotePath),
-                            conflictURL.lastPathComponent
-                        )
-                        if task.direction != .downloadOnly {
-                            _ = try? await client.uploadFileStream(
-                                localFileURL: conflictURL,
-                                remotePath: conflictRemotePath,
-                                verifyChecksum: settings.verifyChecksumWhenSupported
-                            )
-                        }
-                        markSelfWrite(local.url)
-                        let downloadedMeta = try await client.downloadFileStream(
-                            remotePath: remote.path,
-                            destinationURL: local.url,
+                case .conflict:
+                    guard let local = localInfo, let remote = remoteInfo else { throw CocoaError(.fileNoSuchFile) }
+                    await emitLiveProgress(task, text: "处理并发冲突：\(local.url.lastPathComponent)")
+                    let conflictURL = try ConflictResolver.preserveLocalConflictCopy(at: local.url)
+                    markSelfWrite(conflictURL)
+                    let conflictRemotePath = OpenListPath.joining(
+                        OpenListPath.parent(of: fullRemotePath),
+                        conflictURL.lastPathComponent
+                    )
+                    if task.direction != .downloadOnly {
+                        _ = try? await client.uploadFileStream(
+                            localFileURL: conflictURL,
+                            remotePath: conflictRemotePath,
                             verifyChecksum: settings.verifyChecksumWhenSupported
                         )
-                        markSelfWrite(local.url)
-                        try await recordSyncedState(siteID: task.siteID, remote: downloadedMeta, localURL: local.url)
-                        let conflictRec = SyncConflictRecord(
-                            siteID: task.siteID,
-                            originalPath: fullRemotePath,
-                            conflictCopyPath: conflictURL.path,
-                            reason: "本地与云端在同步间隔内同时被修改，已保留本地冲突副本"
-                        )
-                        try await database.saveConflict(conflictRec)
-                        conflicts += 1
-                    } else if localChanged && task.direction != .downloadOnly {
-                        await emitLiveProgress(task, text: "上传更新：\(local.url.lastPathComponent)")
-                        let confirmed = try await client.uploadFileStream(
-                            localFileURL: local.url,
-                            remotePath: fullRemotePath,
-                            verifyChecksum: settings.verifyChecksumWhenSupported
-                        )
-                        try await recordSyncedState(siteID: task.siteID, remote: confirmed, localURL: local.url)
-                        uploaded += 1
-                    } else if remoteChanged && task.direction != .uploadOnly && task.direction != .autoBackup {
-                        await emitLiveProgress(task, text: "下载更新：\(remote.name)")
-                        markSelfWrite(local.url)
-                        let downloadedMeta = try await client.downloadFileStream(
-                            remotePath: remote.path,
-                            destinationURL: local.url,
-                            verifyChecksum: settings.verifyChecksumWhenSupported
-                        )
-                        markSelfWrite(local.url)
-                        try await recordSyncedState(siteID: task.siteID, remote: downloadedMeta, localURL: local.url)
-                        downloaded += 1
                     }
-
-                case let (local?, remote?, nil):
-                    // Both exist with no baseline (initial sync join)
-                    guard !remote.isDir else { continue }
+                    markSelfWrite(local.url)
+                    let downloadedMeta = try await client.downloadFileStream(
+                        remotePath: remote.path,
+                        destinationURL: local.url,
+                        verifyChecksum: settings.verifyChecksumWhenSupported
+                    )
+                    markSelfWrite(local.url)
+                    try await recordSyncedState(siteID: task.siteID, remote: downloadedMeta, localURL: local.url)
+                    let conflictRec = SyncConflictRecord(
+                        siteID: task.siteID,
+                        originalPath: fullRemotePath,
+                        conflictCopyPath: conflictURL.path,
+                        reason: "本地与云端在同步间隔内同时被修改，已保留本地冲突副本"
+                    )
+                    try await database.saveConflict(conflictRec)
+                    conflicts += 1
+                case .join:
+                    guard let local = localInfo, let remote = remoteInfo else { throw CocoaError(.fileNoSuchFile) }
                     if local.size == remote.size {
                         if let rHash = remote.preferredHash {
                             let same = (try? ChecksumVerifier.verify(
@@ -562,58 +527,27 @@ public actor SyncEngine {
                         reason: "首次关联同步时本地与云端同名文件内容不一致，已保留本地冲突副本"
                     ))
                     conflicts += 1
-
-                case let (local?, nil, baseline?):
-                    if isLocalModified(localInfo: local, baseline: baseline) || task.direction == .autoBackup {
-                        if task.direction != .downloadOnly {
-                            try await ensureRemoteParentDirs(client: client, remotePath: fullRemotePath, root: task.remoteFolderPath)
-                            let confirmed = try await client.uploadFileStream(
-                                localFileURL: local.url,
-                                remotePath: fullRemotePath,
-                                verifyChecksum: settings.verifyChecksumWhenSupported
-                            )
-                            try await recordSyncedState(siteID: task.siteID, remote: confirmed, localURL: local.url)
-                            uploaded += 1
-                        }
-                    } else if task.direction == .bidirectional || task.direction == .downloadOnly {
-                        markSelfWrite(local.url)
-                        let archive = container.rootURL.appendingPathComponent("Recovered/\(task.id)/\(UUID())")
-                        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
-                        try fm.moveItem(at: local.url, to: archive.appendingPathComponent(local.url.lastPathComponent))
-                        try await database.deleteItem(id: baseline.id)
-                        deletedLocal += 1
-                    }
-
-                case let (nil, remote?, baseline?):
-                    guard !remote.isDir else { continue }
-                    if task.direction == .autoBackup { continue }
-                    let remoteChanged = remote.contentVersionFingerprint != baseline.contentVersion
-                    if remoteChanged {
-                        if task.direction == .bidirectional || task.direction == .downloadOnly {
-                            markSelfWrite(localURL)
-                            let downloadedMeta = try await client.downloadFileStream(
-                                remotePath: remote.path,
-                                destinationURL: localURL,
-                                verifyChecksum: settings.verifyChecksumWhenSupported
-                            )
-                            markSelfWrite(localURL)
-                            try await recordSyncedState(siteID: task.siteID, remote: downloadedMeta, localURL: localURL)
-                            downloaded += 1
-                        }
-                    } else if task.direction == .bidirectional || task.direction == .uploadOnly {
-                        try await client.remove(
-                            dir: OpenListPath.parent(of: remote.path),
-                            names: [OpenListPath.basename(of: remote.path)]
-                        )
-                        try await database.deleteItem(id: baseline.id)
-                        deletedRemote += 1
-                    }
-
-                case let (nil, nil, baseline?):
+                case .archiveLocal:
+                    guard let local = localInfo, let baseline else { throw CocoaError(.fileNoSuchFile) }
+                    markSelfWrite(local.url)
+                    let archive = container.rootURL.appendingPathComponent("Recovered/\(task.id)/\(UUID())")
+                    try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+                    try fm.moveItem(at: local.url, to: archive.appendingPathComponent(local.url.lastPathComponent))
                     try await database.deleteItem(id: baseline.id)
-
-                case (nil, nil, nil):
-                    break
+                    deletedLocal += 1
+                case .removeRemote:
+                    guard let remote = remoteInfo, let baseline else { throw CocoaError(.fileNoSuchFile) }
+                    try await client.remove(
+                        dir: OpenListPath.parent(of: remote.path),
+                        names: [OpenListPath.basename(of: remote.path)]
+                    )
+                    try await database.deleteItem(id: baseline.id)
+                    deletedRemote += 1
+                case .forget:
+                    guard let baseline else { throw CocoaError(.fileNoSuchFile) }
+                    try await database.deleteItem(id: baseline.id)
+                case .skip:
+                    continue
                 }
             } catch let olErr as OpenListError where olErr.isAuthFailure {
                 setStatus(.pausedAuthExpired)

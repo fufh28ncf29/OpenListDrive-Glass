@@ -2,6 +2,14 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { generatePolicy } from './generate-sync-policy.mjs';
+
+test('All 72 desktop sync policy states agree with the canonical planner', () => {
+  for (const [path, expected] of Object.entries(generatePolicy())) {
+    const actual = readFileSync(new URL('../'+path, import.meta.url), 'utf8').replaceAll('\r\n','\n');
+    assert.equal(actual, expected, 'Run node scripts/generate-sync-policy.mjs');
+  }
+});
 
 const read = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
 

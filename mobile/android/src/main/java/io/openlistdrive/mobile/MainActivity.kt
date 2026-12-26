@@ -2109,14 +2109,14 @@ internal fun FolderPickerDialog(
                                 val trimmed = newFolderName.trim()
                                 val target = if (current == "/") "/$trimmed" else "$current/$trimmed"
                                 scope.launch {
-                                    runCatching { drive.mkdir(target) }
+                                    runCatching { drive.makeDirectory(target) }
                                         .onSuccess {
                                             drive.directories.memory.remove(setOf(current))
                                             newFolderName = ""
                                             showNewFolder = false
                                             current = target
                                         }
-                                        .onFailure { errText = "新建失败：${it.message}" }
+                                        .onFailure { err -> errText = "新建失败：${err.message}" }
                                 }
                             }
                         ) { Text("创建") }

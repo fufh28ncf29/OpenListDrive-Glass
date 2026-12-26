@@ -28,7 +28,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.openlistdrive.shared.AudioRepeatMode
+import io.openlistdrive.shared.RepeatMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,9 +86,9 @@ internal fun AndroidUnifiedShellScreen(
         val curPath = audioController.queueState.currentEntry?.ref?.normalizedPath ?: ""
         if (curPath.isEmpty()) return
         val rep = when (audioController.queueState.repeatMode) {
-            AudioRepeatMode.ONE -> "one"
-            AudioRepeatMode.ALL -> "all"
-            AudioRepeatMode.OFF -> "off"
+            RepeatMode.ONE -> "one"
+            RepeatMode.ALL -> "all"
+            else -> "off"
         }
         val jsObj = JSONObject()
             .put("path", curPath)

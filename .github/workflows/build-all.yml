@@ -37,15 +37,51 @@ jobs:
         with:
           go-version: '1.23'
           cache: false
-      - name: Run engine-go unit & integration tests
+      - name: Run engine-go unit & race-detector integration tests
         working-directory: engine-go
         run: |
           go mod tidy
-          go test -v -count=1 ./...
-      - name: Run shared BookReader & Legado book-source automated tests
+          go test -race -v -count=1 ./...
+      - name: Run shared BookReader, Legado & 4-platform bridge contract tests
         run: |
           node --version
-          node --test scripts/test-reader.mjs scripts/test-sources.mjs
+          node --test scripts/test-reader.mjs scripts/test-sources.mjs scripts/test-bridge-contracts.mjs
+
+  e2e-4platform-simulation:
+    name: 4-Platform Unified UI Headless E2E Simulation (Desktop / 幻X·iPad / iPhone Duo·Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: Build live glass-engine binary for E2E simulation
+        working-directory: engine-go
+        run: |
+          go mod tidy
+          go build -trimpath -o glass-engine ./cmd/glass-engine
+      - name: Install playwright-core and locate Chromium
+        run: |
+          npm install --no-save playwright-core
+          CHROME_PATH="$(which google-chrome || which google-chrome-stable || which chromium-browser || which chromium || true)"
+          if [[ -z "$CHROME_PATH" ]]; then
+            npx playwright-core install chromium
+          else
+            echo "CHROME_BIN=$CHROME_PATH" >> "$GITHUB_ENV"
+          fi
+      - name: Run real Chromium 4-device E2E functional & regression suite
+        run: node scripts/test-unified-e2e.mjs
+      - name: Upload E2E failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failure-screenshots-b${{ github.run_number }}
+          path: e2e-artifacts/
+          if-no-files-found: ignore
 
   kmp-shared-core:
     name: KMP Shared Core (JVM Unit Tests)
@@ -115,6 +151,18 @@ jobs:
           chmod +x Vendor/rclone/rclone
           rm -rf Vendor/rclone/rclone-v1.76.1-osx-arm64 Vendor/rclone/rclone-v1.76.1-osx-arm64.zip
           if [[ "$(uname -m)" == "arm64" ]]; then ./Vendor/rclone/rclone version; else file Vendor/rclone/rclone; fi
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build host-arch glass-engine for live macOS integration tests
+        run: |
+          mkdir -p Vendor/glass-engine
+          HOST_ARCH="$(uname -m)"
+          GO_HOST_ARCH="amd64"
+          if [[ "$HOST_ARCH" == "arm64" ]]; then GO_HOST_ARCH="arm64"; fi
+          (cd engine-go && CGO_ENABLED=0 GOOS=darwin GOARCH="$GO_HOST_ARCH" go mod tidy && CGO_ENABLED=0 GOOS=darwin GOARCH="$GO_HOST_ARCH" go build -trimpath -o ../Vendor/glass-engine/glass-engine-host ./cmd/glass-engine)
+          echo "GLASS_ENGINE_MAC_BIN=$PWD/Vendor/glass-engine/glass-engine-host" >> "$GITHUB_ENV"
       - name: Run macOS Live Integration & Unit Test Suites
         run: |
           if [[ "$(uname -m)" == "arm64" ]]; then
@@ -122,14 +170,11 @@ jobs:
           else
             swift test --enable-swift-testing --disable-xctest
           fi
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.27.3'
-          cache: false
       - name: Build Native macOS .app & .dmg Installer
         run: |
           mkdir -p Vendor/glass-engine
-          (cd engine-go && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go mod tidy && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine/glass-engine ./cmd/glass-engine)
+          (cd engine-go && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../Vendor/glass-engine/glass-engine ./cmd/glass-engine)
+          rm -f Vendor/glass-engine/glass-engine-host
           bash ./scripts/build.sh
           cd dist
           shasum -a 256 OpenListDrive-1.0.0-arm64.dmg > SHA256SUMS
@@ -263,10 +308,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $testOut | Out-Null
           Copy-Item shared-core/build/bin/mingwX64/releaseShared/openlist_shared_core.dll "$testOut/openlist_shared_core.dll" -Force
           dotnet test windows/tests/OpenListDrive.Core.Tests/OpenListDrive.Core.Tests.csproj -c Release --no-build --verbosity normal
-      - name: Run Live SDK & SyncEngine Tests (Real openlist.exe)
+      - name: Run Live SDK, Glass Engine & SyncEngine Tests (Real openlist.exe + glass-engine.exe)
         shell: pwsh
         env:
           OPENLIST_WIN_EXE: ${{ github.workspace }}\Vendor\openlist-win\openlist.exe
+          GLASS_ENGINE_WIN_EXE: ${{ github.workspace }}\Vendor\glass-engine-win-x64\glass-engine.exe
         run: |
           dotnet test windows/tests/OpenListDrive.SDK.Tests/OpenListDrive.SDK.Tests.csproj -c Release --verbosity normal
           dotnet test windows/tests/OpenListDrive.SyncEngine.Tests/OpenListDrive.SyncEngine.Tests.csproj -c Release --verbosity normal
@@ -393,3 +439,18 @@ jobs:
           path: out/
           if-no-files-found: error
           compression-level: 6
+
+  verification-gate:
+    name: All 4 Platforms Tested & Verified Gate
+    runs-on: ubuntu-latest
+    needs:
+      - engine-go-tests
+      - e2e-4platform-simulation
+      - kmp-shared-core
+      - apple-macos-and-ios
+      - windows-x64
+      - windows-arm64
+      - android-apk
+    steps:
+      - name: Summarize full 4-platform verification
+        run: echo "All Go (-race), Playwright 4-device E2E, KMP, Windows, macOS, iOS/LiveContainer, and Android test suites PASSED."

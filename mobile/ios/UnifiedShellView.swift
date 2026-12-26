@@ -232,7 +232,7 @@ struct IOSUnifiedShellView: View {
         case "seek":
             if let sec = (payload["position_sec"] as? NSNumber)?.doubleValue { audio.seek(to: max(0, sec)) }
         case "set_volume":
-            if let vol = (payload["volume"] as? NSNumber)?.floatValue { audio.volume = max(0, min(1, vol)) }
+            if let vol = (payload["volume"] as? NSNumber)?.doubleValue { audio.setVolume(vol) }
         case "toggle_shuffle": audio.toggleShuffle()
         case "cycle_repeat": audio.cycleRepeat()
         case "apply_melox_audio":

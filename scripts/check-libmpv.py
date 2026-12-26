@@ -45,7 +45,10 @@ def expect(prop, goal):
     raise RuntimeError(f'libmpv {prop}: expected {goal}, saw {value.value}')
 with tempfile.TemporaryDirectory() as tmp:
     try:
-        for key,val in [(b'config',b'no'),(b'vo',b'null'),(b'ao',b'null'),(b'pause',b'yes')]:
+        for key,val in [(b'config',b'no'),(b'load-scripts',b'no'),(b'osc',b'no'),
+                        (b'input-default-bindings',b'no'),(b'input-vo-keyboard',b'no'),
+                        (b'osd-level',b'0'),(b'keep-open',b'yes'),(b'network-timeout',b'24'),
+                        (b'hwdec',b'auto-safe'),(b'vo',b'null'),(b'ao',b'null'),(b'pause',b'yes')]:
             assert option(handle,key,val)>=0
         assert init(handle)>=0
         media = Path(tmp)/'seek.wav'
@@ -57,6 +60,9 @@ with tempfile.TemporaryDirectory() as tmp:
         for position in [13,2,16,4]:
             send(b'seek',str(position).encode(),b'absolute+exact')
             expect(b'time-pos',position)
+        for position in [2,11,4,15,3,9,7,17]:
+            send(b'seek',str(position).encode(),b'absolute+exact')
+        expect(b'time-pos',17)
         print('libmpv asynchronous seek and reverse seek OK')
     finally:
         destroy(handle)

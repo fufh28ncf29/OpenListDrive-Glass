@@ -17,6 +17,12 @@ enum FileSortOrder: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+struct MacFolderTransferRequest: Identifiable {
+    let id = UUID()
+    let move: Bool
+    let items: [RemoteFileItem]
+}
+
 struct FileBrowserView: View {
     @Bindable var coordinator: AppCoordinator
     private var sidecarService: MediaSidecarGeneratorService { MediaSidecarGeneratorService.shared }
@@ -29,9 +35,8 @@ struct FileBrowserView: View {
     @ViewState private var newFolderName = ""
     @ViewState private var renameTarget: RemoteFileItem?
     @ViewState private var renameText = ""
-    @ViewState private var moveTargets: [RemoteFileItem] = []
-    @ViewState private var showMoveAlert = false
-    @ViewState private var moveDestinationPath = "/"
+    @ViewState private var folderTransferRequest: MacFolderTransferRequest?
+    @ViewState private var lastSelectionAnchorPath: String?
     @ViewState private var migrateTarget: RemoteFileItem?
     @ViewState private var previewSession: MediaGallerySession?
     @ViewState private var isDropTargeted = false
@@ -146,10 +151,17 @@ struct FileBrowserView: View {
                         }
                         return .ignored
                     }
+                    .onKeyPress(.escape) {
+                        if !coordinator.selectedItemPaths.isEmpty {
+                            coordinator.selectedItemPaths.removeAll()
+                            return .handled
+                        }
+                        return .ignored
+                    }
                 }
 
-                // Floating Apple Liquid Glass Batch Action Dock
-                if selectedItems.count > 1 {
+                // Floating Apple Liquid Glass Batch Action Dock (visible whenever 1+ items selected!)
+                if !selectedItems.isEmpty {
                     floatingMultiSelectDock
                         .padding(.bottom, 18)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -313,14 +325,23 @@ struct FileBrowserView: View {
                 }
             }
         }
-        .alert("移动到目标目录", isPresented: $showMoveAlert) {
-            TextField("目标路径（如 /local/Archive）", text: $moveDestinationPath)
-            Button("取消", role: .cancel) { moveTargets = [] }
-            Button("移动") {
-                let targets = moveTargets
-                let dst = moveDestinationPath
-                moveTargets = []
-                Task { await coordinator.moveItems(targets, toDestinationDir: dst) }
+        .sheet(item: $folderTransferRequest) { req in
+            MacCloudFolderPickerSheet(
+                coordinator: coordinator,
+                initialPath: coordinator.currentPath,
+                title: req.move ? "移动已选的 \(req.items.count) 项到目录…" : "复制已选的 \(req.items.count) 项到目录…",
+                confirmLabel: req.move ? "移动到此目录" : "复制到此目录",
+                blockedSourceDirs: req.move ? req.items.filter(\.isDir).map(\.path) : []
+            ) { dstDir in
+                let items = req.items
+                let isMove = req.move
+                Task {
+                    if isMove {
+                        await coordinator.moveItems(items, toDestinationDir: dstDir)
+                    } else {
+                        await coordinator.copyItems(items, toDestinationDir: dstDir)
+                    }
+                }
             }
         }
         .sheet(item: $migrateTarget) { item in
@@ -630,19 +651,36 @@ struct FileBrowserView: View {
                 Divider().frame(height: 16)
 
                 Button {
+                    if coordinator.selectedItemPaths.count == sortedItems.count {
+                        coordinator.selectedItemPaths.removeAll()
+                    } else {
+                        coordinator.selectedItemPaths = Set(sortedItems.map(\.path))
+                    }
+                } label: {
+                    Label(coordinator.selectedItemPaths.count == sortedItems.count ? "全不选" : "全选", systemImage: "checkmark.circle")
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("a", modifiers: .command)
+
+                Button {
                     Task { await coordinator.downloadItemsBatch(selectedItems) }
                 } label: {
-                    Label("批量下载", systemImage: "arrow.down.circle")
+                    Label("下载", systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.borderless)
 
                 if coordinator.canModifyCurrentDirectory {
                     Button {
-                        moveTargets = selectedItems
-                        moveDestinationPath = coordinator.currentPath
-                        showMoveAlert = true
+                        folderTransferRequest = MacFolderTransferRequest(move: true, items: selectedItems)
                     } label: {
-                        Label("移动…", systemImage: "folder")
+                        Label("移动到…", systemImage: "folder")
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button {
+                        folderTransferRequest = MacFolderTransferRequest(move: false, items: selectedItems)
+                    } label: {
+                        Label("复制到…", systemImage: "doc.on.doc")
                     }
                     .buttonStyle(.borderless)
 
@@ -663,7 +701,7 @@ struct FileBrowserView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("取消选择")
+                .help("取消选择 (Esc)")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -711,14 +749,29 @@ struct FileBrowserView: View {
                             siteID: siteID,
                             allowVideoFrameFallback: allowVideoFrames,
                             onSelect: {
-                                if NSEvent.modifierFlags.contains(.command) {
+                                let flags = NSEvent.modifierFlags
+                                if flags.contains(.shift),
+                                   let anchor = lastSelectionAnchorPath,
+                                   let startIdx = sortedItems.firstIndex(where: { $0.path == anchor }),
+                                   let endIdx = sortedItems.firstIndex(where: { $0.path == item.path }) {
+                                    let lo = min(startIdx, endIdx)
+                                    let hi = max(startIdx, endIdx)
+                                    let rangePaths = Set(sortedItems[lo...hi].map(\.path))
+                                    if flags.contains(.command) {
+                                        coordinator.selectedItemPaths.formUnion(rangePaths)
+                                    } else {
+                                        coordinator.selectedItemPaths = rangePaths
+                                    }
+                                } else if flags.contains(.command) {
                                     if coordinator.selectedItemPaths.contains(item.path) {
                                         coordinator.selectedItemPaths.remove(item.path)
                                     } else {
                                         coordinator.selectedItemPaths.insert(item.path)
                                     }
+                                    lastSelectionAnchorPath = item.path
                                 } else {
                                     coordinator.selectedItemPaths = [item.path]
+                                    lastSelectionAnchorPath = item.path
                                 }
                                 coordinator.inspectedItem = item
                             },
@@ -884,20 +937,22 @@ struct FileBrowserView: View {
             Button("跨网盘复制 / 安全迁移…") { migrateTarget = item }
         }
         if coordinator.canModifyCurrentDirectory {
+            let batchTargets = coordinator.selectedItemPaths.contains(item.path) && !selectedItems.isEmpty
+                ? selectedItems
+                : [item]
             Divider()
             Button("重命名…") {
                 renameTarget = item
                 renameText = item.name
             }
-            Button("移动到…") {
-                let targets = selectedItems.isEmpty ? [item] : selectedItems
-                moveTargets = targets
-                moveDestinationPath = coordinator.currentPath
-                showMoveAlert = true
+            Button(batchTargets.count > 1 ? "移动选中的 \(batchTargets.count) 项到…" : "移动到…") {
+                folderTransferRequest = MacFolderTransferRequest(move: true, items: batchTargets)
             }
-            Button("删除", role: .destructive) {
-                let toDelete = selectedItems.isEmpty ? [item] : selectedItems
-                Task { await coordinator.deleteItems(toDelete) }
+            Button(batchTargets.count > 1 ? "复制选中的 \(batchTargets.count) 项到…" : "复制到…") {
+                folderTransferRequest = MacFolderTransferRequest(move: false, items: batchTargets)
+            }
+            Button(batchTargets.count > 1 ? "删除选中的 \(batchTargets.count) 项" : "删除", role: .destructive) {
+                Task { await coordinator.deleteItems(batchTargets) }
             }
         }
     }
@@ -1552,5 +1607,226 @@ private struct DirectoryScrollPositionBridge: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.detach()
+    }
+}
+
+// MARK: - Navigable Cloud Folder Picker Sheet (macOS Move / Copy)
+
+private struct MacCloudFolderPickerSheet: View {
+    @Bindable var coordinator: AppCoordinator
+    let initialPath: String
+    let title: String
+    let confirmLabel: String
+    let blockedSourceDirs: [String]
+    let onConfirm: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var currentPath: String
+    @State private var folders: [RemoteFileItem] = []
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var showNewFolderField = false
+    @State private var newFolderName = ""
+
+    init(
+        coordinator: AppCoordinator,
+        initialPath: String,
+        title: String,
+        confirmLabel: String,
+        blockedSourceDirs: [String],
+        onConfirm: @escaping (String) -> Void
+    ) {
+        self.coordinator = coordinator
+        self.initialPath = OpenListPath.normalize(initialPath)
+        self.title = title
+        self.confirmLabel = confirmLabel
+        self.blockedSourceDirs = blockedSourceDirs.map { OpenListPath.normalize($0) }
+        self.onConfirm = onConfirm
+        _currentPath = State(initialValue: OpenListPath.normalize(initialPath))
+    }
+
+    private func isBlocked(_ path: String) -> Bool {
+        let norm = OpenListPath.normalize(path)
+        return blockedSourceDirs.contains { blocked in
+            norm == blocked || norm.hasPrefix(blocked + "/")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text(title)
+                    .font(.headline)
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    if currentPath != "/" {
+                        currentPath = OpenListPath.parent(of: currentPath)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up")
+                }
+                .disabled(currentPath == "/")
+                .help("返回上一级目录")
+
+                Button {
+                    Task { await loadFolders(refresh: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新目录")
+
+                Text(currentPath)
+                    .font(.callout.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                Button {
+                    showNewFolderField.toggle()
+                } label: {
+                    Label("新建", systemImage: "folder.badge.plus")
+                }
+            }
+
+            if showNewFolderField {
+                HStack(spacing: 8) {
+                    TextField("输入新文件夹名称", text: $newFolderName)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await createSubfolder() } }
+                    Button("创建") {
+                        Task { await createSubfolder() }
+                    }
+                    .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            Group {
+                if isLoading {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在读取云端目录…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage {
+                    VStack(spacing: 8) {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                        Button("重试") { Task { await loadFolders(refresh: true) } }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if folders.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("此目录下无子文件夹，可直接点右下角确认选定此处")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(folders) { dir in
+                        let blocked = isBlocked(dir.path)
+                        Button {
+                            if !blocked { currentPath = dir.path }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "folder.fill")
+                                    .foregroundStyle(blocked ? Color.secondary : Color.accentColor)
+                                Text(blocked ? "\(dir.name)（当前选中项，不可移入）" : dir.name)
+                                    .foregroundStyle(blocked ? .secondary : .primary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if !blocked {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(blocked)
+                    }
+                    .listStyle(.inset)
+                }
+            }
+            .frame(height: 300)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            HStack {
+                if isBlocked(currentPath) {
+                    Text("不能移动到自身或其子目录")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("目标：\(currentPath)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+                Button(confirmLabel) {
+                    onConfirm(currentPath)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isBlocked(currentPath))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 480)
+        .task(id: currentPath) {
+            await loadFolders(refresh: false)
+        }
+    }
+
+    private func loadFolders(refresh: Bool) async {
+        guard let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else {
+            errorMessage = "当前站点未连接"
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let listing = try await client.listAllEntries(path: currentPath, refresh: refresh)
+            folders = listing.items
+                .filter(\.isDir)
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    private func createSubfolder() async {
+        let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let site = coordinator.selectedSite, let client = coordinator.client(for: site.id) else { return }
+        let newPath = OpenListPath.joining(currentPath, name)
+        do {
+            try await client.mkdir(path: newPath)
+            newFolderName = ""
+            showNewFolderField = false
+            currentPath = newPath
+        } catch {
+            errorMessage = "新建文件夹失败：\(error.localizedDescription)"
+        }
     }
 }

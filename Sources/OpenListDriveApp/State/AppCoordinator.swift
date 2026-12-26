@@ -957,11 +957,42 @@ public final class AppCoordinator {
         }
     }
 
+    public func copyItems(_ items: [RemoteFileItem], toDestinationDir dstDir: String) async {
+        guard let site = selectedSite, !items.isEmpty else { return }
+        let normDst = OpenListPath.normalize(dstDir)
+        guard !site.isPathProtectedReadOnly(normDst) else {
+            bannerError = "目标路径受只读保护，禁止复制入内"
+            return
+        }
+        let grouped = Dictionary(grouping: items, by: { $0.parentPath })
+        do {
+            if let client = clients[site.id] {
+                for (srcDir, group) in grouped {
+                    _ = try await client.copy(srcDir: srcDir, dstDir: normDst, names: group.map(\.name))
+                }
+            } else {
+                bannerError = "当前站点未连接，无法执行云端复制"
+                return
+            }
+            selectedItemPaths.removeAll()
+            await invalidateDirectoryCaches(siteID: site.id, paths: [normDst])
+            await loadDirectory(path: currentPath, recordHistory: false, refresh: true)
+            bannerInfo = "已提交复制 \(items.count) 项到 \(normDst)"
+        } catch {
+            bannerError = "复制失败: \(error.localizedDescription)"
+        }
+    }
+
     public func moveItems(_ items: [RemoteFileItem], toDestinationDir dstDir: String) async {
         guard let site = selectedSite, !items.isEmpty else { return }
         let normDst = OpenListPath.normalize(dstDir)
         guard !site.isPathProtectedReadOnly(normDst) else {
             bannerError = "目标路径受只读保护，禁止移入"
+            return
+        }
+        // Prevent moving a folder into itself or one of its descendants
+        if items.contains(where: { $0.isDir && (normDst == $0.path || normDst.hasPrefix($0.path + "/")) }) {
+            bannerError = "不能将文件夹移动到自身或其子目录中"
             return
         }
         let grouped = Dictionary(grouping: items, by: { $0.parentPath })
@@ -972,14 +1003,25 @@ public final class AppCoordinator {
                 }
             } else if let client = clients[site.id] {
                 for (srcDir, group) in grouped {
+                    if OpenListPath.normalize(srcDir) == normDst { continue }
                     try await client.move(srcDir: srcDir, dstDir: normDst, names: group.map(\.name))
                 }
             }
             selectedItemPaths.removeAll()
+            await invalidateDirectoryCaches(siteID: site.id, paths: Array(grouped.keys) + [normDst])
             await loadDirectory(path: currentPath, recordHistory: false, refresh: true)
             bannerInfo = "已移动 \(items.count) 项到 \(normDst)"
         } catch {
             bannerError = "移动失败: \(error.localizedDescription)"
+        }
+    }
+
+    private func invalidateDirectoryCaches(siteID: UUID, paths: [String]) async {
+        for raw in paths {
+            let norm = OpenListPath.normalize(raw)
+            memoryDirectoryCache.removeValue(forKey: "\(siteID.uuidString)|\(norm)")
+            try? await database?.invalidateDirectoryCache(siteID: siteID, dirPath: norm)
+            await rcloneMountManager.refreshRemoteParent(siteID: siteID, remotePath: norm == "/" ? "/_" : norm + "/_")
         }
     }
 
@@ -1243,11 +1285,30 @@ public final class AppCoordinator {
             return
         }
         let creds = try? credentialStore.load(for: site.id)
+        var effectivePass = creds?.password ?? ""
+        if !site.isWebDAV, let davURL = site.webDAVEndpointURL, let client = clients[site.id] {
+            let check = await client.ensureWebDAVWriteAccess(
+                webDAVURL: davURL,
+                username: site.username,
+                password: effectivePass,
+                allowLocalAdminPasswordSync: site.isLocal
+            )
+            if !check.effectivePassword.isEmpty && check.effectivePassword != effectivePass {
+                effectivePass = check.effectivePassword
+                try? credentialStore.save(
+                    SiteCredentials(password: effectivePass, token: creds?.token, tokenUpdatedAt: creds?.tokenUpdatedAt),
+                    for: site.id
+                )
+            }
+            if !check.ready {
+                DiagnosticLogger.shared.warning("RcloneMount", "WebDAV preflight warning: \(check.diagnostic)")
+            }
+        }
         let cacheBase = container.rootURL.appendingPathComponent("Cache", isDirectory: true)
         do {
             let mounted = try await rcloneMountManager.mount(
                 site: site,
-                password: creds?.password ?? "",
+                password: effectivePass,
                 remoteRootPath: remoteRootPath,
                 preset: settings.rcloneMountPreset,
                 engine: settings.rcloneMacEngine,

@@ -205,6 +205,7 @@ public sealed partial class FileBrowserPage : Page
     public FileBrowserPage()
     {
         InitializeComponent();
+        KeyDown += Page_KeyDown;
         Loaded += (_, _) =>
         {
             _coordinator.DirectoryChanged += OnDirectoryChanged;
@@ -218,6 +219,98 @@ public sealed partial class FileBrowserPage : Page
             MediaSidecarGeneratorService.Shared.Changed -= OnSidecarServiceChanged;
             _thumbCts?.Cancel();
         };
+    }
+
+    private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or AutoSuggestBox or PasswordBox)
+            return;
+
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (ctrl && e.Key == Windows.System.VirtualKey.A)
+        {
+            SelectAllItems();
+            e.Handled = true;
+        }
+        else if (e.Key == Windows.System.VirtualKey.Escape && GetSelectedItems().Count > 0)
+        {
+            ClearSelection();
+            e.Handled = true;
+        }
+        else if (e.Key == Windows.System.VirtualKey.Delete && GetSelectedItems().Count > 0)
+        {
+            DeleteSelected_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (e.Key == Windows.System.VirtualKey.F2 && GetSelectedItems().Count == 1)
+        {
+            RenameSelected_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+    }
+
+    private ListViewBase ActiveView => _isGridMode ? FilesGridView : FilesListView;
+
+    private void SelectAllItems()
+    {
+        ActiveView.SelectAll();
+        UpdateMultiSelectBar();
+    }
+
+    private void ClearSelection()
+    {
+        FilesGridView.SelectedItems.Clear();
+        FilesListView.SelectedItems.Clear();
+        if (MultiSelectToggleBtn is not null && MultiSelectToggleBtn.IsChecked == true)
+        {
+            MultiSelectToggleBtn.IsChecked = false;
+            ApplySelectionMode(multiple: false);
+        }
+        UpdateMultiSelectBar();
+    }
+
+    private void ApplySelectionMode(bool multiple)
+    {
+        var mode = multiple ? ListViewSelectionMode.Multiple : ListViewSelectionMode.Extended;
+        FilesGridView.SelectionMode = mode;
+        FilesListView.SelectionMode = mode;
+    }
+
+    private void MultiSelectToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var multiple = MultiSelectToggleBtn.IsChecked == true;
+        ApplySelectionMode(multiple);
+        UpdateMultiSelectBar();
+    }
+
+    private void FilesContainer_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdateMultiSelectBar();
+
+    private void SelectAll_Click(object sender, RoutedEventArgs e) => SelectAllItems();
+    private void ClearSelection_Click(object sender, RoutedEventArgs e) => ClearSelection();
+
+    private void UpdateMultiSelectBar()
+    {
+        if (MultiSelectActionBar is null || MultiSelectCountText is null) return;
+        var items = GetSelectedItems();
+        var multipleOn = MultiSelectToggleBtn?.IsChecked == true;
+        if (items.Count == 0 && !multipleOn)
+        {
+            MultiSelectActionBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        MultiSelectActionBar.Visibility = Visibility.Visible;
+        var dirCount = items.Count(i => i.IsDir);
+        var fileCount = items.Count - dirCount;
+        MultiSelectCountText.Text = items.Count == 0
+            ? "多选模式已开启 · 点击项目勾选（桌面端亦可直接按住 Ctrl / Shift 点击多选）"
+            : dirCount > 0 && fileCount > 0
+                ? $"已选 {items.Count} 项（{dirCount} 个文件夹 · {fileCount} 个文件）· 按住 Ctrl / Shift 可继续增减"
+                : dirCount > 0
+                    ? $"已选 {dirCount} 个文件夹 · 可一键移动 / 复制到目标目录"
+                    : $"已选 {fileCount} 个文件 · 按住 Ctrl / Shift 可继续增减";
     }
 
     private void OnSidecarServiceChanged() => DispatcherQueue.TryEnqueue(RefreshSidecarBanner);
@@ -332,7 +425,8 @@ public sealed partial class FileBrowserPage : Page
             ? $"  •  已智能隐藏 {analysis.HiddenSidecarPaths.Count} 个 .nfo / -poster / -thumb 附属文件并加载海报大图"
             : "";
         StatusMetaText.Text = $"{_tiles.Count} 项{hiddenNote}";
-        FooterIndexText.Text = $"本地目录索引：{_coordinator.LocalIndexDirectoryCount} 目录 / {_coordinator.LocalIndexItemCount} 项  •  双击视频在线流式预览，双击图片 ←/→ 翻页，拖入文件直接上传";
+        FooterIndexText.Text = $"本地目录索引：{_coordinator.LocalIndexDirectoryCount} 目录 / {_coordinator.LocalIndexItemCount} 项  •  Ctrl/Shift 点击多选移动或复制，双击预览，拖入文件直接上传";
+        UpdateMultiSelectBar();
     }
 
     private void ApplyActiveViewBinding()
@@ -618,15 +712,25 @@ public sealed partial class FileBrowserPage : Page
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is FileTileViewModel tile)
         {
-            if (_isGridMode) FilesGridView.SelectedItem = tile;
-            else FilesListView.SelectedItem = tile;
+            var view = ActiveView;
+            // CRITICAL Windows Explorer behavior: if the right-clicked item is ALREADY part of
+            // a Ctrl/Shift multi-selection, KEEP the entire selection intact instead of wiping it!
+            if (!view.SelectedItems.Contains(tile))
+            {
+                view.SelectedItems.Clear();
+                view.SelectedItem = tile;
+            }
+            UpdateMultiSelectBar();
         }
     }
 
     private async void FilesContainer_Tapped(object sender, TappedRoutedEventArgs e)
     {
+        // When touch multi-select checkbox mode is enabled, let ListView/GridView handle checkbox toggle!
+        if (MultiSelectToggleBtn?.IsChecked == true)
+            return;
         // Touch & Pen devices (e.g., ROG Flow Z13 / 幻X 2025 tablet mode): single tap opens directly!
-        // Mouse/trackpad keeps classic desktop selection + double-click behavior.
+        // Mouse/trackpad keeps classic desktop selection (Ctrl+Click / Shift+Click) + double-click behavior.
         if (e.PointerDeviceType is not (Microsoft.UI.Input.PointerDeviceType.Touch or Microsoft.UI.Input.PointerDeviceType.Pen))
             return;
         if ((e.OriginalSource as FrameworkElement)?.DataContext is not FileTileViewModel tile)
@@ -904,6 +1008,146 @@ public sealed partial class FileBrowserPage : Page
             _coordinator.PostInfo(msg);
         }
         catch (Exception ex) { _coordinator.PostError($"创建分享失败：{ex.Message}"); }
+    }
+
+    private async void MoveSelected_Click(object sender, RoutedEventArgs e)
+        => await MoveOrCopySelectedToFolderAsync(move: true);
+
+    private async void CopySelected_Click(object sender, RoutedEventArgs e)
+        => await MoveOrCopySelectedToFolderAsync(move: false);
+
+    private static string TopMountSegment(string remotePath)
+    {
+        var norm = OpenListPath.Normalize(remotePath).Trim('/');
+        if (string.IsNullOrEmpty(norm)) return "";
+        var slash = norm.IndexOf('/');
+        return slash < 0 ? norm : norm[..slash];
+    }
+
+    private async Task MoveOrCopySelectedToFolderAsync(bool move)
+    {
+        if (_coordinator.SelectedSite is not { } site || _coordinator.GetClient(site.Id) is not { } client)
+        {
+            _coordinator.PostError("请先连接 OpenList 站点");
+            return;
+        }
+        var items = GetSelectedItems();
+        if (items.Count == 0)
+        {
+            _coordinator.PostInfo("请先按住 Ctrl / Shift 点击选择要操作的文件夹或文件（或点击顶部「多选」按钮）");
+            return;
+        }
+
+        var blockedDirs = move
+            ? items.Where(i => i.IsDir).Select(i => i.Path).ToList()
+            : [];
+
+        var picker = new CloudFolderPickerDialog(
+            client,
+            _coordinator.CurrentPath,
+            title: move ? $"移动已选的 {items.Count} 项到目录…" : $"复制已选的 {items.Count} 项到目录…",
+            primaryButtonText: move ? "移动到此目录" : "复制到此目录",
+            blockedSourceDirs: blockedDirs)
+        {
+            XamlRoot = XamlRoot
+        };
+
+        if (await picker.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        var dstDir = OpenListPath.Normalize(picker.SelectedFolderPath);
+        if (site.IsPathProtectedReadOnly(dstDir))
+        {
+            _coordinator.PostError("目标目录已启用只读保护，禁止写入");
+            return;
+        }
+
+        if (move && items.Any(i => i.IsDir && (dstDir.Equals(i.Path, StringComparison.OrdinalIgnoreCase)
+            || dstDir.StartsWith(i.Path + "/", StringComparison.OrdinalIgnoreCase))))
+        {
+            _coordinator.PostError("不能将文件夹移动到自身或其子目录中");
+            return;
+        }
+
+        var grouped = items.GroupBy(i => OpenListPath.Normalize(i.ParentPath)).ToList();
+        var dstTop = TopMountSegment(dstDir);
+        var serverDone = 0;
+        var crossDriveQueued = 0;
+
+        try
+        {
+            foreach (var group in grouped)
+            {
+                var srcDir = group.Key;
+                var list = group.ToList();
+                if (move && srcDir.Equals(dstDir, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var sameStorage = !string.IsNullOrEmpty(dstTop)
+                    && string.Equals(TopMountSegment(srcDir), dstTop, StringComparison.OrdinalIgnoreCase);
+
+                if (sameStorage)
+                {
+                    try
+                    {
+                        var names = list.Select(i => i.Name).ToList();
+                        if (move)
+                            await client.MoveAsync(srcDir, dstDir, names);
+                        else
+                            await client.CopyAsync(srcDir, dstDir, names);
+
+                        serverDone += list.Count;
+                        _coordinator.InvalidateRemoteDirectoryCache(site.Id, srcDir);
+                        _coordinator.InvalidateRemoteDirectoryCache(site.Id, dstDir);
+                        continue;
+                    }
+                    catch (Exception ex)
+                    {
+                        // If underlying driver rejects server-side move/copy, fall back cleanly to verified cross-drive pipeline!
+                        OpenListDrive.Core.Logging.DiagnosticLogger.Shared.Warn("FileBrowser",
+                            $"Server-side {(move ? "move" : "copy")} '{srcDir}' -> '{dstDir}' failed ({ex.Message}); falling back to TransferEngine.");
+                    }
+                }
+
+                // Cross-storage or driver fallback -> verified TransferEngine copy / move!
+                foreach (var item in list)
+                {
+                    if (item.IsDir)
+                    {
+                        crossDriveQueued += await _coordinator.TransferEngine.EnqueueCrossDriveFolderAsync(
+                            site.Id, item.Path, site.Id, dstDir,
+                            deleteSourceAfterVerifiedCopy: move,
+                            origin: TransferOrigin.FileBrowser,
+                            originDetail: move ? $"跨盘移动 → {dstDir}" : $"跨盘复制 → {dstDir}");
+                    }
+                    else
+                    {
+                        await _coordinator.TransferEngine.EnqueueCrossDriveAsync(
+                            site.Id, item.Path, site.Id, OpenListPath.Join(dstDir, item.Name),
+                            deleteSourceAfterVerifiedCopy: move,
+                            totalBytes: item.Size,
+                            origin: TransferOrigin.FileBrowser,
+                            originDetail: move ? $"跨盘移动 → {dstDir}" : $"跨盘复制 → {dstDir}");
+                        crossDriveQueued++;
+                    }
+                }
+            }
+
+            ClearSelection();
+            if (serverDone > 0)
+            {
+                await _coordinator.LoadDirectoryAsync(_coordinator.CurrentPath, recordHistory: false, refresh: true);
+                _coordinator.PostInfo($"已{(move ? "移动" : "复制")} {serverDone} 项到 {dstDir}");
+            }
+            if (crossDriveQueued > 0)
+            {
+                _coordinator.PostInfo($"检测到跨网盘操作，已将 {crossDriveQueued} 个文件加入「任务中心」安全{(move ? "迁移" : "复制")}队列 → {dstDir}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _coordinator.PostError($"{(move ? "移动" : "复制")}失败：{ex.Message}");
+        }
     }
 
     private async void CopyToCloudDrive_Click(object sender, RoutedEventArgs e)

@@ -168,3 +168,65 @@ func TestDoubanFreeScraperExplicitTMDBAndIMDbBridge(t *testing.T) {
 		t.Fatalf("expected Douban->TMDB bridge to TMDB #11, got %+v", bestBridged)
 	}
 }
+
+func TestEmbeddedPinyinObfuscationAndCase0212Rejection(t *testing.T) {
+	// 1. Multi-letter embedded pinyin (`疑犯zhui踪`), single-letter (`士兵t击`), and divider+letter (`怪丨奇w语`)
+	qPOI := ExpandCensoredQueries("疑犯zhui踪")
+	if len(qPOI) == 0 || qPOI[0] != "疑犯" {
+		t.Fatalf("expected unmasked anchor '疑犯' first for '疑犯zhui踪', got %v", qPOI)
+	}
+	qSoldier := ExpandCensoredQueries("士兵t击")
+	if len(qSoldier) == 0 || qSoldier[0] != "士兵" {
+		t.Fatalf("expected unmasked anchor '士兵' first for '士兵t击', got %v", qSoldier)
+	}
+	qStranger := ExpandCensoredQueries("怪丨奇w语")
+	if len(qStranger) == 0 || qStranger[0] != "怪奇" {
+		t.Fatalf("expected unmasked anchor '怪奇' first for '怪丨奇w语', got %v", qStranger)
+	}
+
+	// 2. Wildcard token DP: 1 embedded pinyin token = 1 Han wildcard (similarity ~0.98!), while garbage `Case 0212` is rejected!
+	if sim := TitleSimilarity("疑犯zhui踪", "疑犯追踪"); sim < 0.95 {
+		t.Fatalf("expected 疑犯zhui踪 vs 疑犯追踪 >= 0.95, got %.3f", sim)
+	}
+	if sim := TitleSimilarity("疑犯zhui踪", "Case 0212"); sim >= 0.25 {
+		t.Fatalf("expected 疑犯zhui踪 vs Case 0212 < 0.25, got %.3f", sim)
+	}
+	if sim := TitleSimilarity("士兵t击", "士兵突击"); sim < 0.95 {
+		t.Fatalf("expected 士兵t击 vs 士兵突击 >= 0.95, got %.3f", sim)
+	}
+	if sim := TitleSimilarity("怪丨奇w语", "怪奇物语"); sim < 0.95 {
+		t.Fatalf("expected 怪丨奇w语 vs 怪奇物语 >= 0.95, got %.3f", sim)
+	}
+	if sim := TitleSimilarity("X战警", "X战警"); sim != 1.0 {
+		t.Fatalf("exact match 'X战警' must remain 1.0, got %.3f", sim)
+	}
+	if sim := TitleSimilarity("老爸老妈烂漫史", "老爸老妈的浪漫史"); sim < 0.70 {
+		t.Fatalf("typo-tolerant '老爸老妈烂漫史' vs '老爸老妈的浪漫史' must be >= 0.70, got %.3f", sim)
+	}
+
+	// 3. PickBestCandidate MUST reject `Case 0212` and pick `疑犯追踪`!
+	if picked, sc := PickBestCandidate("疑犯zhui踪", "", "tv", nil, []MatchCandidate{
+		{Source: "tmdb", ExternalID: 99999, Kind: "tv", Title: "Case 0212"},
+	}); picked != nil {
+		t.Fatalf("must strictly reject 'Case 0212' for '疑犯zhui踪', got %+v score=%.3f", picked, sc)
+	}
+
+	y2011 := 2011
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/j/subject_suggest" && r.URL.Query().Get("q") == "疑犯" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "5980670", "title": "疑犯追踪", "sub_title": "Person of Interest", "year": "2011", "type": "tv", "img": "https://img1.doubanio.com/poi.jpg"},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]any{})
+	}))
+	defer mock.Close()
+
+	scFree := New(Config{DoubanBase: mock.URL, DoubanMobileBase: mock.URL, ImdbBase: mock.URL})
+	best, score := scFree.SmartMatch(context.Background(), "tv", "疑犯zhui踪", "", &y2011, ExplicitIDs{})
+	if best == nil || best.Title != "疑犯追踪" || best.ExternalID != 5980670 || score < 0.95 {
+		t.Fatalf("expected '疑犯zhui踪' to match '疑犯追踪' via free Douban, got %+v score=%.3f", best, score)
+	}
+}

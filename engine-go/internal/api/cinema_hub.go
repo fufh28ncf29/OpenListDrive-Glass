@@ -1812,6 +1812,17 @@ func (s *Server) registerCinemaHub() {
 		}
 		card, ok := lib.CardsByKey[seriesKey]
 		if !ok {
+			if rootDir := db.NormalizePath(r.URL.Query().Get("root_dir")); rootDir != "/" {
+				for _, c := range lib.CardsByKey {
+					if strings.EqualFold(db.NormalizePath(c.RootDir), rootDir) {
+						card = c
+						ok = true
+						break
+					}
+				}
+			}
+		}
+		if !ok {
 			http.Error(w, "series not found", http.StatusNotFound)
 			return
 		}
@@ -2089,14 +2100,16 @@ func (s *Server) registerCinemaHub() {
 			return
 		}
 		var req struct {
-			SiteID    string `json:"site_id"`
-			SeriesKey string `json:"series_key"`
-			Kind      string `json:"kind"` // movie | tv | anime
-			Source    string `json:"source"`
-			TmdbID    int    `json:"tmdb_id"`
-			BangumiID int    `json:"bangumi_id"`
-			DoubanID  int    `json:"douban_id"`
-			ImdbID    string `json:"imdb_id"`
+			SiteID           string `json:"site_id"`
+			SeriesKey        string `json:"series_key"`
+			RootDir          string `json:"root_dir,omitempty"`
+			PrimaryVideoPath string `json:"primary_video_path,omitempty"`
+			Kind             string `json:"kind"` // movie | tv | anime
+			Source           string `json:"source"`
+			TmdbID           int    `json:"tmdb_id"`
+			BangumiID        int    `json:"bangumi_id"`
+			DoubanID         int    `json:"douban_id"`
+			ImdbID           string `json:"imdb_id"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -2112,6 +2125,23 @@ func (s *Server) registerCinemaHub() {
 			return
 		}
 		card, ok := lib.CardsByKey[req.SeriesKey]
+		if !ok {
+			// Fallback lookup by primary_video_path or root_dir so rapid retries or key switches NEVER 404!
+			wantVideo := db.NormalizePath(req.PrimaryVideoPath)
+			wantRoot := db.NormalizePath(req.RootDir)
+			for _, c := range lib.CardsByKey {
+				if wantVideo != "/" && strings.EqualFold(db.NormalizePath(c.PrimaryVideoPath), wantVideo) {
+					card = c
+					ok = true
+					break
+				}
+				if wantRoot != "/" && strings.EqualFold(db.NormalizePath(c.RootDir), wantRoot) {
+					card = c
+					ok = true
+					break
+				}
+			}
+		}
 		if !ok {
 			http.Error(w, "series not found", http.StatusNotFound)
 			return
@@ -2190,13 +2220,32 @@ func (s *Server) registerCinemaHub() {
 				ol.HTTP = photosDirectHTTP
 			}
 		}
-		newKey, wbCount, wbDirs := s.persistRichSeries(ctx, req.SiteID, card, details, richEps, true, true, ol)
+		// Persist DB metadata immediately; for multi-season shows (>6 files) run cloud NFO/poster writeback
+		// asynchronously so the modal responds in <1s instead of blocking HTTP for 2 minutes!
+		asyncWriteback := ol != nil && len(card.AllRemotePaths) > 6
+		var syncOL *renamer.OpenListClient
+		if !asyncWriteback {
+			syncOL = ol
+		}
+		newKey, wbCount, wbDirs := s.persistRichSeries(ctx, req.SiteID, card, details, richEps, true, true, syncOL)
+		if asyncWriteback {
+			siteCopy := req.SiteID
+			cardCopy := *card
+			detailsCopy := *details
+			epsCopy := append([]scraper.RichEpisodeDetails(nil), richEps...)
+			go func() {
+				bgCtx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+				defer cancel()
+				_, _ = s.writebackSeriesAssetsToCloud(bgCtx, siteCopy, &cardCopy, &detailsCopy, epsCopy, true, ol)
+			}()
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":              true,
 			"new_series_key":  newKey,
 			"title":           details.Title,
 			"episodes_meta":   len(richEps),
 			"writeback_files": wbCount,
+			"writeback_async": asyncWriteback,
 			"affected_dirs":   wbDirs,
 		})
 	})

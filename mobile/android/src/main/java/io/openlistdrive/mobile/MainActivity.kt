@@ -634,6 +634,16 @@ private fun FileBrowserScreen(
                         modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { isSelecting = !isSelecting; selectedPaths = emptySet() },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                if (isSelecting) Icons.Default.Close else Icons.Default.CheckCircleOutline,
+                                if (isSelecting) "退出多选" else "多选操作",
+                                tint = if (isSelecting) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                            )
+                        }
                         IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.AddCircleOutline, "上传文件")
                         }
@@ -924,6 +934,13 @@ private fun FileBrowserScreen(
                             Icon(Icons.Default.PhotoLibrary, null); Spacer(Modifier.width(10.dp)); Text("设为时光相册目录", Modifier.weight(1f))
                         }
                     }
+                    TextButton(onClick = {
+                        actionMenuEntry = null
+                        isSelecting = true
+                        selectedPaths = selectedPaths + entry.path
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.CheckCircleOutline, null); Spacer(Modifier.width(10.dp)); Text("多选此项（进入多选模式）", Modifier.weight(1f))
+                    }
                     TextButton(onClick = { actionMenuEntry = null; pendingTransfer = "复制" to listOf(entry.name) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(10.dp)); Text("复制到其他云盘 / 目录", Modifier.weight(1f))
                     }
@@ -949,16 +966,28 @@ private fun FileBrowserScreen(
     }
 
     pendingTransfer?.let { (mode, names) ->
+        val blockedDirs = if (mode == "移动") {
+            displayed.filter { it.dir && it.name in names }.map { it.path }.toSet()
+        } else {
+            emptySet()
+        }
         FolderPickerDialog(
             drive = drive,
             title = "选择${mode}目标目录",
+            initialPath = path,
+            blockedSourceDirs = blockedDirs,
             onDismiss = { pendingTransfer = null },
             onSelect = { dstDir ->
                 pendingTransfer = null
+                if (mode == "移动" && dstDir == path) {
+                    statusToast = "目标目录与当前目录相同"
+                    return@FolderPickerDialog
+                }
                 scope.launch {
                     runCatching {
                         if (mode == "复制") drive.copy(path, dstDir, names) else drive.move(path, dstDir, names)
                     }.onSuccess {
+                        cache.memory.remove(setOf(path, dstDir))
                         statusToast = "已提交$mode ${names.size} 项至 $dstDir"
                         isSelecting = false; selectedPaths = emptySet()
                         if (mode == "移动") load(true)
@@ -2053,15 +2082,25 @@ private fun ThumbImage(
 internal fun FolderPickerDialog(
     drive: Drive,
     title: String,
+    initialPath: String = "/",
+    blockedSourceDirs: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
-    var current by remember { mutableStateOf("/") }
+    val scope = rememberCoroutineScope()
+    var current by remember { mutableStateOf(initialPath.ifBlank { "/" }) }
     var dirs by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var showNewFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var errText by remember { mutableStateOf<String?>(null) }
+
+    fun isBlocked(candidate: String): Boolean =
+        blockedSourceDirs.any { b -> candidate == b || candidate.startsWith("$b/") }
 
     LaunchedEffect(current) {
         loading = true
+        errText = null
         dirs = runCatching {
             val batch = drive.directories.memory[current]?.takeIf { it.fresh() }?.batch ?: drive.list(current, 1, false)
             batch.entries.filter { it.dir }
@@ -2073,31 +2112,85 @@ internal fun FolderPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 Text("当前：$current", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                if (current != "/") {
-                    TextButton(onClick = { current = current.substringBeforeLast('/').ifEmpty { "/" } }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (current != "/") {
+                        TextButton(onClick = { current = current.substringBeforeLast('/').ifEmpty { "/" } }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("上一级")
+                        }
+                    }
+                    TextButton(onClick = { showNewFolder = !showNewFolder }) {
+                        Icon(Icons.Default.AddCircleOutline, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("返回上一级")
+                        Text("新建文件夹")
                     }
                 }
+                if (showNewFolder) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newFolderName,
+                            onValueChange = { newFolderName = it },
+                            placeholder = { Text("文件夹名称") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = newFolderName.isNotBlank(),
+                            onClick = {
+                                val trimmed = newFolderName.trim()
+                                val target = if (current == "/") "/$trimmed" else "$current/$trimmed"
+                                scope.launch {
+                                    runCatching { drive.mkdir(target) }
+                                        .onSuccess {
+                                            drive.directories.memory.remove(setOf(current))
+                                            newFolderName = ""
+                                            showNewFolder = false
+                                            current = target
+                                        }
+                                        .onFailure { errText = "新建失败：${it.message}" }
+                                }
+                            }
+                        ) { Text("创建") }
+                    }
+                }
+                errText?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     items(dirs, key = { it.path }) { d ->
+                        val blocked = isBlocked(d.path)
                         Row(
-                            Modifier.fillMaxWidth().clickable { current = d.path }.padding(vertical = 10.dp, horizontal = 4.dp),
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = !blocked) { current = d.path }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Default.Folder,
+                                null,
+                                tint = if (blocked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
+                            )
                             Spacer(Modifier.width(10.dp))
-                            Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (blocked) "${d.name}（不可移入）" else d.name,
+                                color = if (blocked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         },
-        confirmButton = { Button(onClick = { onSelect(current) }) { Text("选定此处") } },
+        confirmButton = {
+            Button(enabled = !isBlocked(current), onClick = { onSelect(current) }) { Text("选定此处") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
 }

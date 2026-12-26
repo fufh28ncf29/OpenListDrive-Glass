@@ -1,5 +1,7 @@
-// Wildcard-aware fuzzy title matching, censored Chinese cloud-drive query expansion,
-// and explicit media ID extraction (adapted from MoviePilot, FuzzySharp & Filmly/网易爆米花 principles).
+// Wildcard-aware fuzzy title matching, censored Chinese cloud-drive query expansion
+// (including embedded multi-letter pinyin obfuscations like `疑犯zhui踪`, `士兵t击`, `怪丨奇w语`,
+// `x球大战`, `R 瑞克和莫D`), and explicit media ID extraction
+// (adapted from MoviePilot, FuzzySharp & Filmly/网易爆米花 principles).
 package scraper
 
 import (
@@ -25,8 +27,8 @@ func (e ExplicitIDs) Any() bool {
 }
 
 const (
-	// MinAutoMatchScore prevents garbage auto-matches (such as scraping "tmdb-1061474" -> "Netflix Tudum 2025"
-	// or "唐顿庄园" -> "唐宫夜宴" or "V世代" -> "V for Victory").
+	// MinAutoMatchScore prevents garbage auto-matches (such as scraping "tmdb-1061474" -> "Netflix Tudum 2025",
+	// "疑犯zhui踪" -> "Case 0212", or "唐顿庄园" -> "唐宫夜宴").
 	MinAutoMatchScore = 0.55
 )
 
@@ -38,6 +40,10 @@ var (
 
 	// Leading single-letter cloud-drive catalog index prefix, e.g. `R 瑞克和莫D`, `S 星球大战`, `A 阿凡达`
 	leadingCatalogLetterRx = regexp.MustCompile(`^[A-Za-z][\s._-]+([\p{Han}])`)
+
+	// Standard Mandarin Pinyin syllable matcher (recognizes `zhui`, `biao`, `nian`, `you`, `tu`, `wu`, `xing`, etc.
+	// while rejecting non-pinyin English acronyms like `hbo`, `bbc`, `nhk`, `tvb`, `imax`, `vip`, `cctv`).
+	pinyinSyllableRx = regexp.MustCompile(`^(?:zh|ch|sh|[bpmfdtnlgkhjqxzcsryw])?(?:iang|iong|uang|ang|eng|ing|ong|uai|iao|ian|uan|van|ai|ei|ui|ao|ou|iu|ie|ve|er|an|en|in|un|vn|ia|ua|uo|a|o|e|i|u|v)$`)
 )
 
 // ExtractExplicitIDs scans a full path or name for explicit TMDB / IMDb / Douban / Bangumi IDs.
@@ -74,66 +80,159 @@ func hasHan(s string) bool {
 	return false
 }
 
-// isWildcardMaskRune returns true for characters commonly used in Chinese cloud-drive shares
-// to bypass keyword censorship: `x球大战`, `*球大战`, `?球大战`, `_球大战`, `瑞克和莫D`, `权力的Y戏`.
-func isWildcardMaskAt(runes []rune, idx int) bool {
-	r := runes[idx]
+func isASCIILetter(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+func isObfuscationSep(r rune) bool {
 	switch r {
-	case '*', '?', '？', '_', '○', '〇', '□', '■', '×':
+	case '丨', '｜', '|', '·', '•', '—', '～', '~', '／', '/':
 		return true
-	}
-	// Single ASCII letter adjacent to a Han character (not part of a multi-letter English word or Roman numeral like "V世代"?)
-	// Wait: distinguish real brand titles like "V世代" (known 1-letter + CJK) vs obfuscation:
-	//   - 'x' / 'X' adjacent to Han is ALMOST ALWAYS a censorship wildcard (`x球大战`, `复仇者x盟`, `星球x战`).
-	//   - An interior or trailing single Latin letter adjacent to >=2 Han runes (`瑞克和莫D`, `权力的Y戏`, `复仇者L盟`)
-	//     is almost always a pinyin-initial censorship placeholder!
-	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
-		prevASCII := idx > 0 && ((runes[idx-1] >= 'a' && runes[idx-1] <= 'z') || (runes[idx-1] >= 'A' && runes[idx-1] <= 'Z'))
-		nextASCII := idx+1 < len(runes) && ((runes[idx+1] >= 'a' && runes[idx+1] <= 'z') || (runes[idx+1] >= 'A' && runes[idx+1] <= 'Z'))
-		if prevASCII || nextASCII {
-			return false
-		}
-		prevHan := idx > 0 && isHanRune(runes[idx-1])
-		nextHan := idx+1 < len(runes) && isHanRune(runes[idx+1])
-		if r == 'x' || r == 'X' {
-			return prevHan || nextHan
-		}
-		// Count total Han runes in the string: e.g. `瑞克和莫D` (4 Han + 1 trailing letter), `权力的Y戏` (4 Han + 1 middle letter)
-		hanCount := 0
-		for _, rr := range runes {
-			if isHanRune(rr) {
-				hanCount++
-			}
-		}
-		// Keep short real titles like `V世代` (2 Han, leading 'V') intact as literal, while treating
-		// middle/trailing single-letter substitutions in >=3-char CJK titles (`瑞克和莫D`, `哈利B特`) as wildcards!
-		if hanCount >= 3 && (prevHan || (idx > 0 && nextHan)) {
-			return true
-		}
 	}
 	return false
 }
 
+func isExplicitMaskSymbol(r rune) bool {
+	switch r {
+	case '*', '?', '？', '_', '○', '〇', '□', '■', '×':
+		return true
+	}
+	return false
+}
+
+func isPinyinSyllable(s string) bool {
+	low := strings.ToLower(s)
+	if len(low) < 2 || len(low) > 6 {
+		return false
+	}
+	return pinyinSyllableRx.MatchString(low)
+}
+
+// stripInlineObfuscators cleans cloud-drive censorship dividers inserted inside CJK titles
+// (e.g. `怪丨奇w语` -> `怪奇w语`, `星|球|大|战` -> `星球大战`, `R 瑞克和莫D` -> `瑞克和莫D`).
+func stripInlineObfuscators(raw string) string {
+	s := strings.TrimSpace(leadingCatalogLetterRx.ReplaceAllString(strings.TrimSpace(raw), "$1"))
+	if !hasHan(s) {
+		return s
+	}
+	runes := []rune(s)
+	out := make([]rune, 0, len(runes))
+	for i, r := range runes {
+		if isObfuscationSep(r) {
+			prevWord := i > 0 && (isHanRune(runes[i-1]) || isASCIILetter(runes[i-1]))
+			nextWord := i+1 < len(runes) && (isHanRune(runes[i+1]) || isASCIILetter(runes[i+1]))
+			if prevWord && nextWord {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+type queryToken struct {
+	literal  rune
+	wildcard bool
+	hint     string // original masked ASCII/pinyin text (e.g. "zhui", "t", "w", "x")
+}
+
+// tokenizeQuery turns a normalized query into comparable tokens, collapsing Chinese cloud-drive
+// censorship wildcards AND embedded pinyin syllables into single wildcard tokens:
+//   - `疑犯zhui踪` -> [`疑`, `犯`, *, `踪`]  (4 tokens! matches `疑犯追踪` at 0.98!)
+//   - `士兵t击`    -> [`士`, `兵`, *, `击`]  (4 tokens! matches `士兵突击` at 0.98!)
+//   - `怪丨奇w语`  -> [`怪`, `奇`, *, `语`]  (4 tokens! matches `怪奇物语` at 0.98!)
+//   - `x球大战`    -> [*, `球`, `大`, `战`]  (4 tokens! matches `星球大战` at 0.98!)
+//   - `R 瑞克和莫D` -> [`瑞`, `克`, `和`, `莫`, *] (5 tokens! matches `瑞克和莫蒂` at 0.98!)
+//   - `V世代`      -> [`v`, `世`, `代`]     (protected! leading single non-'x' letter with 2 Han)
+func tokenizeQuery(raw string) ([]queryToken, bool) {
+	cleaned := stripInlineObfuscators(raw)
+	runes := []rune(strings.ToLower(cleaned))
+
+	hanCount := 0
+	for _, r := range runes {
+		if isHanRune(r) {
+			hanCount++
+		}
+	}
+
+	var tokens []queryToken
+	hasMask := false
+	for i := 0; i < len(runes); {
+		r := runes[i]
+		if isExplicitMaskSymbol(r) {
+			tokens = append(tokens, queryToken{wildcard: true, hint: string(r)})
+			hasMask = true
+			i++
+			continue
+		}
+		if isASCIILetter(r) {
+			j := i
+			for j < len(runes) && isASCIILetter(runes[j]) {
+				j++
+			}
+			word := string(runes[i:j])
+			prevHan := i > 0 && isHanRune(runes[i-1])
+			nextHan := j < len(runes) && isHanRune(runes[j])
+
+			treatAsWildcard := false
+			if hanCount >= 2 {
+				switch {
+				// 1. Embedded right between two Han characters: `疑犯zhui踪`, `士兵t击`, `怪奇w语`, `权力的you戏`
+				case prevHan && nextHan && len(word) <= 6 && (len(word) == 1 || isPinyinSyllable(word)):
+					treatAsWildcard = true
+				// 2. Leading `x` before Han (`x球大战`) or leading pinyin syllable (`xing球大战`)
+				case !prevHan && nextHan && i == 0 && (word == "x" || (len(word) >= 2 && len(word) <= 6 && isPinyinSyllable(word))):
+					treatAsWildcard = true
+				// 3. Trailing single letter after >=3 Han (`瑞克和莫D`) or trailing pinyin syllable (`庆余nian`, `狂biao`)
+				case prevHan && !nextHan && ((len(word) == 1 && (hanCount >= 3 || word == "x")) || (len(word) >= 2 && len(word) <= 6 && isPinyinSyllable(word))):
+					treatAsWildcard = true
+				}
+			}
+
+			if treatAsWildcard {
+				tokens = append(tokens, queryToken{wildcard: true, hint: word})
+				hasMask = true
+			} else {
+				for _, ch := range word {
+					tokens = append(tokens, queryToken{literal: ch})
+				}
+			}
+			i = j
+			continue
+		}
+		if isHanRune(r) || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			tokens = append(tokens, queryToken{literal: r})
+		}
+		i++
+	}
+	return tokens, hasMask
+}
+
 // ExpandCensoredQueries produces prioritized search queries for normal AND obfuscated/censored cloud-drive names.
 // Examples:
-//   - "x球大战" -> ["x球大战", "球大战"]
-//   - "R 瑞克和莫D" -> ["瑞克和莫D", "瑞克和莫"]
-//   - "权力的Y戏" -> ["权力的Y戏", "权力的", "权力"]
-//   - "封神第一部：朝歌风云" -> ["封神第一部：朝歌风云", "封神第一部"]
+//   - "疑犯zhui踪" -> ["疑犯", "疑犯踪", "疑犯zhui踪"]
+//   - "士兵t击"    -> ["士兵", "士兵击", "士兵t击"]
+//   - "怪丨奇w语"  -> ["怪奇", "怪奇语", "怪奇w语"]
+//   - "x球大战"    -> ["球大战", "x球大战"]
+//   - "R 瑞克和莫D" -> ["瑞克和莫", "瑞克和莫D"]
+//   - "老爸老妈烂漫史" -> ["老爸老妈烂漫史", "老爸老妈"]
 func ExpandCensoredQueries(raw string) []string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil
 	}
+	stripped := stripInlineObfuscators(s)
+	tokens, hasMask := tokenizeQuery(stripped)
+
 	seen := map[string]bool{}
 	var out []string
 	add := func(q string) {
 		q = strings.TrimSpace(q)
-		if q == "" || len([]rune(q)) < 2 {
-			// Allow 1-char only if it equals the whole original input
-			if q == "" || q != s {
-				return
-			}
+		if q == "" {
+			return
+		}
+		if len([]rune(q)) < 2 && q != s {
+			return
 		}
 		low := strings.ToLower(q)
 		if !seen[low] {
@@ -142,40 +241,26 @@ func ExpandCensoredQueries(raw string) []string {
 		}
 	}
 
-	// Strip leading single-letter catalog prefix like "R 瑞克和莫D" -> "瑞克和莫D" first!
-	stripped := leadingCatalogLetterRx.ReplaceAllString(s, "$1")
-	add(stripped)
-	add(s)
-
-	// Detect wildcard/obfuscation positions and extract clean unmasked contiguous CJK segments
-	runes := []rune(stripped)
-	hasMask := false
-	var cleanBuf []rune
-	var segs []string
-	var curSeg []rune
-	for i, r := range runes {
-		if isWildcardMaskAt(runes, i) {
-			hasMask = true
-			if len(curSeg) > 0 {
-				segs = append(segs, string(curSeg))
-				curSeg = nil
-			}
-			continue
-		}
-		cleanBuf = append(cleanBuf, r)
-		if isHanRune(r) || unicode.IsLetter(r) || unicode.IsDigit(r) {
-			curSeg = append(curSeg, r)
-		} else if len(curSeg) > 0 {
-			segs = append(segs, string(curSeg))
-			curSeg = nil
-		}
-	}
-	if len(curSeg) > 0 {
-		segs = append(segs, string(curSeg))
-	}
-
 	if hasMask {
-		// Prioritize the longest unmasked segment (e.g., "球大战" for "x球大战", "瑞克和莫" for "瑞克和莫D")!
+		// Extract contiguous unmasked segments (e.g. `疑犯zhui踪` -> ["疑犯", "踪"]; `x球大战` -> ["球大战"])
+		var segs []string
+		var cur []rune
+		var joined []rune
+		for _, tk := range tokens {
+			if tk.wildcard {
+				if len(cur) > 0 {
+					segs = append(segs, string(cur))
+					cur = nil
+				}
+				continue
+			}
+			cur = append(cur, tk.literal)
+			joined = append(joined, tk.literal)
+		}
+		if len(cur) > 0 {
+			segs = append(segs, string(cur))
+		}
+		// Prioritize the longest clean unmasked anchor FIRST (both TMDB & Douban immediately return the real show!)
 		sort.SliceStable(segs, func(i, j int) bool {
 			return len([]rune(segs[i])) > len([]rune(segs[j]))
 		})
@@ -184,14 +269,14 @@ func ExpandCensoredQueries(raw string) []string {
 				add(seg)
 			}
 		}
-		joined := strings.TrimSpace(string(cleanBuf))
-		if len([]rune(joined)) >= 2 {
-			add(joined)
+		if len(joined) >= 2 {
+			add(string(joined))
 		}
-		// Put unmasked anchor ahead of masked raw form when query clearly has wildcard `x`/`*`/`?`
-		if len(out) >= 2 && (strings.ContainsAny(stripped, "*?？_") || strings.HasPrefix(strings.ToLower(stripped), "x")) {
-			out[0], out[1] = out[1], out[0]
-		}
+		add(stripped)
+		add(s)
+	} else {
+		add(stripped)
+		add(s)
 	}
 
 	// Subtitle fallback for colon-separated Chinese titles (e.g. "封神第一部：朝歌风云" -> "封神第一部")
@@ -203,11 +288,24 @@ func ExpandCensoredQueries(raw string) []string {
 			}
 		}
 	}
+
+	// Typo-resilient prefix fallback for long pure-CJK titles (>= 5 Han chars, e.g. `老爸老妈烂漫史` -> `老爸老妈`)
+	if !hasMask && hasHan(stripped) {
+		hanRunes := make([]rune, 0, len(stripped))
+		for _, r := range stripped {
+			if isHanRune(r) {
+				hanRunes = append(hanRunes, r)
+			}
+		}
+		if len(hanRunes) >= 5 {
+			add(string(hanRunes[:4]))
+		}
+	}
 	return out
 }
 
 func normalizeForCompare(s string) []rune {
-	s = strings.TrimSpace(leadingCatalogLetterRx.ReplaceAllString(strings.TrimSpace(s), "$1"))
+	s = stripInlineObfuscators(s)
 	var out []rune
 	for _, r := range strings.ToLower(s) {
 		if isHanRune(r) || unicode.IsLetter(r) || unicode.IsDigit(r) || r == '*' || r == '?' || r == '_' {
@@ -218,30 +316,32 @@ func normalizeForCompare(s string) []rune {
 }
 
 // TitleSimilarity computes a 0..1 similarity score between query and candidate title,
-// with native wildcard/censorship awareness (`x球大战` vs `星球大战` ≈ 0.98, `瑞克和莫D` vs `瑞克和莫蒂` ≈ 0.98)
-// while strictly rejecting unrelated titles (`tmdb 1061474` vs `Netflix Tudum 2025` ≈ 0.12, `唐顿庄园` vs `唐宫夜宴` = 0.25).
+// with native wildcard & embedded-pinyin censorship awareness:
+//   - `疑犯zhui踪` vs `疑犯追踪` ≈ 0.98 (while vs `Case 0212` ≈ 0.04!)
+//   - `士兵t击`    vs `士兵突击` ≈ 0.98
+//   - `怪丨奇w语`  vs `怪奇物语` ≈ 0.98
+//   - `x球大战`    vs `星球大战` ≈ 0.98
+//   - `R 瑞克和莫D` vs `瑞克和莫蒂` ≈ 0.98
+//   - `X战警`      vs `X战警`    = 1.00 (exact match preserved!)
+//   - `tmdb-1061474` vs `Netflix Tudum 2025` ≈ 0.12 (strictly rejected!)
 func TitleSimilarity(query, candidate string) float64 {
-	qRunes := normalizeForCompare(query)
+	qRaw := normalizeForCompare(query)
 	cRunes := normalizeForCompare(candidate)
-	if len(qRunes) == 0 || len(cRunes) == 0 {
+	if len(qRaw) == 0 || len(cRunes) == 0 {
 		return 0
 	}
-	if string(qRunes) == string(cRunes) {
+	if string(qRaw) == string(cRunes) {
 		return 1.0
 	}
 
-	// Mark wildcard mask positions in query (e.g. 'x' in "x球大战", 'd' in "瑞克和莫d", '*' in "哈利*特")
-	qMask := make([]bool, len(qRunes))
-	maskCount := 0
-	for i := range qRunes {
-		if isWildcardMaskAt(qRunes, i) {
-			qMask[i] = true
-			maskCount++
-		}
+	qTokens, hasMask := tokenizeQuery(query)
+	if len(qTokens) == 0 {
+		return 0
 	}
 
-	// Wildcard-weighted Levenshtein distance
-	m, n := len(qRunes), len(cRunes)
+	// Token-level wildcard-weighted Levenshtein distance:
+	// Each embedded pinyin token (`zhui`, `t`, `w`, `x`, `D`) is ONE single token matching ONE Han rune at cost 0.08!
+	m, n := len(qTokens), len(cRunes)
 	dp := make([][]float64, m+1)
 	for i := range dp {
 		dp[i] = make([]float64, n+1)
@@ -253,13 +353,17 @@ func TitleSimilarity(query, candidate string) float64 {
 		dp[0][j] = float64(j)
 	}
 	for i := 1; i <= m; i++ {
+		tk := qTokens[i-1]
 		for j := 1; j <= n; j++ {
 			subCost := 1.0
-			if qRunes[i-1] == cRunes[j-1] {
+			if !tk.wildcard && tk.literal == cRunes[j-1] {
 				subCost = 0.0
-			} else if qMask[i-1] && isHanRune(cRunes[j-1]) {
-				// Censorship wildcard (`x`, `*`, `D`) matches ANY 1 Han rune with tiny penalty!
+			} else if tk.wildcard && isHanRune(cRunes[j-1]) {
+				// Censorship wildcard (`zhui`, `t`, `w`, `x`, `D`, `*`) matches ANY 1 Han rune with tiny penalty!
 				subCost = 0.08
+			} else if tk.wildcard {
+				// Do NOT let a CJK censorship wildcard lazily match random English/digits (e.g. `Case 0212`)!
+				subCost = 0.85
 			}
 			del := dp[i-1][j] + 1.0
 			ins := dp[i][j-1] + 1.0
@@ -278,10 +382,10 @@ func TitleSimilarity(query, candidate string) float64 {
 
 	// Also check prefix/subtitle containment (e.g. query "星球大战" vs candidate "星球大战：新希望",
 	// OR query "封神第一部" vs candidate "封神第一部：朝歌风云")
-	qClean := make([]rune, 0, len(qRunes))
-	for i, r := range qRunes {
-		if !qMask[i] {
-			qClean = append(qClean, r)
+	qClean := make([]rune, 0, len(qTokens))
+	for _, tk := range qTokens {
+		if !tk.wildcard {
+			qClean = append(qClean, tk.literal)
 		}
 	}
 	qStr := string(qClean)
@@ -289,7 +393,7 @@ func TitleSimilarity(query, candidate string) float64 {
 	containSim := 0.0
 	if len(qClean) >= 2 && strings.Contains(cStr, qStr) {
 		ratio := float64(len(qClean)) / float64(len(cRunes))
-		if maskCount > 0 && len(cRunes) == len(qRunes) {
+		if hasMask && len(cRunes) == len(qTokens) {
 			containSim = 0.96
 		} else if strings.HasPrefix(cStr, qStr) && ratio >= 0.45 {
 			containSim = 0.72 + 0.24*ratio

@@ -377,16 +377,21 @@ public actor RcloneMountManager {
         // Start thin Local WebDAV Index & Junk-Filter Bridge in front of OpenList /dav!
         // Intercepts .DS_Store / ._* / Spotlight noise in memory and serves indexed directories from SQLite in <2ms!
         var bridge: LocalWebDAVBridge?
-        var effectiveWebDAVURL = webDAVURL
+        var effectiveWebDAVURL = webDAVURL.absoluteString.hasSuffix("/")
+            ? webDAVURL
+            : (URL(string: webDAVURL.absoluteString + "/") ?? webDAVURL)
         do {
-            let b = LocalWebDAVBridge(siteID: site.id, upstreamWebDAVURL: webDAVURL, database: database)
+            let b = LocalWebDAVBridge(siteID: site.id, upstreamWebDAVURL: effectiveWebDAVURL, database: database)
             _ = try await b.start()
             bridge = b
-            effectiveWebDAVURL = b.localWebDAVURL
+            effectiveWebDAVURL = b.localWebDAVURL.absoluteString.hasSuffix("/")
+                ? b.localWebDAVURL
+                : (URL(string: b.localWebDAVURL.absoluteString + "/") ?? b.localWebDAVURL)
         } catch {
             DiagnosticLogger.shared.warning("RcloneMount", "Local WebDAV bridge unavailable, falling back to direct OpenList WebDAV: \(error.localizedDescription)")
         }
 
+        let effectiveUser = site.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "admin" : site.username.trimmingCharacters(in: .whitespacesAndNewlines)
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: rcloneBin)
         proc.arguments = args
@@ -394,8 +399,8 @@ public actor RcloneMountManager {
         env["RCLONE_CONFIG_OPENLIST_TYPE"] = "webdav"
         env["RCLONE_CONFIG_OPENLIST_URL"] = effectiveWebDAVURL.absoluteString
         env["RCLONE_CONFIG_OPENLIST_VENDOR"] = "other"
-        if !site.username.isEmpty {
-            env["RCLONE_CONFIG_OPENLIST_USER"] = site.username
+        if !effectiveUser.isEmpty {
+            env["RCLONE_CONFIG_OPENLIST_USER"] = effectiveUser
         }
         if !obscuredPass.isEmpty {
             env["RCLONE_CONFIG_OPENLIST_PASS"] = obscuredPass
@@ -405,6 +410,7 @@ public actor RcloneMountManager {
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
+        DiagnosticLogger.shared.info("RcloneMount", "Launching rclone -> \(effectiveWebDAVURL.absoluteString) (user='\(effectiveUser)', hasPass=\(!obscuredPass.isEmpty), root='\(remoteRootPath)')")
 
         do {
             try proc.run()
@@ -571,7 +577,8 @@ public actor RcloneMountManager {
                 proc.standardError = errPipe
                 do {
                     try proc.run()
-                    if let data = (plainPassword + "\n").data(using: .utf8) {
+                    // Write raw UTF-8 password without CR/LF so rclone obscure never embeds newline bytes
+                    if let data = plainPassword.data(using: .utf8) {
                         inPipe.fileHandleForWriting.write(data)
                     }
                     try? inPipe.fileHandleForWriting.close()

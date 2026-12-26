@@ -201,6 +201,20 @@ func TestRealWorldFoldersSourceDirRenameAndExplicitIDs(t *testing.T) {
 		t.Fatalf("collection wrapper must keep child movie title, got: %+v", sw)
 	}
 
+	// 5b. Real 21:08 log folders: `【美剧】疑犯zhui踪1-5季`, `电视剧-旺达幻视-2021`, `美剧.老爸老妈烂漫史 .S01~S09`
+	poi := ParseMediaItem("/yidong/我的视频/【美剧】疑犯zhui踪1-5季/Season 01", "01.mkv", "tv")
+	if poi.Skip || poi.SeriesName != "疑犯zhui踪" || poi.Season != 1 || poi.Episode != 1 {
+		t.Fatalf("unexpected POI parse: %+v", poi)
+	}
+	wanda := ParseMediaItem("/yidong/我的视频/电视剧-旺达幻视-2021", "01.1080P.X264.AAC.mp4", "tv")
+	if wanda.SeriesName != "旺达幻视" || wanda.Year != "2021" {
+		t.Fatalf("unexpected WandaVision dash-year parse: %+v", wanda)
+	}
+	himym := ParseMediaItem("/yidong/我的视频/美剧.老爸老妈烂漫史 .S01~S09/S08", "05.mkv", "tv")
+	if himym.Skip || himym.SeriesName != "老爸老妈烂漫史" || himym.Season != 8 || himym.Episode != 5 {
+		t.Fatalf("unexpected HIMYM S01~S09 parse: %+v", himym)
+	}
+
 	// 6. End-to-end Plan + Apply with source-folder renaming (`超人（2025）` -> `超人 (2025)`) + explicit TMDB ID 1061474!
 	var renamedFiles [][2]string
 	var renamedDirs [][2]string

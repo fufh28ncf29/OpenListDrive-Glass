@@ -1908,8 +1908,14 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     }
     if (act === 'fm-pick' || act === 'fm-bind-id') {
       const d = state.detail;
-      if (!d) return;
-      let body = { site_id: SITE_ID, series_key: d.series_key, kind: (document.getElementById('fmKind') || {}).value || d.kind };
+      if (!d || state.bindingMatch) return;
+      let body = {
+        site_id: SITE_ID,
+        series_key: d.series_key,
+        root_dir: d.root_dir || '',
+        primary_video_path: d.primary_video_path || '',
+        kind: (document.getElementById('fmKind') || {}).value || d.kind
+      };
       if (act === 'fm-pick') {
         const c = (state.modal.results || [])[Number(el.getAttribute('data-idx') || 0)];
         if (!c) return;
@@ -1931,10 +1937,13 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
           else body.bangumi_id = idVal;
         }
       }
+      state.bindingMatch = true;
       toast('正在绑定整部剧集并拉取高清剧照与演职员表…', 5000);
       try {
         const res = await api('/v1/cinema/fix-match-series', { method: 'POST', body });
-        const wbMsg = (res.writeback_files || 0) > 0 ? `，已回传 ${res.writeback_files} 个 NFO/海报` : '';
+        const wbMsg = res.writeback_async
+          ? '，NFO/海报正在后台回传云盘原目录'
+          : ((res.writeback_files || 0) > 0 ? `，已回传 ${res.writeback_files} 个 NFO/海报` : '');
         toast(`已绑定为「${res.title}」（同步 ${res.episodes_meta || 0} 集剧照${wbMsg}）`, 4500);
         if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
           emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
@@ -1943,6 +1952,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         await loadHome(true);
         await openDetail(res.new_series_key || d.series_key);
       } catch(err) { toast('绑定失败：' + err.message, 4500); }
+      finally { state.bindingMatch = false; }
       return;
     }
 

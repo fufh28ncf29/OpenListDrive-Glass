@@ -159,7 +159,23 @@ public sealed class AppCoordinator
         CloudFilesProvider.CompleteTrackedTransferAsync = (taskId, ok, err)
             => TransferEngine.CompleteExternalTrackedTaskAsync(taskId, ok, err);
         CloudFilesProvider.ActivityRecorded += RecordCloudActivity;
+        CloudFilesProvider.RemoteDirectoryInvalidated += (siteId, dirPath) =>
+        {
+            var normDir = OpenListPath.Normalize(dirPath);
+            _memDirCache.TryRemove($"{siteId:D}::{normDir}", out _);
+            VirtualDriveManager.NotifyRemotePathChanged(siteId, normDir == "/" ? "/_" : normDir + "/_");
+            if (SelectedSiteId == siteId && OpenListPath.Normalize(CurrentPath) == normDir)
+                _ = LoadDirectoryAsync(CurrentPath, recordHistory: false, refresh: true);
+        };
 
+        VirtualDriveManager.CredentialsResynced = (siteId, newPass, newToken) =>
+        {
+            var prev = CredentialVault.Load(siteId);
+            CredentialVault.Save(siteId, new SiteCredentials(
+                newPass,
+                string.IsNullOrEmpty(newToken) ? prev?.Token : newToken,
+                !string.IsNullOrEmpty(newToken) ? DateTimeOffset.UtcNow : prev?.TokenUpdatedAt));
+        };
         VirtualDriveManager.EnqueueUploadTaskAsync = async (localPath, siteId, remotePath, origin, detail, deleteSrcAfter, onDone) =>
         {
             await TransferEngine.EnqueueUploadAsync(
@@ -189,6 +205,13 @@ public sealed class AppCoordinator
     public IReadOnlyList<CloudActivityEvent> GetRecentCloudActivitiesSnapshot()
     {
         lock (RecentCloudActivities) return RecentCloudActivities.ToList();
+    }
+
+    public void InvalidateRemoteDirectoryCache(Guid siteId, string dirPath)
+    {
+        var normDir = OpenListPath.Normalize(dirPath);
+        _memDirCache.TryRemove($"{siteId:D}::{normDir}", out _);
+        VirtualDriveManager.NotifyRemotePathChanged(siteId, normDir == "/" ? "/_" : normDir + "/_");
     }
 
     private void OnTransferCompleted(TransferTaskRecord task)

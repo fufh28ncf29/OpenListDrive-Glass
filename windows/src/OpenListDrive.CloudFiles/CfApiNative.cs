@@ -10,6 +10,35 @@ namespace OpenListDrive.CloudFiles;
 public static unsafe class CfApiNative
 {
     public const int S_OK = 0;
+    public const int STATUS_SUCCESS = 0x00000000;
+    public const int STATUS_ACCESS_DENIED = unchecked((int)0xC0000022);
+    public const int STATUS_CLOUD_FILE_UNSUCCESSFUL = unchecked((int)0xC000CF04);
+
+    [Flags]
+    public enum CF_CALLBACK_RENAME_FLAGS : uint
+    {
+        NONE = 0x00000000,
+        IS_DIRECTORY = 0x00000001,
+        SOURCE_IN_SCOPE = 0x00000002,
+        TARGET_IN_SCOPE = 0x00000004
+    }
+
+    [Flags]
+    public enum CF_UPDATE_FLAGS : uint
+    {
+        NONE = 0x00000000,
+        VERIFY_IN_SYNC = 0x00000001,
+        MARK_IN_SYNC = 0x00000002,
+        DEHYDRATE = 0x00000004,
+        ENABLE_ON_DEMAND_POPULATION = 0x00000008,
+        DISABLE_ON_DEMAND_POPULATION = 0x00000010,
+        REMOVE_FILE_IDENTITY = 0x00000020,
+        CLEAR_IN_SYNC = 0x00000040,
+        REMOVE_PROPERTY = 0x00000080,
+        PASSTHROUGH_FS_METADATA = 0x00000100,
+        ALWAYS_FULL = 0x00000200,
+        ALLOW_PARTIAL = 0x00000400
+    }
 
     [Flags]
     public enum CF_REGISTER_FLAGS : uint
@@ -400,6 +429,18 @@ public static unsafe class CfApiNative
         uint fileIdentityLength,
         CF_CONVERT_FLAGS convertFlags,
         out long convertUsn,
+        IntPtr overlapped);
+
+    [DllImport("cldapi.dll")]
+    public static extern int CfUpdatePlaceholder(
+        IntPtr fileHandle,
+        IntPtr fsMetadata,
+        IntPtr fileIdentity,
+        uint fileIdentityLength,
+        IntPtr dehydrateRangeArray,
+        uint dehydrateRangeCount,
+        CF_UPDATE_FLAGS updateFlags,
+        out long updateUsn,
         IntPtr overlapped);
 
     [DllImport("cldapi.dll")]

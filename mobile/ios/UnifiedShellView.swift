@@ -161,7 +161,7 @@ struct IOSUnifiedShellView: View {
         }
 
         let store = MobileCentersStore.shared
-        let scopePayloads: [[String: Any]] = store.scopes.map { sc in
+        var scopePayloads: [[String: Any]] = store.scopes.map { sc in
             [
                 "scope_id": sc.id,
                 "site_id": drive.siteID,
@@ -170,6 +170,12 @@ struct IOSUnifiedShellView: View {
                 "writeback_nfo": sc.writebackNfo,
                 "label": (sc.rootPath as NSString).lastPathComponent
             ]
+        }
+
+        let album = UserDefaults.standard.string(forKey: "albumRoot")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !album.isEmpty && album != "/" {
+            scopePayloads.append(["site_id": drive.siteID, "root_path": album, "kind": "photos",
+                                  "label": (album as NSString).lastPathComponent, "writeback_nfo": false])
         }
 
         let body: [String: Any] = [
@@ -195,6 +201,7 @@ struct IOSUnifiedShellView: View {
             ]
         ]
 
+        var bootstrapped = false
         if let bootURL = URL(string: "http://127.0.0.1:\(port)/v1/app/bootstrap"),
            let data = try? JSONSerialization.data(withJSONObject: body) {
             var req = URLRequest(url: bootURL)
@@ -203,7 +210,14 @@ struct IOSUnifiedShellView: View {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.httpBody = data
-            _ = try? await URLSession.shared.data(for: req)
+            if let (_, response) = try? await URLSession.shared.data(for: req) {
+                bootstrapped = (response as? HTTPURLResponse)?.statusCode == 200
+            }
+        }
+        guard bootstrapped else {
+            bootFailed = true
+            statusText = "本机引擎初始化失败，请重试"
+            return
         }
 
         let key = SHA256.hash(data: Data(("glass-app:" + token).utf8))

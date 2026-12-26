@@ -15,6 +15,21 @@ import java.security.MessageDigest
 @Config(sdk = [34], manifest = Config.NONE)
 class UnifiedShellContractTest {
     @Test
+    fun legacySnapshotIsReadOnlyAndRespectsSiteAndMediaKind() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = ctx.getSharedPreferences("android_music_v2", 0)
+        val raw = """[{"rootPath":"/music","kind":"movie"}]"""
+        prefs.edit().putString("scopes_one", raw).putString("scopes_two", "invalid").commit()
+        val scopes = legacyLibrarySnapshot(ctx, "one").getJSONArray("scopes")
+        assertEquals(1, scopes.length())
+        assertEquals("music", scopes.getJSONObject(0).getString("kind"))
+        assertEquals("/music", scopes.getJSONObject(0).getString("root_path"))
+        assertFalse(scopes.getJSONObject(0).getBoolean("writeback_nfo"))
+        assertEquals(0, legacyLibrarySnapshot(ctx, "two").getJSONArray("scopes").length())
+        assertEquals(raw, prefs.getString("scopes_one", ""))
+    }
+
+    @Test
     fun androidGlassEngineClient_bootstrapAndHostStateAndLyrics_workOverLoopback() {
         val server = MockWebServer()
         server.enqueue(MockResponse().setBody("""{"ok":true,"app_key":"abc"}"""))

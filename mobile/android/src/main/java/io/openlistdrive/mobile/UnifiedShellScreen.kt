@@ -139,7 +139,7 @@ internal fun AndroidUnifiedShellScreen(
             return@LaunchedEffect
         }
 
-        withContext(Dispatchers.IO) {
+        val bootstrapped = withContext(Dispatchers.IO) {
             val sitesArr = JSONArray()
             sites.forEach { s ->
                 sitesArr.put(
@@ -152,7 +152,7 @@ internal fun AndroidUnifiedShellScreen(
                         .put("auth_state", if (s.id == activeSiteId) "online" else "offline")
                 )
             }
-            val payload = JSONObject()
+            val payload = legacyLibrarySnapshot(ctx, drive.siteId)
                 .put("site_id", drive.siteId)
                 .put("openlist_url", drive.base)
                 .put("openlist_token", drive.token)
@@ -168,6 +168,11 @@ internal fun AndroidUnifiedShellScreen(
                         .put("detail", "四端统一 Liquid Glass 2.0 引擎")
                 )
             engine.bootstrapApp(payload.toString())
+        }
+        if (!bootstrapped) {
+            bootFailed = true
+            statusMessage = "本机引擎初始化失败，请重试"
+            return@LaunchedEffect
         }
 
         val key = MessageDigest.getInstance("SHA-256")

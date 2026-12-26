@@ -468,8 +468,10 @@ async function run() {
     assert.equal(await page.locator('.file-row', { hasText: '2026_川西航拍.mp4' }).count(), 1, 'Video row must render');
     assert.equal(await page.locator('.file-row .pill', { hasText: 'NFO' }).count(), 1, 'Video paired with NFO should show NFO badge');
 
+    await page.click('.file-options summary');
     await page.click('#toggleSidecarBtn');
     assert.equal(await page.locator('.file-row', { hasText: '2026_川西航拍.nfo' }).count(), 1, 'Toggling sidecar must reveal .nfo');
+    await page.click('.file-options summary');
     await page.click('#toggleSidecarBtn');
 
     // 1B. Multi-select + Cloud Folder Picker + Cross-Drive Streaming Move Fallback!
@@ -539,9 +541,9 @@ async function run() {
     await search.fill('疑犯追踪');
     await search.press('Enter');
     await page.locator('.file-row', { hasText: '疑犯追踪 S01E01' }).locator('.f-chk').click();
-    page.once('dialog', dialog => dialog.accept());
     const removal = page.waitForResponse(r => r.url().endsWith('/v1/app/fs/remove'));
     await page.click('#batchDeleteBtn');
+    await page.click('#driveConfirm');
     await removal;
     assert.deepEqual(mockState.removals.at(-1), { dir: '/夸克影视', names: ['疑犯追踪 S01E01 1080p.mkv'] });
 

@@ -473,7 +473,7 @@
 
     <div class="search-wrap">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input id="globalSearchInput" class="search-input" type="search" placeholder="搜索全部网盘与本地索引 (回车搜索)" aria-label="搜索全部网盘文件" />
+      <input id="globalSearchInput" class="search-input" type="search" placeholder="搜索文件或文件夹" aria-label="搜索全部网盘文件" />
     </div>
 
     <div class="topbar-right">
@@ -633,7 +633,7 @@
 
 <dialog id="nasDeviceDlg">
   <div class="dlg-head">
-    <div style="font-size:14px;font-weight:700;" id="nasDlgTitle">添加 / 编辑群晖 NAS 与下载器</div>
+    <div style="font-size:14px;font-weight:700;" id="nasDlgTitle">添加 / 编辑我的 NAS</div>
     <button type="button" class="btn btn-ghost btn-icon" data-close-dlg="nasDeviceDlg" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
   <form id="nasDeviceForm">
@@ -1068,6 +1068,7 @@
   }
 
   function switchNav(nav) {
+    if(state.nav!==nav)document.getElementById('workspaceScroll').scrollTop=0;
     state.nav = nav;
     document.querySelectorAll('[data-nav]').forEach(btn => {
       if (btn.dataset.nav === nav) btn.setAttribute('aria-current', 'page');
@@ -1421,16 +1422,15 @@
       </aside>` : '';
 
     return `
-      <div class="toolbar">
+      <div class="toolbar files-toolbar">
         <div style="display:flex;align-items:center;gap:6px;min-width:0;">
           ${state.currentPath !== '/' ? `<button type="button" id="parentDirBtn" class="btn btn-ghost btn-icon" aria-label="返回上级目录">${SVG.back}</button>` : ''}
           <div class="breadcrumbs">${state.searchMode ? `<span style="font-weight:700;">搜索结果：「${esc(state.searchQuery)}」</span><button type="button" class="btn btn-ghost btn-sm" id="exitSearchBtn">返回目录</button>` : crumbsHtml}</div>
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
           ${state.searchMode?'':`<button id="dualBtn" class="btn btn-ghost btn-sm" aria-pressed="${split()}">${split()?'单栏':'双栏'}</button>`}
-          <button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '已隐藏 NFO/海报' : '显示附属文件'}</button>
-          <button type="button" id="toggleViewModeBtn" class="btn btn-ghost btn-sm">${state.viewMode === 'list' ? SVG.grid + '<span>网格</span>' : SVG.list + '<span>列表</span>'}</button>
-          <button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button>
+          <button type="button" id="toggleViewModeBtn" aria-label="${state.viewMode==='list'?'网格视图':'列表视图'}" class="btn btn-ghost btn-sm">${state.viewMode === 'list' ? SVG.grid + '<span>网格</span>' : SVG.list + '<span>列表</span>'}</button>
+          <details class="file-options"><summary class="btn btn-ghost btn-sm" aria-label="文件选项">更多</summary><div><button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button><button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '已隐藏 NFO/海报' : '显示附属文件'}</button></div></details>
           <button type="button" id="uploadTopBtn" class="btn btn-primary btn-sm">${SVG.upload}<span>上传</span></button>
         </div>
       </div>
@@ -1471,8 +1471,8 @@
     return `
       <div class="toolbar">
         <div>
-          <div style="font-size:16px;font-weight:700;">传输与跨盘流式队列</div>
-          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">统一聚合本机原生传输（CFAPI / 下载）与引擎跨网盘零落盘流式中转任务</div>
+          <div style="font-size:16px;font-weight:700;">传输中心</div>
+          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">查看下载、同步和跨盘传输进度</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           <button type="button" id="clearDoneTransfersBtn" class="btn btn-ghost btn-sm">清理已完成</button>
@@ -1481,8 +1481,8 @@
 
       <div class="grid-3">
         <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">进行中任务</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;">${active.length}</div></div>
-        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">实时吞吐</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;color:var(--c-primary-fg);">${fmtSpeed(totalSpeed)}</div></div>
-        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">累计记录</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;color:var(--c-success);">${all.length}</div></div>
+        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">当前速度</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;color:var(--c-primary-fg);">${fmtSpeed(totalSpeed)}</div></div>
+        <div class="card card-pad"><div style="font-size:12px;color:var(--c-text-muted);">全部任务</div><div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;color:var(--c-success);">${all.length}</div></div>
       </div>
 
       <div class="seg-tabs" role="tablist">
@@ -1833,8 +1833,8 @@
     return `
       <div class="toolbar">
         <div>
-          <div style="font-size:16px;font-weight:700;">云盘挂载源与 OpenList 原生后台</div>
-          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">直连 OpenList Admin API，支持夸克网盘一键修复 native_proxy 与 WebDAV 写权限自愈</div>
+          <div style="font-size:16px;font-weight:700;">云盘与用户</div>
+          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">管理存储连接、用户和访问权限</div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" id="reloadStoragesBtn" class="btn btn-ghost btn-sm">重载全部挂载</button>
@@ -1901,8 +1901,8 @@
     return `
       <div class="toolbar">
         <div>
-          <div style="font-size:16px;font-weight:700;">系统挂载、双向同步与本机服务</div>
-          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">统一界面展示全部状态；点击系统级操作时自动调用当前设备薄原生桥接层</div>
+          <div style="font-size:16px;font-weight:700;">挂载与同步</div>
+          <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">管理本机磁盘、同步目录和后台服务</div>
         </div>
         <span class="pill ${svc.running === false ? 'pill-warn' : 'pill-success'} mono">${esc(svc.label || 'OpenList 本机引擎在线')}</span>
       </div>
@@ -1927,7 +1927,7 @@
           <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <span style="font-size:14px;font-weight:700;">按需同步占位符 (Windows CFAPI)</span>
-              <span class="pill pill-primary">${esc(ms.cfapi_state || '2MB 双缓冲就绪')}</span>
+              <span class="pill pill-primary">${esc(ms.cfapi_state || '等待状态')}</span>
             </div>
             <div style="font-size:12.5px;color:var(--c-text-muted);">支持“始终保留在设备 / 释放空间”双向同步与云盘内安全重命名移动保护。</div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;">
@@ -1939,7 +1939,7 @@
 
         <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:14px;font-weight:700;">本机 OpenList 内核与统一引擎</span>
+            <span style="font-size:14px;font-weight:700;">本机服务</span>
             <span class="pill pill-success mono">${esc(svc.port ? ('端口 ' + svc.port) : '127.0.0.1')}</span>
           </div>
           <div style="font-size:12.5px;color:var(--c-text-muted);">${esc(svc.detail || '内置 OpenList + Glass Go 引擎双核守护，支持全盘 SQLite 索引与断点恢复。')}</div>
@@ -1966,7 +1966,7 @@
 
       <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;">
         <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span style="font-size:13.5px;font-weight:700;">统一引擎与服务实时日志</span>
+          <span style="font-size:13.5px;font-weight:700;">服务日志</span>
           <span class="mono" style="font-size:11.5px;color:var(--c-text-muted);">最近 ${logs.length} 条</span>
         </div>
         <pre class="log-console">${esc(logs.slice(-80).join('\n') || '暂无日志输出')}</pre>
@@ -1979,40 +1979,40 @@
     const sc = state.syncConfig || {};
     return `
       <div>
-        <div style="font-size:16px;font-weight:700;">全局设置 · 一端导出，四端通用</div>
-        <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">Apple Liquid Glass 2.0 视觉、触控适配（幻X / iPad mini 8 / iPhone Duo / 触屏 MacBook Pro）与无中心云端同步</div>
+        <div style="font-size:16px;font-weight:700;">设置</div>
+        <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">调整外观、管理配置和跨设备同步</div>
       </div>
 
       <div class="grid-2">
         <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
-          <div style="font-size:13.5px;font-weight:700;">外观与多端触控体验</div>
+          <div style="font-size:13.5px;font-weight:700;">外观与操作</div>
           <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
-            <span>深色模式（Apple Liquid Glass Dark）</span>
+            <span>深色模式</span>
             <input type="checkbox" id="setDarkChk" ${state.theme==='dark'?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
           </label>
           <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
-            <span>降低透明度（遵循无障碍高对比模式）</span>
+            <span>降低透明度</span>
             <input type="checkbox" id="setReduceTransChk" ${state.reducedTransparency?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
           </label>
           <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
-            <span>大触控目标模式（44pt+，适合幻X与触屏 Mac）</span>
+            <span>增大触控区域</span>
             <input type="checkbox" id="setTouchLargeChk" ${state.touchLarge?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
           </label>
           <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:var(--c-muted);font-size:13px;cursor:pointer;">
-            <span>文件管理默认隐藏 NFO / Poster 附属文件</span>
+            <span>隐藏 NFO 和配套海报</span>
             <input type="checkbox" id="setHideSidecarChk" ${state.hideSidecar?'checked':''} style="width:18px;height:18px;cursor:pointer;" />
           </label>
         </div>
 
         <div class="card card-pad" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:13.5px;font-weight:700;">四端配置互导与诊断</div>
+            <div style="font-size:13.5px;font-weight:700;">配置与诊断</div>
             <div style="font-size:12.5px;color:var(--c-text-muted);line-height:1.55;">
               导出标准 JSON 配置包（包含媒体库目录、NAS 设备、刮削配置、歌单、书架、收藏与界面偏好），在 Windows / macOS / iOS / Android 任意一端导入即同步生效。
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button type="button" id="exportCfgBtn" class="btn btn-primary btn-sm">导出四端配置包</button>
+            <button type="button" id="exportCfgBtn" class="btn btn-primary btn-sm">导出配置</button>
             <button type="button" id="importCfgBtn" class="btn btn-ghost btn-sm">导入配置包</button>
             <button type="button" id="exportDiagBtn" class="btn btn-ghost btn-sm">一键导出诊断日志</button>
             <button type="button" class="btn btn-ghost btn-sm" data-host-act="open_native_settings">本机高级选项</button>
@@ -2023,14 +2023,14 @@
       <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div>
-            <div style="font-size:13.5px;font-weight:700;">无中心 .glass/ 云端元数据增量同步</div>
+            <div style="font-size:13.5px;font-weight:700;">跨设备同步</div>
             <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">开启后每两分钟通过选定站点的 /.glass/ 同步进度、收藏、歌单与批注。切换到其他站点时暂停。${sc.enabled && sc.site_id !== SITE_ID ? '（已暂停）' : ''}</div>
           </div>
           <span class="pill ${sc.enabled ? 'pill-success' : 'pill-muted'}">${sc.enabled ? '自动同步已开启' : '未开启'}</span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
           <button type="button" id="toggleGlassSyncBtn" class="btn btn-ghost btn-sm">${sc.enabled ? '关闭云端同步' : '开启云端同步'}</button>
-          <button type="button" id="runGlassSyncNowBtn" class="btn btn-primary btn-sm">立即执行增量同步</button>
+          <button type="button" id="runGlassSyncNowBtn" class="btn btn-primary btn-sm">立即同步</button>
         </div>
       </div>
     `;
@@ -2067,6 +2067,33 @@
     });
   }
 
+  function ask(title, initial='', danger=false, message='') {
+    return new Promise(resolve=>{
+      const dialog=document.createElement('dialog');
+      dialog.className='drive-ask';
+      dialog.innerHTML='<form method="dialog"><h2></h2><p></p><footer><button class="btn btn-ghost" value="cancel" formnovalidate>取消</button><button id="driveConfirm" value="ok" class="btn '+(danger?'btn-danger':'btn-primary')+'">'+(danger?'删除':'确定')+'</button></footer></form>';
+      dialog.querySelector('h2').textContent=title;
+      dialog.querySelector('p').textContent=message;
+      const input=document.createElement('input');
+      if(!danger){
+        input.value=initial;input.required=true;input.setAttribute('aria-label',title);
+        dialog.querySelector('footer').before(input);
+        input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();dialog.querySelector('#driveConfirm').click()}};
+        input.oninput=()=>input.setCustomValidity('');
+        dialog.querySelector('form').onsubmit=e=>{
+          if(e.submitter?.value==='cancel')return;
+          const v=input.value.trim();
+          if(!v || (/文件夹|重命名/.test(title)&&(['.','..'].includes(v)||/[\\/]/.test(v)))){
+            e.preventDefault();input.setCustomValidity('请输入有效名称或地址');input.reportValidity();
+          }
+        };
+      }
+      dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='ok'?(danger?true:input.value.trim()):null)};
+      document.body.append(dialog);dialog.showModal();
+      if(!danger){input.focus();input.setSelectionRange(0,initial.lastIndexOf('.')>0?initial.lastIndexOf('.'):initial.length)}
+    });
+  }
+
   function renderWorkspace() {
     DriveUI.dispose();
     const el = document.getElementById('workspaceScroll');
@@ -2076,7 +2103,18 @@
     else if (state.nav === 'cloud') el.innerHTML = renderCloudAdminView();
     else if (state.nav === 'mount') el.innerHTML = renderMountServiceView();
     else if (state.nav === 'settings') el.innerHTML = renderSettingsView();
+    el.dataset.page=state.nav;
     bindWorkspaceEvents();
+    el.querySelectorAll('button').forEach(btn=>{
+      const handler=btn.onclick;
+      if(handler?.constructor.name!=='AsyncFunction')return;
+      btn.onclick=async e=>{
+        if(btn.getAttribute('aria-busy')==='true')return;
+        btn.setAttribute('aria-busy','true');
+        try{await handler.call(btn,e)}catch(err){showToast(err.message||'操作失败，请重试')}
+        finally{btn.removeAttribute('aria-busy')}
+      };
+    });
   }
 
   function bindWorkspaceEvents() {
@@ -2095,6 +2133,12 @@
     const retryF = document.getElementById('retryFilesBtn');
     if (retryF) retryF.onclick = () => reloadPanes();
 
+    const options=el.querySelector('.file-options');
+    if(options){
+      options.addEventListener('focusout',()=>setTimeout(()=>{if(!options.contains(document.activeElement))options.open=false},0));
+      options.onkeydown=e=>{if(e.key==='Escape'){options.open=false;options.querySelector('summary').focus()}};
+      options.querySelectorAll('button').forEach(btn=>btn.addEventListener('click',()=>options.open=false));
+    }
     const toggleSc = document.getElementById('toggleSidecarBtn');
     if (toggleSc) toggleSc.onclick = () => {
       state.hideSidecar = !state.hideSidecar;
@@ -2110,7 +2154,7 @@
     };
     const mkdirTop = document.getElementById('mkdirTopBtn');
     if (mkdirTop) mkdirTop.onclick = async () => {
-      const nm = prompt('新建文件夹名称：');
+      const nm = await ask('新建文件夹名称：');
       if (!nm || !nm.trim()) return;
       const target = (state.currentPath === '/' ? '' : state.currentPath) + '/' + nm.trim();
       const res = await apiFetch('/v1/app/fs/mkdir', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: target }) });
@@ -2144,7 +2188,7 @@
     if (bRen) bRen.onclick = async () => {
       const p = Array.from(state.selectedPaths)[0];
       const oldName = p.split('/').pop();
-      const next = prompt('重命名为：', oldName);
+      const next = await ask('重命名为：', oldName);
       if (!next || !next.trim() || next.trim() === oldName) return;
       const res = await apiFetch('/v1/app/fs/rename', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: p, new_name: next.trim() }) });
       if (res.ok) { showToast('重命名成功'); reloadPanes(); }
@@ -2155,7 +2199,7 @@
       const batch = selectedBatch();
       if (!batch) return;
       const { dir, names } = batch;
-      if (!confirm(`确定删除 ${dir} 中选中的 ${names.length} 个项目吗？`)) return;
+      if (!await ask(`删除 ${names.length} 个项目？`,'',true,dir+' · '+names.slice(0,3).join('、')+(names.length>3?'…':''))) return;
       const res = await apiFetch('/v1/app/fs/remove', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, dir, names }) });
       if (res.ok) { showToast(`已删除 ${names.length} 项`); reloadPanes(); }
       else showToast('删除失败：' + (res.error || ''));
@@ -2277,7 +2321,7 @@
     });
     const addQb = document.getElementById('addQbMagnetBtn');
     if (addQb) addQb.onclick = async () => {
-      const u = prompt('粘贴磁力链接或 HTTP 种子地址：');
+      const u = await ask('粘贴磁力链接或 HTTP 种子地址：');
       if (!u || !u.trim()) return;
       const res = await apiFetch('/v1/app/nas/qb/action', { method: 'POST', body: JSON.stringify({ device_id: state.nasActiveId, action: 'add', urls: u.trim() }) });
       showToast(res.ok ? '已添加至 qBittorrent' : ('添加失败：' + (res.error || '')));
@@ -2291,7 +2335,7 @@
     });
     const addA2 = document.getElementById('addAria2Btn');
     if (addA2) addA2.onclick = async () => {
-      const u = prompt('输入 Aria2 下载链接：');
+      const u = await ask('输入 Aria2 下载链接：');
       if (!u || !u.trim()) return;
       const res = await apiFetch('/v1/app/nas/aria2/action', { method: 'POST', body: JSON.stringify({ device_id: state.nasActiveId, action: 'add', uri: u.trim() }) });
       showToast(res.ok ? '已推送至 Aria2' : ('推送失败：' + (res.error || '')));
@@ -2313,7 +2357,7 @@
     };
     el.querySelectorAll('[data-st-act]').forEach(b => {
       b.onclick = async () => {
-        if (b.dataset.stAct === 'delete' && !confirm('确定删除该存储挂载吗？')) return;
+        if (b.dataset.stAct === 'delete' && !await ask('删除该存储挂载？','',true,'删除后，此挂载将在 OpenList 中移除。')) return;
         const res = await apiFetch('/v1/app/admin/storage/action', {
           method: 'POST',
           body: JSON.stringify({ site_id: SITE_ID, action: b.dataset.stAct, id: Number(b.dataset.stId) })
@@ -2472,7 +2516,7 @@
 
   // Folder Picker Dialog Actions
   document.getElementById('pickerMkdirBtn').onclick = async () => {
-    const nm = prompt('在目标目录下新建文件夹：');
+    const nm = await ask('在目标目录下新建文件夹：');
     if (!nm || !nm.trim()) return;
     const target = (state.pickerPath === '/' ? '' : state.pickerPath) + '/' + nm.trim();
     const res = await apiFetch('/v1/app/fs/mkdir', { method: 'POST', body: JSON.stringify({ site_id: SITE_ID, path: target }) });
@@ -2576,7 +2620,7 @@
 
   // Periodic background telemetry refresh (transfers & service status)
   setInterval(() => {
-    if (state.nav === 'transfers' || state.nav === 'mount') refreshAppState(true);
+    if ((state.nav === 'transfers' || state.nav === 'mount') && !document.querySelector('dialog[open], [aria-busy=true], #workspaceScroll :is(input,select,textarea):focus')) refreshAppState(true);
     else refreshAppState(false);
   }, 4500);
 

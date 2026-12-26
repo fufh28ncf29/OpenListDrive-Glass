@@ -143,7 +143,7 @@ func ExportDeltaJSONL(ctx context.Context, st *db.Store, cfg SyncConfig, lastPus
 		}
 		line, e := json.Marshal(rec)
 		if e != nil {
-			continue
+			return nil, lastPushedSeq, 0, fmt.Errorf("encode outbox %d: %w", r.Seq, e)
 		}
 		buf.Write(line)
 		buf.WriteByte('\n')
@@ -173,9 +173,12 @@ func ApplyPeerDeltaJSONL(ctx context.Context, st *db.Store, cfg SyncConfig, peer
 		}
 		var rec DeltaRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
+			return rep, fmt.Errorf("invalid peer delta: %w", err)
 		}
-		if rec.Seq <= lastSeq {
+		if rec.Seq <= 0 || len(rec.Data) == 0 || string(rec.Data) == "null" {
+			return rep, fmt.Errorf("incomplete peer delta")
+		}
+		if rec.Seq <= rep.NewLastSeq {
 			rep.SkippedOlder++
 			continue
 		}
@@ -187,74 +190,86 @@ func ApplyPeerDeltaJSONL(ctx context.Context, st *db.Store, cfg SyncConfig, peer
 			continue
 		}
 
+		var applyErr error
 		switch rec.EntityType {
 		case "progress":
-			var incoming db.PlaybackProgress
-			if err := json.Unmarshal(rec.Data, &incoming); err == nil {
-				existing, _ := st.GetProgress(ctx, incoming.SiteID, incoming.RemotePath)
-				if existing != nil {
-					if existing.UpdatedAt > incoming.UpdatedAt || (existing.UpdatedAt == incoming.UpdatedAt && existing.DeviceID >= incoming.DeviceID) {
-						rep.SkippedOlder++
-						rep.ConflictsResolved++
-						break
-					}
-					rep.ConflictsResolved++
-				}
-				if err := st.UpsertProgress(ctx, incoming); err == nil {
-					rep.Applied++
+			var p db.PlaybackProgress
+			if err := json.Unmarshal(rec.Data, &p); err != nil { return rep, err }
+			if p.UpdatedAt == 0 { p.UpdatedAt = rec.UpdatedAt }
+			if p.DeviceID == "" { p.DeviceID = rec.DeviceID }
+			ex, err := st.GetProgress(ctx, p.SiteID, p.RemotePath)
+			if err != nil { return rep, err }
+			if ex != nil {
+				rep.ConflictsResolved++
+				if ex.UpdatedAt > p.UpdatedAt || (ex.UpdatedAt == p.UpdatedAt && ex.DeviceID >= p.DeviceID) {
+					rep.SkippedOlder++
+					rep.NewLastSeq = rec.Seq
+					continue
 				}
 			}
+			applyErr = st.UpsertProgress(ctx, p)
 		case "highlight":
-			var incoming db.BookHighlight
-			if err := json.Unmarshal(rec.Data, &incoming); err == nil {
-				incoming.Deleted = rec.Deleted || incoming.Deleted
-				if err := st.UpsertHighlight(ctx, incoming); err == nil {
-					rep.Applied++
-				}
-			}
+			var h db.BookHighlight
+			if err := json.Unmarshal(rec.Data, &h); err != nil { return rep, err }
+			h.Deleted = rec.Deleted || h.Deleted
+			if h.UpdatedAt == 0 { h.UpdatedAt = rec.UpdatedAt }
+			applyErr = st.UpsertHighlight(ctx, h)
 		case "enrichment":
-			var incoming db.MediaEnrichment
-			if err := json.Unmarshal(rec.Data, &incoming); err == nil {
-				existingMap, _ := st.ListEnrichments(ctx, incoming.SiteID)
-				if ex, ok := existingMap[db.NormalizePath(incoming.RemotePath)]; ok {
-					// Manual user-corrected matches ALWAYS win over automated scrapes!
-					if ex.ManualLocked && !incoming.ManualLocked {
-						rep.SkippedOlder++
-						rep.ConflictsResolved++
-						break
-					}
-					if ex.UpdatedAt > incoming.UpdatedAt {
-						rep.SkippedOlder++
-						rep.ConflictsResolved++
-						break
-					}
-					rep.ConflictsResolved++
-				}
-				if err := st.UpsertEnrichment(ctx, incoming); err == nil {
-					rep.Applied++
+			var e db.MediaEnrichment
+			if err := json.Unmarshal(rec.Data, &e); err != nil { return rep, err }
+			existing, err := st.ListEnrichments(ctx, e.SiteID)
+			if err != nil { return rep, err }
+			if ex, ok := existing[db.NormalizePath(e.RemotePath)]; ok {
+				rep.ConflictsResolved++
+				if (ex.ManualLocked && !e.ManualLocked) || (ex.ManualLocked == e.ManualLocked && ex.UpdatedAt > e.UpdatedAt) {
+					rep.SkippedOlder++
+					rep.NewLastSeq = rec.Seq
+					continue
 				}
 			}
+			applyErr = st.UpsertEnrichment(ctx, e)
 		case "scope":
-			var incoming db.LibraryScope
-			if err := json.Unmarshal(rec.Data, &incoming); err == nil {
-				if rec.Deleted {
-					_ = st.DeleteScope(ctx, incoming.ScopeID)
-				} else {
-					_ = st.UpsertScope(ctx, incoming)
-				}
-				rep.Applied++
+			var sc db.LibraryScope
+			if err := json.Unmarshal(rec.Data, &sc); err != nil { return rep, err }
+			if rec.Deleted {
+				applyErr = st.DeleteScope(ctx, sc.ScopeID)
+			} else {
+				applyErr = st.UpsertScope(ctx, sc)
 			}
+		case "favorite":
+			var fav db.FavoriteRow
+			if err := json.Unmarshal(rec.Data, &fav); err != nil { return rep, err }
+			if fav.SiteID == "" || fav.RemotePath == "" { return rep, fmt.Errorf("invalid favorite") }
+			fav.Deleted = rec.Deleted || fav.Deleted
+			if fav.UpdatedAt == 0 { fav.UpdatedAt = rec.UpdatedAt }
+			applyErr = st.SetFavorite(ctx, fav)
+		case "playlist":
+			var pl db.PlaylistRow
+			if err := json.Unmarshal(rec.Data, &pl); err != nil { return rep, err }
+			if pl.PlaylistID == "" { return rep, fmt.Errorf("invalid playlist") }
+			pl.Deleted = rec.Deleted || pl.Deleted
+			if pl.UpdatedAt == 0 { pl.UpdatedAt = rec.UpdatedAt }
+			applyErr = st.UpsertPlaylist(ctx, pl)
+		default:
+			return rep, fmt.Errorf("unsupported sync entity %q", rec.EntityType)
 		}
+		if applyErr != nil {
+			return rep, fmt.Errorf("apply %s at %d: %w", rec.EntityType, rec.Seq, applyErr)
+		}
+		rep.Applied++
 
 		if rec.Seq > rep.NewLastSeq {
 			rep.NewLastSeq = rec.Seq
 		}
 	}
 
-	if rep.NewLastSeq > lastSeq {
-		_ = st.SetPeerSeq(ctx, peerDeviceID, rep.NewLastSeq)
+	if err := sc.Err(); err != nil {
+		return rep, err
 	}
-	return rep, sc.Err()
+	if rep.NewLastSeq > lastSeq {
+		return rep, st.SetPeerSeq(ctx, peerDeviceID, rep.NewLastSeq)
+	}
+	return rep, nil
 }
 
 func isEntityEnabled(entityType string, s ScopeToggles) bool {

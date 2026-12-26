@@ -1200,9 +1200,14 @@ func (s *Store) UpsertHighlight(ctx context.Context, h BookHighlight) error {
 		del = 1
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO book_highlights
+		INSERT INTO book_highlights
 		(id, site_id, remote_path, cfi, color, quote, note, chapter, deleted, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
+		site_id=CASE WHEN excluded.deleted=1 THEN book_highlights.site_id ELSE excluded.site_id END,
+		remote_path=CASE WHEN excluded.deleted=1 THEN book_highlights.remote_path ELSE excluded.remote_path END,
+		cfi=excluded.cfi, color=excluded.color, quote=excluded.quote, note=excluded.note,
+		chapter=excluded.chapter, deleted=excluded.deleted, updated_at=excluded.updated_at
+		WHERE excluded.updated_at >= book_highlights.updated_at`,
 		h.ID, h.SiteID, NormalizePath(h.RemotePath), h.CFI, h.Color, h.Quote, h.Note, h.Chapter, del, h.CreatedAt, h.UpdatedAt)
 	return err
 }
@@ -1300,8 +1305,10 @@ func (s *Store) SetPeerSeq(ctx context.Context, deviceID string, seq int64) erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO sync_peers(device_id, last_pulled_seq, last_seen_at)
-		VALUES (?, ?, ?)`, deviceID, seq, float64(time.Now().Unix()))
+		INSERT INTO sync_peers(device_id, last_pulled_seq, last_seen_at)
+		VALUES (?, ?, ?) ON CONFLICT(device_id) DO UPDATE SET
+		last_pulled_seq=excluded.last_pulled_seq, last_seen_at=excluded.last_seen_at
+		WHERE excluded.last_pulled_seq > sync_peers.last_pulled_seq`, deviceID, seq, float64(time.Now().Unix()))
 	return err
 }
 
@@ -1389,8 +1396,10 @@ func (s *Store) SetFavorite(ctx context.Context, fav FavoriteRow) error {
 		del = 1
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO favorites(site_id, remote_path, kind, deleted, updated_at)
-		VALUES (?, ?, ?, ?, ?)`, fav.SiteID, NormalizePath(fav.RemotePath), fav.Kind, del, fav.UpdatedAt)
+		INSERT INTO favorites(site_id, remote_path, kind, deleted, updated_at)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT(site_id,remote_path) DO UPDATE SET
+		kind=excluded.kind, deleted=excluded.deleted, updated_at=excluded.updated_at
+		WHERE excluded.updated_at >= favorites.updated_at`, fav.SiteID, NormalizePath(fav.RemotePath), fav.Kind, del, fav.UpdatedAt)
 	return err
 }
 
@@ -1454,8 +1463,12 @@ func (s *Store) UpsertPlaylist(ctx context.Context, pl PlaylistRow) error {
 		del = 1
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO music_playlists(playlist_id, site_id, name, kind, tracks_json, deleted, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, pl.PlaylistID, pl.SiteID, pl.Name, pl.Kind, pl.TracksJSON, del, pl.UpdatedAt)
+		INSERT INTO music_playlists(playlist_id, site_id, name, kind, tracks_json, deleted, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_id) DO UPDATE SET
+		site_id=CASE WHEN excluded.deleted=1 THEN music_playlists.site_id ELSE excluded.site_id END,
+		name=excluded.name, kind=excluded.kind, tracks_json=excluded.tracks_json,
+		deleted=excluded.deleted, updated_at=excluded.updated_at
+		WHERE excluded.updated_at >= music_playlists.updated_at`, pl.PlaylistID, pl.SiteID, pl.Name, pl.Kind, pl.TracksJSON, del, pl.UpdatedAt)
 	return err
 }
 

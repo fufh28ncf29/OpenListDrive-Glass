@@ -73,3 +73,39 @@ func TestTwoDeviceServerlessDeltaSyncAndConflictResolution(t *testing.T) {
 		t.Fatalf("manual-locked match was overwritten by auto scrape: %+v", enrs["/Movies/X.mkv"])
 	}
 }
+
+func TestPeerFavoritesPlaylistsRetryAndTombstones(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.Open(filepath.Join(t.TempDir(), "peer.db"))
+	if err != nil { t.Fatal(err) }
+	defer st.Close()
+	cfg := DefaultConfig("local")
+	apply := func(seq int64, kind string, value any, deleted bool) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil { t.Fatal(err) }
+		raw, err := json.Marshal(DeltaRecord{Seq:seq, EntityType:kind, Data:data, Deleted:deleted, UpdatedAt:float64(seq)})
+		if err != nil { t.Fatal(err) }
+		if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", raw); err != nil { t.Fatal(err) }
+	}
+	fav := db.FavoriteRow{SiteID:"s", RemotePath:"/video"}
+	pl := db.PlaylistRow{PlaylistID:"p", SiteID:"s", Name:"Music"}
+	apply(1, "favorite", fav, false)
+	apply(2, "playlist", pl, false)
+	check := func(want int) {
+		t.Helper()
+		f, err := st.ListFavorites(ctx, "s", "")
+		if err != nil || len(f) != want { t.Fatal("favorites", f, err) }
+		p, err := st.ListPlaylists(ctx, "s", "")
+		if err != nil || len(p) != want { t.Fatal("playlists", p, err) }
+	}
+	check(1)
+	if _, err := ApplyPeerDeltaJSONL(ctx, st, cfg, "peer", []byte("{broken")); err == nil { t.Fatal("accepted invalid delta") }
+	if n, err := st.GetPeerSeq(ctx, "peer"); err != nil || n != 2 { t.Fatal(n, err) }
+	apply(3, "favorite", fav, true)
+	apply(4, "playlist", pl, true)
+	fav.UpdatedAt, pl.UpdatedAt = 1, 2
+	apply(5, "favorite", fav, false)
+	apply(6, "playlist", pl, false)
+	check(0)
+}

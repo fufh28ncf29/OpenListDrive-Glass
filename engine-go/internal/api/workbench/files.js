@@ -41,6 +41,7 @@
     }
     function openMenu(i       ,x       ,y       ,touch=false){
       cancel();
+      if(touch)suppress.current=Date.now()+1200;
       const it=p.items[i];
       if(!selected.has(it.path)) mark(i);
       setMenu({it,x,y,touch});
@@ -120,6 +121,11 @@
         popup.current?.close();setMenu(null);p.act(op,menu.it)
       }},name);
       return h('dialog',{className:'drive-menu'+(menu.touch?' sheet':''),ref:popup,
+        onPointerDownCapture:()=>{suppress.current=0},
+        onClickCapture:ev=>{
+          // Touch release can synthesize a backdrop click without another pointerdown.
+          if(ev.detail>0 && Date.now()<suppress.current){ev.stopPropagation();ev.preventDefault()}
+        },
         'aria-label':'文件操作',onClose:()=>setMenu(null),onClick:(e                 )=>{if(e.target===e.currentTarget)popup.current?.close()},
         onKeyDown:(e                    )=>{if(!['ArrowUp','ArrowDown'].includes(e.key))return;
           const buttons=Array.from(e.currentTarget.querySelectorAll('button'));

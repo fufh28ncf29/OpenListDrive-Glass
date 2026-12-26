@@ -27,6 +27,12 @@ class CentersEngineTests {
 
         val tagged = MediaTitleParser.parse("Movie.Name.2023.[tmdbid=157336].mkv")
         assertEquals(157336, tagged.explicitTmdbId)
+
+        val cjkGlued = MediaTitleParser.parse("好想做一次S01E02.mp4", "好想做一次S01")
+        assertEquals("好想做一次", cjkGlued.cleanTitle)
+        assertTrue(cjkGlued.isEpisodic)
+        assertEquals(1, cjkGlued.season)
+        assertEquals(2, cjkGlued.episode)
     }
 
     @Test

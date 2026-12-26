@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 // MARK: - Root Navigation Section & Session Manager
@@ -146,6 +147,33 @@ final class SessionManager: ObservableObject {
             selectSite(sites.first?.id ?? SiteConfig.localDefault.id)
         }
     }
+
+    func importSites(_ incoming: [SiteConfig]) {
+        for imp in incoming where !imp.isLocal {
+            var cleanURL = imp.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            while cleanURL.hasSuffix("/") { cleanURL.removeLast() }
+            guard !cleanURL.isEmpty else { continue }
+            if let idx = sites.firstIndex(where: {
+                !$0.isLocal && $0.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).lowercased() == cleanURL.lowercased()
+            }) {
+                if !imp.name.isEmpty { sites[idx].name = imp.name }
+                if !imp.username.isEmpty { sites[idx].username = imp.username }
+                if !imp.password.isEmpty { sites[idx].password = imp.password }
+                if !imp.token.isEmpty { sites[idx].token = imp.token }
+            } else {
+                sites.append(SiteConfig(
+                    id: "remote-\(UUID().uuidString.prefix(8))",
+                    name: imp.name.isEmpty ? "远程 OpenList" : imp.name,
+                    isLocal: false,
+                    baseURL: cleanURL,
+                    username: imp.username.isEmpty ? "admin" : imp.username,
+                    password: imp.password,
+                    token: imp.token
+                ))
+            }
+        }
+        SiteStore.saveSites(sites)
+    }
 }
 
 // MARK: - Main Application Entry
@@ -195,67 +223,39 @@ private struct RootShellView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedTab: AppTab = .files
     @State private var showAddRemote = false
+    @State private var showNativeSettings = false
     @State private var exportItem: ShareItem?
     @State private var incomingFileURL: URL?
     @State private var incomingUploadStatus: String?
     @State private var incomingToast: String?
 
     var body: some View {
-        GeometryReader { proxy in
-            let layout = DriveWindowLayout(width: proxy.size.width, height: proxy.size.height,
-                                           tablet: UIDevice.current.userInterfaceIdiom == .pad)
+        GeometryReader { _ in
             if let drive = session.activeDrive {
-                if layout.sidebar {
-                    // Adaptive Split View for iPad mini & unfolded iPhone Duo!
-                    NavigationSplitView {
-                        List(AppTab.allCases, selection: Binding<AppTab?>(
-                            get: { selectedTab },
-                            set: { if let v = $0 { selectedTab = v } }
-                        )) { tab in
-                            Label(tab.rawValue, systemImage: tab.icon).tag(tab)
-                        }
-                        .navigationTitle("OpenList Drive")
-                        .navigationSplitViewColumnWidth(min: 175, ideal: layout.tablet ? 216 : 184, max: 248)
-                        .safeAreaInset(edge: .bottom) {
-                            siteStatusPill(drive: drive)
-                                .padding(12)
-                        }
-                    } detail: {
-                        tabContent(for: selectedTab, drive: drive)
-                    }
-                } else {
-                    TabView(selection: $selectedTab) {
-                        tabContent(for: .files, drive: drive)
-                            .tabItem { Label(AppTab.files.rawValue, systemImage: AppTab.files.icon) }
-                            .tag(AppTab.files)
-
-                        tabContent(for: .photos, drive: drive)
-                            .tabItem { Label(AppTab.photos.rawValue, systemImage: AppTab.photos.icon) }
-                            .tag(AppTab.photos)
-
-                        tabContent(for: .cinema, drive: drive)
-                            .tabItem { Label(AppTab.cinema.rawValue, systemImage: AppTab.cinema.icon) }
-                            .tag(AppTab.cinema)
-
-                        tabContent(for: .music, drive: drive)
-                            .tabItem { Label(AppTab.music.rawValue, systemImage: AppTab.music.icon) }
-                            .tag(AppTab.music)
-
-                        tabContent(for: .books, drive: drive)
-                            .tabItem { Label(AppTab.books.rawValue, systemImage: AppTab.books.icon) }
-                            .tag(AppTab.books)
-
-                        tabContent(for: .devices, drive: drive)
-                            .tabItem { Label(AppTab.devices.rawValue, systemImage: AppTab.devices.icon) }
-                            .tag(AppTab.devices)
-
-                        tabContent(for: .settings, drive: drive)
-                            .tabItem { Label(AppTab.settings.rawValue, systemImage: AppTab.settings.icon) }
-                            .tag(AppTab.settings)
-                    }
-                }
+                IOSUnifiedShellView(
+                    session: session,
+                    drive: drive,
+                    onAddSite: { showAddRemote = true },
+                    onExportDiagnostics: {
+                        let ctx = "ActiveSite=\(session.activeSite.name) | isLocal=\(session.activeSite.isLocal)"
+                        exportItem = ShareItem(url: MobileDiagnostics.shared.buildExportableReportURL(extraContext: ctx))
+                    },
+                    onOpenNativeSettings: { showNativeSettings = true }
+                )
             } else {
                 startupView
+            }
+        }
+        .sheet(isPresented: $showNativeSettings) {
+            if let drive = session.activeDrive {
+                NavigationStack {
+                    SettingsView(session: session, drive: drive, albumRoot: $albumRoot)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("完成") { showNativeSettings = false }
+                            }
+                        }
+                }
             }
         }
         .sheet(isPresented: $showAddRemote) {
@@ -304,7 +304,9 @@ private struct RootShellView: View {
                         .padding(.vertical, 9)
                         .liquidGlassCapsule(interactive: false)
                 }
-                MobileLiquidGlassMiniPlayer()
+                if selectedTab != .music {
+                    MobileLiquidGlassMiniPlayer()
+                }
             }
             .padding(.bottom, 62)
         }
@@ -331,20 +333,22 @@ private struct RootShellView: View {
     }
 
     @ViewBuilder
-    private func tabContent(for tab: AppTab, drive: Drive) -> some View {
+    private func tabContent(for tab: AppTab, drive: Drive, hasBottomTabBar: Bool) -> some View {
         switch tab {
         case .files:
             NavigationStack {
                 FileBrowserView(drive: drive, path: "/", albumRoot: $albumRoot)
             }
         case .photos:
-            PhotosView(drive: drive, albumRoot: $albumRoot)
+            PhotosView(drive: drive, albumRoot: $albumRoot, hasBottomTabBar: hasBottomTabBar) {
+                selectedTab = .devices
+            }
         case .cinema:
             MobileCinemaCenterView(drive: drive)
         case .music:
-            MobileMusicCenterView(drive: drive)
+            MobileMusicCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
         case .books:
-            MobileBooksCenterView(drive: drive)
+            MobileBooksCenterView(drive: drive, hasBottomTabBar: hasBottomTabBar)
         case .devices:
             MobileNasDevicesView(session: session)
         case .settings:
@@ -465,6 +469,7 @@ private struct SettingsView: View {
     @State private var showWebAdmin = false
     @State private var showAddRemote = false
     @State private var showLogViewer = false
+    @State private var showImportConfig = false
     @State private var exportItem: ShareItem?
     @State private var statusBanner: String?
     @State private var crashCount = 0
@@ -593,8 +598,31 @@ private struct SettingsView: View {
                     }
                 }
 
-                // Section 4: Diagnostics, Crash Analysis & Log Export
-                Section("错误诊断与崩溃日志") {
+                // Section 4: Universal Cross-Platform Config Export & Import
+                Section("跨端配置导出与导入（四端通用）") {
+                    Text("导出一份标准 JSON 配置文件（包含远程站点与凭据、三大中心目录、TMDB 刮削设置、时光相册目录、歌词开关及统一引擎收藏/跳过片头片尾/歌单/在线书源），任意一端导出后均可直接导入其余三端。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        Task { await exportCrossPlatformConfig() }
+                    } label: {
+                        Label("一键导出跨端配置文件 (.json)", systemImage: "square.and.arrow.up.on.square")
+                    }
+
+                    Button {
+                        showImportConfig = true
+                    } label: {
+                        Label("导入跨端配置文件 (.json)", systemImage: "square.and.arrow.down.on.square")
+                    }
+                }
+
+                // Section 5: Diagnostics, Crash Analysis & Log Export
+                Section("错误诊断与详细日志") {
+                    Toggle("详细调试日志（Verbose）", isOn: Binding(
+                        get: { MobileDiagnostics.shared.verboseEnabled },
+                        set: { MobileDiagnostics.shared.verboseEnabled = $0 }
+                    ))
                     LabeledContent("运行环境", value: MobileDiagnostics.isLikelyLiveContainer() ? "LiveContainer 来宾容器" : "独立安装")
                     LabeledContent("当前内存占用", value: formatByteCount(MobileDiagnostics.currentResidentMemoryBytes()))
                     LabeledContent("历史崩溃/异常分析", value: crashCount == 0 ? "无" : "\(crashCount) 份报告")
@@ -642,7 +670,193 @@ private struct SettingsView: View {
             .sheet(item: $exportItem) { item in
                 ShareSheet(items: [item.url])
             }
+            .fileImporter(isPresented: $showImportConfig, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    Task { await importCrossPlatformConfig(from: url) }
+                case .failure(let err):
+                    statusBanner = "选择配置文件失败：\(err.localizedDescription)"
+                }
+            }
         }
+    }
+
+    private func exportCrossPlatformConfig() async {
+        statusBanner = "正在打包四端通用配置文件…"
+        let sitesList: [[String: Any]] = session.sites.map { s in
+            [
+                "id": s.id,
+                "name": s.name,
+                "kind": s.isLocal ? "local_openlist" : "remote_openlist",
+                "is_local": s.isLocal,
+                "base_url": s.baseURL,
+                "username": s.username,
+                "password": s.password,
+                "token": s.token,
+                "root_path": "/"
+            ]
+        }
+
+        let store = MobileCentersStore.shared
+        let scopesList: [[String: Any]] = store.scopes.map { sc in
+            [
+                "scope_id": sc.id,
+                "site_id": session.activeSiteID,
+                "root_path": sc.rootPath,
+                "kind": sc.kind,
+                "writeback_nfo": sc.writebackNfo,
+                "label": (sc.rootPath as NSString).lastPathComponent
+            ]
+        }
+
+        var photoSrcs: [[String: Any]] = []
+        if !albumRoot.isEmpty {
+            photoSrcs.append([
+                "remote_path": albumRoot,
+                "title": (albumRoot as NSString).lastPathComponent
+            ])
+        }
+
+        var payload: [String: Any] = [
+            "schema_version": 1,
+            "format": "openlistdrive_glass_config",
+            "exported_at": ISO8601DateFormatter().string(from: Date()),
+            "source_platform": "ios",
+            "sites": sitesList,
+            "scopes": scopesList,
+            "scraper": [
+                "tmdb_api_key": store.tmdbApiKey,
+                "tmdb_api_base": store.tmdbApiBase,
+                "bangumi_api_base": "https://api.bgm.tv",
+                "default_writeback": store.defaultWriteback
+            ],
+            "photos": [
+                "album_root": albumRoot,
+                "sources": photoSrcs
+            ],
+            "music": [
+                "lrclib_enabled": MobileAudioPlayerController.shared.lrclibAutoFetchEnabled
+            ]
+        ]
+
+        let engPort = MobileGlassEngineClient.shared.port
+        let engToken = MobileGlassEngineClient.shared.token
+        if engPort > 0, let url = URL(string: "http://127.0.0.1:\(engPort)/v1/config/export") {
+            var req = URLRequest(url: url)
+            if !engToken.isEmpty { req.setValue("Bearer \(engToken)", forHTTPHeaderField: "Authorization") }
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let engObj = try? JSONSerialization.jsonObject(with: data) {
+                payload["engine_data"] = engObj
+            }
+        }
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+            statusBanner = "导出配置文件失败"
+            return
+        }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("OpenListDrive-Glass-Config.json")
+        do {
+            try jsonData.write(to: dest, options: .atomic)
+            exportItem = ShareItem(url: dest)
+            statusBanner = "已生成配置文件（共 \(sitesList.count) 个站点、\(scopesList.count) 个中心目录）"
+        } catch {
+            statusBanner = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func importCrossPlatformConfig(from url: URL) async {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            statusBanner = "配置文件格式无效（无法解析 JSON）"
+            return
+        }
+
+        var importedSites = 0
+        var importedScopes = 0
+
+        if let sitesArr = root["sites"] as? [[String: Any]] {
+            var incoming: [SiteConfig] = []
+            for o in sitesArr {
+                let isLocal = o["is_local"] as? Bool ?? false
+                let baseURL = (o["base_url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if isLocal || baseURL.isEmpty { continue }
+                incoming.append(SiteConfig(
+                    id: o["id"] as? String ?? "remote-\(UUID().uuidString.prefix(8))",
+                    name: o["name"] as? String ?? "远程 OpenList",
+                    isLocal: false,
+                    baseURL: baseURL,
+                    username: o["username"] as? String ?? "admin",
+                    password: o["password"] as? String ?? "",
+                    token: o["token"] as? String ?? ""
+                ))
+                importedSites += 1
+            }
+            if !incoming.isEmpty { session.importSites(incoming) }
+        }
+
+        let store = MobileCentersStore.shared
+        var incomingScopes = (root["scopes"] as? [[String: Any]]) ?? []
+        if let eng = root["engine_data"] as? [String: Any],
+           let engScopes = eng["scopes"] as? [[String: Any]] {
+            incomingScopes.append(contentsOf: engScopes)
+        }
+        var seen = Set(store.scopes.map { "\($0.kind)|\($0.rootPath)" })
+        for o in incomingScopes {
+            var rp = (o["root_path"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind = (o["kind"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if rp.isEmpty || kind.isEmpty { continue }
+            if !rp.hasPrefix("/") { rp = "/" + rp }
+            if rp.count > 1 && rp.hasSuffix("/") { rp.removeLast() }
+            guard seen.insert("\(kind)|\(rp)").inserted else { continue }
+            let wb = o["writeback_nfo"] as? Bool ?? ["movie", "tv", "anime"].contains(kind)
+            store.scopes.append(MobileCenterScope(rootPath: rp, kind: kind, writebackNfo: wb))
+            importedScopes += 1
+        }
+        if let scObj = root["scraper"] as? [String: Any] {
+            let key = (scObj["tmdb_api_key"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty { store.tmdbApiKey = key }
+            if let base = scObj["tmdb_api_base"] as? String, !base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.tmdbApiBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let wb = scObj["default_writeback"] as? Bool {
+                store.defaultWriteback = wb
+            }
+        }
+        store.save()
+
+        if let phObj = root["photos"] as? [String: Any] {
+            var newRoot = (phObj["album_root"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if newRoot.isEmpty, let srcs = phObj["sources"] as? [[String: Any]], let first = srcs.first?["remote_path"] as? String {
+                newRoot = first.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if !newRoot.isEmpty { albumRoot = newRoot }
+        }
+
+        if let mObj = root["music"] as? [String: Any], let lr = mObj["lrclib_enabled"] as? Bool {
+            MobileAudioPlayerController.shared.lrclibAutoFetchEnabled = lr
+        }
+
+        let engPort = MobileGlassEngineClient.shared.port
+        let engToken = MobileGlassEngineClient.shared.token
+        if engPort > 0, let apiURL = URL(string: "http://127.0.0.1:\(engPort)/v1/config/import") {
+            var reqBody: [String: Any] = ["target_site_id": session.activeSiteID]
+            if let engData = root["engine_data"] { reqBody["engine_data"] = engData }
+            if let scopesRaw = root["scopes"] { reqBody["scopes"] = scopesRaw }
+            if let body = try? JSONSerialization.data(withJSONObject: reqBody) {
+                var req = URLRequest(url: apiURL)
+                req.httpMethod = "POST"
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                if !engToken.isEmpty { req.setValue("Bearer \(engToken)", forHTTPHeaderField: "Authorization") }
+                req.httpBody = body
+                _ = try? await URLSession.shared.data(for: req)
+            }
+        }
+
+        statusBanner = "导入完成：远程站点 \(importedSites) 个、中心目录 \(importedScopes) 个（已同步刮削、相册、歌词与统一引擎数据）"
     }
 
     private func refreshStorage() async {

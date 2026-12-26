@@ -29,7 +29,8 @@ internal val LocalPlayerWide = staticCompositionLocalOf { false }
 class PlaybackActivity : ComponentActivity() {
     private data class Session(
         val drive: Drive, val video: Entry? = null, val gallery: Gallery? = null,
-        val start: Int = 0, val full: Boolean = false, val budget: Int = 0
+        val start: Int = 0, val full: Boolean = false, val budget: Int = 0,
+        val book: Entry? = null, val bookSources: Boolean = false
     )
     companion object {
         private val sessions = ConcurrentHashMap<String, Session>()
@@ -48,9 +49,21 @@ class PlaybackActivity : ComponentActivity() {
         internal fun video(ctx: Context, drive: Drive, entry: Entry) = open(ctx, Session(drive, video = entry))
         internal fun gallery(ctx: Context, drive: Drive, items: Gallery, index: Int, full: Boolean, budget: Int) =
             open(ctx, Session(drive, gallery = items, start = index, full = full, budget = budget))
+        internal fun book(ctx: Context, drive: Drive, entry: Entry) = open(ctx, Session(drive, book = entry))
+        internal fun bookSources(ctx: Context, drive: Drive) = open(ctx, Session(drive, bookSources = true))
     }
 
     private val sessionId by lazy { intent.getStringExtra("session").orEmpty() }
+    internal var onVolumePageTurn: ((Int) -> Unit)? = null
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        val turn = onVolumePageTurn
+        if (turn != null) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) { turn(-1); return true }
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) { turn(1); return true }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,6 +80,8 @@ class PlaybackActivity : ComponentActivity() {
                 BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
                     CompositionLocalProvider(LocalPlayerWide provides (maxWidth > maxHeight)) {
                         if (session.video != null) VideoPlayerOverlay(session.drive, session.video) { finish() }
+                        else if (session.book != null) ImmersiveBookReaderStage(session.drive, session.book) { finish() }
+                        else if (session.bookSources) ImmersiveBookSourcesStage { finish() }
                         else if (session.gallery != null) PhotoPagerOverlay(session.drive, session.gallery,
                             session.start, session.full, session.budget) { finish() }
                     }

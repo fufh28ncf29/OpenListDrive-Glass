@@ -2,6 +2,7 @@ import AppKit
 import OpenListCore
 import OpenListService
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general = "通用"
@@ -48,6 +49,7 @@ struct SettingsView: View {
     @ViewState private var editingSite: SiteProfile?
     @ViewState private var showAddSite = false
     @ViewState private var loginItemMessage: String = LoginItemManager.statusDescription
+    @ViewState private var configTransferStatus: String = ""
 
     var body: some View {
         NavigationSplitView {
@@ -117,6 +119,27 @@ struct SettingsView: View {
                 Picker("外观主题", selection: $coordinator.settings.theme) {
                     ForEach(AppThemePreference.allCases, id: \.self) { t in
                         Text(t.displayName).tag(t)
+                    }
+                }
+
+                Section("跨端配置导出与导入（macOS / Windows / Android / iOS 通用）") {
+                    Text("导出一份标准 JSON 配置文件（包含远程站点与凭据、三大中心目录、TMDB/Bangumi 刮削设置、时光相册目录、歌词开关及统一引擎收藏/片头片尾/歌单/在线书源），任意一端导出后均可直接导入其余三端使用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button("导出跨端配置文件 (.json)…") {
+                            Task { await exportCrossPlatformConfig() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("导入跨端配置文件 (.json)…") {
+                            Task { await importCrossPlatformConfig() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if !configTransferStatus.isEmpty {
+                        Text(configTransferStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -609,6 +632,241 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             }
         }
+    }
+
+    // MARK: - Universal Cross-Platform Config Export & Import (macOS / Windows / Android / iOS)
+
+    @MainActor
+    private func exportCrossPlatformConfig() async {
+        configTransferStatus = "正在打包四端通用配置文件…"
+        var sitesList: [[String: Any]] = []
+        for site in coordinator.sites {
+            let creds = try? coordinator.credentialStore.load(for: site.id)
+            sitesList.append([
+                "id": site.id.uuidString,
+                "name": site.name,
+                "kind": site.kind.rawValue,
+                "is_local": site.isLocal,
+                "base_url": site.baseURLString,
+                "username": site.username,
+                "password": creds?.password ?? "",
+                "token": creds?.token ?? "",
+                "root_path": site.rootPath
+            ])
+        }
+
+        let centerStore = MacCentersStore.shared
+        let scopesList: [[String: Any]] = centerStore.scopes.map { sc in
+            [
+                "scope_id": sc.id,
+                "site_id": sc.siteID,
+                "root_path": sc.rootPath,
+                "kind": sc.kind,
+                "writeback_nfo": sc.writebackNfo,
+                "label": (sc.rootPath as NSString).lastPathComponent
+            ]
+        }
+
+        let photoSourcesList: [[String: Any]] = coordinator.photoLibrary.sources.map { src in
+            [
+                "remote_path": src.remotePath,
+                "title": src.title
+            ]
+        }
+        let firstAlbumRoot = coordinator.photoLibrary.sources.first?.remotePath ?? ""
+
+        var payload: [String: Any] = [
+            "schema_version": 1,
+            "format": "openlistdrive_glass_config",
+            "exported_at": ISO8601DateFormatter().string(from: Date()),
+            "source_platform": "macos",
+            "sites": sitesList,
+            "scopes": scopesList,
+            "scraper": [
+                "tmdb_api_key": centerStore.scraperConfig.tmdbApiKey,
+                "tmdb_api_base": centerStore.scraperConfig.tmdbApiBase,
+                "bangumi_api_base": centerStore.scraperConfig.bangumiApiBase,
+                "default_writeback": centerStore.scraperConfig.defaultWriteback
+            ],
+            "photos": [
+                "album_root": firstAlbumRoot,
+                "sources": photoSourcesList
+            ],
+            "music": [
+                "lrclib_enabled": AudioPlaybackController.shared.lrclibAutoFetchEnabled
+            ]
+        ]
+
+        if let engData = await GlassEngineClient.shared.exportConfigBundleData(),
+           let engObj = try? JSONSerialization.jsonObject(with: engData) {
+            payload["engine_data"] = engObj
+        }
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+            configTransferStatus = "序列化配置文件失败"
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "OpenListDrive-Glass-Config.json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let dest = panel.url else {
+            configTransferStatus = ""
+            return
+        }
+        do {
+            try jsonData.write(to: dest, options: .atomic)
+            configTransferStatus = "已成功导出至：\(dest.path)（共 \(sitesList.count) 个站点、\(scopesList.count) 个中心目录）"
+            coordinator.bannerInfo = "跨端配置文件已导出，可直接导入 Windows / Android / iOS"
+        } catch {
+            configTransferStatus = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func importCrossPlatformConfig() async {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let srcURL = panel.url else { return }
+
+        configTransferStatus = "正在解析并合并跨端配置…"
+        guard let data = try? Data(contentsOf: srcURL),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            configTransferStatus = "配置文件格式无效（无法解析 JSON）"
+            return
+        }
+
+        var importedSites = 0
+        var importedScopes = 0
+        var importedPhotos = 0
+
+        // 1. Merge remote sites (preserve local OpenList intact)
+        if let sitesArr = root["sites"] as? [[String: Any]] {
+            for item in sitesArr {
+                let isLocal = item["is_local"] as? Bool ?? false
+                let rawURL = (item["base_url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanURL = rawURL.hasSuffix("/") ? String(rawURL.dropLast()) : rawURL
+                if isLocal || cleanURL.isEmpty { continue }
+
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let kindRaw = (item["kind"] as? String ?? "remote_openlist").lowercased()
+                let kind: SiteKind = kindRaw == "webdav" ? .webdav : .remoteOpenList
+                let username = (item["username"] as? String ?? "admin").trimmingCharacters(in: .whitespacesAndNewlines)
+                let password = item["password"] as? String ?? ""
+                let token = item["token"] as? String ?? ""
+                let rootPath = OpenListPath.normalize(item["root_path"] as? String ?? "/")
+
+                let existing = coordinator.sites.first {
+                    !$0.isLocal && $0.baseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).lowercased() == cleanURL.lowercased()
+                }
+                var profile = existing ?? SiteProfile(
+                    name: name.isEmpty ? "远程 OpenList" : name,
+                    kind: kind,
+                    baseURLString: cleanURL,
+                    username: username,
+                    rootPath: rootPath
+                )
+                if !name.isEmpty { profile.name = name }
+                profile.baseURLString = cleanURL
+                profile.username = username
+                profile.rootPath = rootPath
+                await coordinator.addOrUpdateSite(
+                    profile,
+                    password: password.isEmpty ? nil : password,
+                    token: token.isEmpty ? nil : token
+                )
+                importedSites += 1
+            }
+        }
+
+        // 2. Merge 3-center library scopes onto active site
+        let centerStore = MacCentersStore.shared
+        let activeSite = coordinator.selectedSite
+        let activeSiteID = activeSite?.id.uuidString ?? ""
+        var incomingScopes = (root["scopes"] as? [[String: Any]]) ?? []
+        if let eng = root["engine_data"] as? [String: Any],
+           let engScopes = eng["scopes"] as? [[String: Any]] {
+            incomingScopes.append(contentsOf: engScopes)
+        }
+        if !activeSiteID.isEmpty {
+            var seen = Set(centerStore.scopes.map { "\($0.siteID)|\($0.kind)|\(OpenListPath.normalize($0.rootPath))" })
+            for obj in incomingScopes {
+                let rp = OpenListPath.normalize(obj["root_path"] as? String ?? "")
+                let kind = (obj["kind"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if rp.isEmpty || kind.isEmpty { continue }
+                let dedupe = "\(activeSiteID)|\(kind)|\(rp)"
+                guard seen.insert(dedupe).inserted else { continue }
+                let wb = obj["writeback_nfo"] as? Bool ?? ["movie", "tv", "anime"].contains(kind)
+                let sc = MacLibraryScope(siteID: activeSiteID, rootPath: rp, kind: kind, writebackNfo: wb)
+                centerStore.scopes.append(sc)
+                centerStore.syncScopeToEngine(sc)
+                importedScopes += 1
+            }
+            centerStore.save()
+        }
+
+        // 3. Scraper config
+        if let scObj = root["scraper"] as? [String: Any] {
+            let key = (scObj["tmdb_api_key"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty { centerStore.scraperConfig.tmdbApiKey = key }
+            if let base = scObj["tmdb_api_base"] as? String, !base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                centerStore.scraperConfig.tmdbApiBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let bgm = scObj["bangumi_api_base"] as? String, !bgm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                centerStore.scraperConfig.bangumiApiBase = bgm.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let wb = scObj["default_writeback"] as? Bool {
+                centerStore.scraperConfig.defaultWriteback = wb
+            }
+            centerStore.save()
+        }
+
+        // 4. Photo album sources
+        if let phObj = root["photos"] as? [String: Any], let site = activeSite {
+            let client = coordinator.activeOpenListClient(for: site.id)
+            var candidates: [(String, String)] = []
+            if let arr = phObj["sources"] as? [[String: Any]] {
+                for item in arr {
+                    let rp = OpenListPath.normalize(item["remote_path"] as? String ?? "")
+                    if !rp.isEmpty && rp != "/" {
+                        candidates.append((rp, item["title"] as? String ?? OpenListPath.basename(of: rp)))
+                    }
+                }
+            }
+            let albumRoot = OpenListPath.normalize(phObj["album_root"] as? String ?? "")
+            if candidates.isEmpty && !albumRoot.isEmpty && albumRoot != "/" {
+                candidates.append((albumRoot, OpenListPath.basename(of: albumRoot)))
+            }
+            for (rp, title) in candidates {
+                let exists = coordinator.photoLibrary.sources.contains {
+                    $0.siteID == site.id && $0.remotePath.caseInsensitiveCompare(rp) == .orderedSame
+                }
+                if !exists {
+                    await coordinator.photoLibrary.addSource(siteID: site.id, remotePath: rp, title: title, client: client)
+                    importedPhotos += 1
+                }
+            }
+        }
+
+        // 5. Music LRCLIB toggle
+        if let mObj = root["music"] as? [String: Any], let lr = mObj["lrclib_enabled"] as? Bool {
+            AudioPlaybackController.shared.lrclibAutoFetchEnabled = lr
+        }
+
+        // 6. Forward unified engine_data (favorites, skip configs, playlists, book sources) to engine-go
+        var engReq: [String: Any] = ["target_site_id": activeSiteID]
+        if let engData = root["engine_data"] { engReq["engine_data"] = engData }
+        if let scopesRaw = root["scopes"] { engReq["scopes"] = scopesRaw }
+        if let body = try? JSONSerialization.data(withJSONObject: engReq) {
+            _ = await GlassEngineClient.shared.importConfigBundleData(body)
+        }
+
+        let summary = "导入完成：远程站点 \(importedSites) 个、中心目录 \(importedScopes) 个、相册目录 \(importedPhotos) 个（已同步刮削、歌词与统一引擎数据）"
+        configTransferStatus = summary
+        coordinator.bannerInfo = summary
     }
 }
 

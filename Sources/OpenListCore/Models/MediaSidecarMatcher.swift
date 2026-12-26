@@ -91,13 +91,6 @@ public enum MediaSidecarMatcher {
 
         let files = items.filter { !$0.isDir }
         let videos = files.filter { isVideoFileName($0.name) }
-        guard !videos.isEmpty else {
-            return MediaSidecarAnalysis(
-                visibleItems: items,
-                pairingsByVideoPath: [:],
-                hiddenSidecarPaths: []
-            )
-        }
 
         var nfoByStem: [String: RemoteFileItem] = [:]
         var imagesByStem: [String: [RemoteFileItem]] = [:]
@@ -113,9 +106,34 @@ public enum MediaSidecarMatcher {
             }
         }
 
-        let singleVideoDir = videos.count == 1
         var pairings: [String: MediaSidecarPairing] = [:]
         var hiddenPaths: Set<String> = []
+
+        // Hide Kodi/Emby/Jellyfin series-root sidecars (`tvshow.nfo`, `poster.*`, `fanart.*`, `clearlogo.*`, `season*-poster.*`)
+        let hasSeriesRootNfo = nfoByStem["tvshow"] != nil || nfoByStem["movie"] != nil
+        if hasSeriesRootNfo && (!videos.isEmpty || items.contains(where: { $0.isDir })) {
+            if let tvNfo = nfoByStem["tvshow"] { hiddenPaths.insert(tvNfo.path) }
+            if let mvNfo = nfoByStem["movie"] { hiddenPaths.insert(mvNfo.path) }
+            for key in ["poster", "folder", "cover", "fanart", "backdrop", "clearlogo", "logo", "banner"] {
+                for img in imagesByStem[key] ?? [] { hiddenPaths.insert(img.path) }
+            }
+            for (k, list) in imagesByStem where k.hasPrefix("season") && k.hasSuffix("-poster") {
+                for img in list { hiddenPaths.insert(img.path) }
+            }
+        }
+
+        guard !videos.isEmpty else {
+            let rootVisible = (hideMatchedSidecars && !hiddenPaths.isEmpty)
+                ? items.filter { !hiddenPaths.contains($0.path) }
+                : items
+            return MediaSidecarAnalysis(
+                visibleItems: rootVisible,
+                pairingsByVideoPath: pairings,
+                hiddenSidecarPaths: hiddenPaths
+            )
+        }
+
+        let singleVideoDir = videos.count == 1
 
         for video in videos {
             let stem = (video.name as NSString).deletingPathExtension.lowercased()

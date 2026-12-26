@@ -134,9 +134,14 @@ public sealed class RcloneMountProcess : IAsyncDisposable, IDisposable
         using var proc = Process.Start(psi)
             ?? throw new InvalidOperationException("无法启动 rclone.exe obscure");
 
-        await proc.StandardInput.WriteLineAsync(plainPassword);
-        await proc.StandardInput.FlushAsync();
-        proc.StandardInput.Close();
+        // Write raw UTF-8 WITHOUT BOM and WITHOUT Windows CRLF (`\r\n`)!
+        // `WriteLineAsync` appends `\r\n` on Windows, which caused `rclone obscure -` to embed `\r`
+        // inside the obscured WebDAV password — triggering silent guest fallback & 403 on MKCOL/MOVE!
+        await using (var writer = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: false))
+        {
+            await writer.WriteAsync(plainPassword);
+            await writer.FlushAsync();
+        }
 
         var output = (await proc.StandardOutput.ReadToEndAsync(ct)).Trim();
         var err = (await proc.StandardError.ReadToEndAsync(ct)).Trim();
@@ -148,6 +153,12 @@ public sealed class RcloneMountProcess : IAsyncDisposable, IDisposable
         return output;
     }
 
+    public static Uri NormalizeWebDavUrl(Uri rawUri)
+    {
+        var text = rawUri.AbsoluteUri;
+        return text.EndsWith('/') ? rawUri : new Uri(text + "/");
+    }
+
     public static async Task<RcloneMountProcess> StartAsync(
         string rcloneExePath,
         VirtualDriveMountConfig config,
@@ -157,8 +168,9 @@ public sealed class RcloneMountProcess : IAsyncDisposable, IDisposable
         string logsDir,
         CancellationToken ct = default)
     {
-        var webDavUri = site.WebDavEndpointUri
+        var rawWebDavUri = site.WebDavEndpointUri
             ?? throw new InvalidOperationException("站点缺少有效的 WebDAV 端点地址");
+        var webDavUri = NormalizeWebDavUrl(rawWebDavUri);
 
         var cacheDir = !string.IsNullOrWhiteSpace(config.CustomCacheDir)
             ? config.CustomCacheDir!
@@ -173,6 +185,7 @@ public sealed class RcloneMountProcess : IAsyncDisposable, IDisposable
         var rcUser = "oldrive";
         var rcPass = GenerateRandomSecret();
 
+        var effectiveUser = string.IsNullOrWhiteSpace(site.Username) ? "admin" : site.Username.Trim();
         var obscuredPass = string.IsNullOrEmpty(password)
             ? ""
             : await ObscurePasswordAsync(rcloneExePath, password, ct);
@@ -191,14 +204,17 @@ public sealed class RcloneMountProcess : IAsyncDisposable, IDisposable
 
         // Inject WebDAV and RC credentials strictly via environment variables (never in argv or on disk!)
         psi.Environment["RCLONE_CONFIG_OPENLIST_TYPE"] = "webdav";
-        psi.Environment["RCLONE_CONFIG_OPENLIST_URL"] = webDavUri.ToString();
+        psi.Environment["RCLONE_CONFIG_OPENLIST_URL"] = webDavUri.AbsoluteUri;
         psi.Environment["RCLONE_CONFIG_OPENLIST_VENDOR"] = "other";
-        if (!string.IsNullOrEmpty(site.Username))
-            psi.Environment["RCLONE_CONFIG_OPENLIST_USER"] = site.Username;
+        if (!string.IsNullOrEmpty(effectiveUser))
+            psi.Environment["RCLONE_CONFIG_OPENLIST_USER"] = effectiveUser;
         if (!string.IsNullOrEmpty(obscuredPass))
             psi.Environment["RCLONE_CONFIG_OPENLIST_PASS"] = obscuredPass;
         psi.Environment["RCLONE_RC_USER"] = rcUser;
         psi.Environment["RCLONE_RC_PASS"] = rcPass;
+
+        DiagnosticLogger.Shared.Info("VirtualDisk",
+            $"Launching rclone mount {char.ToUpperInvariant(config.DriveLetter)}: -> {webDavUri.AbsoluteUri} (user='{effectiveUser}', hasPass={!string.IsNullOrEmpty(obscuredPass)}, root='{config.RemoteRootPath}')");
 
         var proc = Process.Start(psi)
             ?? throw new InvalidOperationException("无法启动 rclone.exe 虚拟磁盘挂载进程");

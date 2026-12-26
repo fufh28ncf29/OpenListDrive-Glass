@@ -22,7 +22,14 @@
     <Content Include="Assets\OpenListDrive.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Assets\BookReader\**\*">
+    <Content Include="..\..\..\THIRD_PARTY_LICENSES\**\*">
+      <Link>THIRD_PARTY_LICENSES\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\..\shared\book-reader\**\*">
+      <Link>Assets\BookReader\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

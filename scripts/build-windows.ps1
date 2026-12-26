@@ -109,6 +109,9 @@ dotnet publish (Join-Path $RepoRoot "windows\src\OpenListDrive.App\OpenListDrive
     -o $AppOutDir
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$AppOutDir/OpenListDrive.exe")) { throw "Missing published OpenListDrive.exe" }
 
+python "$RepoRoot/scripts/check-reader-package.py" "$AppOutDir/Assets/BookReader"
+if ($LASTEXITCODE -ne 0) { throw "Invalid published reader assets" }
+
 python "$RepoRoot/scripts/package-cinema.py" "$AppOutDir" "$Arch"
 if ($LASTEXITCODE -ne 0) { throw "Cinema verification failed" }
 

@@ -154,3 +154,22 @@ supplies its own script options. https://github.com/tomasklaen/uosc/tree/5.13.0
 Timeline hover thumbnails in mpv use thumbfast by po5 and contributors, distributed
 with its unmodified Lua source (MPL 2.0, see Cinema/ui/MPL-2.0-thumbfast.txt).
 https://github.com/po5/thumbfast/tree/330d25ff55c749046051370a2afe5cd045e8f9fe
+
+## Glass library integrations
+
+The Windows client links these pinned NuGet packages. Their notices ship in THIRD_PARTY_LICENSES.
+
+* [metadata-extractor-dotnet 2.9.0](https://github.com/drewnoakes/metadata-extractor-dotnet) — Apache 2.0. Replaces the handwritten TIFF/JPEG/EXIF reader. The client supplies a bounded stream and maps tags to the timeline.
+* [NaturalSort.Extension 4.4.1](https://github.com/tompazourek/NaturalSort.Extension) — MIT. Used by the local library index, episode picker, albums and books.
+* [FuzzySharp 2.0.2](https://github.com/JakeBayer/FuzzySharp) — MIT. Scores normalized title and alias pairs for automatic TMDB and Bangumi matches.
+
+The reader uses the bundled [foliate-js](https://github.com/johnfactotum/foliate-js) View and Overlayer APIs for selection ranges, highlights and reflow. Annotation persistence and the native progress bridge belong to Glass.
+
+The Windows DSM activity adapter includes FirstContainerString, ActivityText and ParseServiceEventLevel from [LanStash 8f9a15cca](https://github.com/yuangy1995/dsm-native-client/blob/8f9a15cca/windows/src/LanStash.Infrastructure/Features/Containers/PrivateApi/DsmRepository.ContainerManager.Private.cs). Glass skips malformed fields, supports container stdout and maps levels to display text. See THIRD_PARTY_LICENSES/LanStash.
+
+The Windows lyrics scrolling motion in LyricScrollMotion.cs is adapted from
+[BetterLyrics ValueTransition.cs](https://github.com/jayfunc/BetterLyrics/blob/dad48ab9af30cbd59cd7f6908031978811963fb2/src/BetterLyrics.DotNet/BetterLyrics.Core/Helpers/ValueTransition.cs)
+under GPL-3.0, with attribution to its upstream motion reference preserved.
+The private build includes this GPL component. The repository's MIT notice does not
+relicense that code. Review combined distribution terms and provide corresponding
+source before distributing any combined build outside private use.

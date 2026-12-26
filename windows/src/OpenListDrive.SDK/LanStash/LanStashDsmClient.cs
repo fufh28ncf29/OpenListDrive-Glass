@@ -10,6 +10,10 @@
 // See THIRD_PARTY_LICENSES/LanStash/LICENSE and THIRD_PARTY_LICENSES/LanStash/LICENSE-MITNC.
 
 using System.Globalization;
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -48,6 +52,17 @@ public sealed record DsmDisk(string Id, string Name, string Model, string Vendor
 public sealed record DsmStorageSnapshot(string OverallStatus, IReadOnlyList<DsmStoragePool> Pools, IReadOnlyList<DsmVolume> Volumes, IReadOnlyList<DsmDisk> Disks);
 
 public sealed record DsmDockerContainer(string Id, string Name, string Image, string State, string Status, bool IsRunning, string? ImpactWarning);
+public sealed record DsmDockerContainerDetail(
+    string Name,
+    string Image,
+    string Status,
+    string NetworkMode,
+    string RestartPolicy,
+    int MemoryLimitMb,
+    int CpuPriority,
+    IReadOnlyList<string> PortMappings,
+    IReadOnlyList<string> VolumeMounts,
+    IReadOnlyList<string> EnvKeys);
 public sealed record DsmDockerImage(string Id, string Repository, string TagsDisplay, long SizeBytes, bool Upgradable);
 public sealed record DsmDockerRegistryItem(string Name, string Registry, string Description, long Stars, bool IsOfficial);
 public sealed record DsmDockerPullProgress(string TaskId, string Repository, string Tag, bool Finished, double? Percent);
@@ -77,18 +92,58 @@ public sealed class LanStashDsmClient : IDisposable
 
     public DsmSessionInfo? Session { get; private set; }
     public IReadOnlyDictionary<string, DsmApiCapability> Capabilities => _capabilities;
+    public string? PinnedTlsSha256 { get; set; }
+    public string? LastObservedTlsSha256 { get; private set; }
 
     public LanStashDsmClient(bool allowInsecureLocalTls = true)
     {
         var handler = new HttpClientHandler
         {
             AllowAutoRedirect = false,
-            ServerCertificateCustomValidationCallback = allowInsecureLocalTls
-                ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-                : null
+            ServerCertificateCustomValidationCallback = (req, cert, _, sslErrors) =>
+                ValidateTlsCertificate(req?.RequestUri, cert, sslErrors, allowInsecureLocalTls)
         };
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(22) };
         _qc = new LanStashQuickConnectResolver(_http);
+    }
+
+    private bool ValidateTlsCertificate(Uri? uri, X509Certificate2? cert, SslPolicyErrors sslErrors, bool allowPrivateLanSelfSigned)
+    {
+        if (cert is not null)
+            LastObservedTlsSha256 = cert.GetCertHashString(HashAlgorithmName.SHA256);
+
+        if (sslErrors == SslPolicyErrors.None) return true;
+        if (!string.IsNullOrWhiteSpace(PinnedTlsSha256) && cert is not null)
+        {
+            var expected = PinnedTlsSha256.Replace(":", "").Replace(" ", "").Trim();
+            return string.Equals(LastObservedTlsSha256, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        if (!allowPrivateLanSelfSigned || uri is null) return false;
+        return IsPrivateLanOrLocalHost(uri.Host);
+    }
+
+    /// <summary>
+    /// Returns true only for loopback, RFC1918 LAN, Tailscale CGNAT (100.64.0.0/10), or mDNS `.local` hosts.
+    /// Public internet hosts must pass standard CA validation or explicit SHA-256 certificate pinning.
+    /// </summary>
+    public static bool IsPrivateLanOrLocalHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        if (host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            if (IPAddress.IsLoopback(ip)) return true;
+            var b = ip.GetAddressBytes();
+            if (b.Length == 4)
+            {
+                if (b[0] == 10) return true;
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+                if (b[0] == 192 && b[1] == 168) return true;
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true; // Tailscale CGNAT
+            }
+        }
+        return false;
     }
 
     public async Task<(bool Ok, bool OtpRequired, string Message)> ConnectAndLoginAsync(
@@ -446,6 +501,70 @@ public sealed class LanStashDsmClient : IDisposable
         await CallApiAsync(api, action, preferredVersion: 1, p, usePost: true, ct: ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Inspects detailed Container Manager profile via SYNO.Docker.Container.get (ports, mounts, env keys, network, resource limits).
+    /// </summary>
+    public async Task<DsmDockerContainerDetail> FetchContainerDetailAsync(string name, CancellationToken ct = default)
+    {
+        const string api = "SYNO.Docker.Container";
+        var data = await CallApiAsync(api, "get", preferredVersion: 1,
+            new Dictionary<string, string> { ["name"] = EncodeParam(api, name) }, ct: ct).ConfigureAwait(false);
+        return ParseContainerDetail(data, name);
+    }
+
+    public static DsmDockerContainerDetail ParseContainerDetail(JsonObject data, string fallbackName)
+    {
+        var profile = data["profile"] as JsonObject ?? data["details"] as JsonObject ?? data;
+        var ports = new List<string>();
+        if (profile["port_bindings"] is JsonArray pArr)
+        {
+            foreach (var p in pArr.OfType<JsonObject>())
+            {
+                var lp = ReadStr(p, "host_port");
+                var cp = ReadStr(p, "container_port");
+                var proto = FirstNonEmpty(ReadStr(p, "type"), "tcp");
+                if (!string.IsNullOrEmpty(cp)) ports.Add($"{(string.IsNullOrEmpty(lp) ? "auto" : lp)} -> {cp}/{proto}");
+            }
+        }
+        var mounts = new List<string>();
+        if (profile["volume_bindings"] is JsonArray vArr)
+        {
+            foreach (var v in vArr.OfType<JsonObject>())
+            {
+                var host = ReadStr(v, "host_volume_file");
+                var mnt = ReadStr(v, "mount_point");
+                var mode = FirstNonEmpty(ReadStr(v, "type"), "rw");
+                if (!string.IsNullOrEmpty(mnt)) mounts.Add($"{host} -> {mnt} ({mode})");
+            }
+        }
+        var envKeys = new List<string>();
+        if (profile["env_variables"] is JsonArray eArr)
+        {
+            foreach (var e in eArr.OfType<JsonObject>())
+            {
+                var k = ReadStr(e, "key");
+                if (!string.IsNullOrWhiteSpace(k)) envKeys.Add(k); // Redact values by default for safety
+            }
+        }
+        var nets = profile["network"] is JsonArray nArr
+            ? string.Join(", ", nArr.OfType<JsonObject>().Select(n => ReadStr(n, "name")).Where(s => !string.IsNullOrWhiteSpace(s)))
+            : FirstNonEmpty(ReadStr(profile, "network_mode"), "bridge");
+        var restart = profile["enable_restart_policy"]?.GetValue<bool>() == true
+            ? "always"
+            : FirstNonEmpty(ReadStr(profile, "restart_policy"), "no");
+        return new DsmDockerContainerDetail(
+            Name: FirstNonEmpty(ReadStr(profile, "name"), fallbackName),
+            Image: FirstNonEmpty(ReadStr(profile, "image"), ReadStr(data, "image"), ""),
+            Status: FirstNonEmpty(ReadStr(data, "status"), ReadStr(profile, "status"), ""),
+            NetworkMode: string.IsNullOrWhiteSpace(nets) ? "bridge" : nets,
+            RestartPolicy: restart,
+            MemoryLimitMb: (int)(ReadLong(profile, "memory_limit") / (1024 * 1024)),
+            CpuPriority: ReadInt(profile, "cpu_priority") ?? 0,
+            PortMappings: ports,
+            VolumeMounts: mounts,
+            EnvKeys: envKeys);
+    }
+
     public IReadOnlyDictionary<string, string> GetDsmAuthHeaders()
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -588,41 +707,60 @@ public sealed class LanStashDsmClient : IDisposable
                 continue;
             }
             if (node is not JsonObject obj) continue;
-            var time = FirstNonEmpty(
-                ReadStr(obj, "time"),
-                ReadStr(obj, "created"),
-                ReadStr(obj, "timestamp"),
-                ReadStr(obj, "date"),
-                ReadStr(obj, "event_time"),
-                ReadStr(obj, "create_time"),
-                ReadStr(obj, "created_at"));
-            var level = FirstNonEmpty(
-                ReadStr(obj, "level"),
-                ReadStr(obj, "loglevel"),
-                ReadStr(obj, "severity"),
-                ReadStr(obj, "stream"),
-                ReadStr(obj, "type"),
-                "INFO");
-            var container = FirstNonEmpty(
-                ReadStr(obj, "container"),
-                ReadStr(obj, "name"),
-                ReadStr(obj, "user"),
-                ReadStr(obj, "username"),
-                fallbackContainer ?? "Docker");
-            var msg = FirstNonEmpty(
-                ReadStr(obj, "event"),
-                ReadStr(obj, "text"),
-                ReadStr(obj, "log"),
-                ReadStr(obj, "message"),
-                ReadStr(obj, "description"),
-                ReadStr(obj, "msg"),
-                ReadStr(obj, "content"),
-                ReadStr(obj, "detail"));
+            var time = FirstContainerString(obj, "time", "timestamp", "date", "event_time", "create_time", "created_at", "created") ?? "";
+            var level = ParseServiceEventLevel(FirstContainerString(obj, "level", "severity", "type", "priority", "loglevel", "stream"));
+            var container = FirstContainerString(obj, "container", "name") ??
+                ActivityText(obj, "user", "username", "owner", "account", "user_name") ?? fallbackContainer ?? "Docker";
+            var msg = ActivityText(obj, "event", "message", "description", "msg", "content", "detail", "text", "log");
             if (string.IsNullOrWhiteSpace(msg)) continue;
             list.Add(new DsmDockerLogEntry(time, level, container, msg));
         }
         return list;
     }
+
+    // Source: LanStash @8f9a15cca, DsmRepository.ContainerManager.Private.cs.
+    // Adaptations: keep malformed rows local, expose levels as text and preserve stdout/stderr.
+    private static string? FirstContainerString(JsonObject item, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (item[key] is not JsonValue value)
+            {
+                continue;
+            }
+            if (value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+            {
+                return text.Trim();
+            }
+            if (value.TryGetValue<long>(out var number))
+            {
+                return number.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+        return null;
+    }
+
+    private static string? ActivityText(JsonObject row, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (row[key] is null) continue;
+            if (row[key] is JsonValue value && value.TryGetValue<string>(out var text)) {
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            // A single malformed DSM event should not hide the remaining console lines.
+        }
+        return null;
+    }
+
+    private static string ParseServiceEventLevel(string? level) =>
+        level?.Trim().ToLowerInvariant() switch
+        {
+            "info" or "information" or "0" => "INFO",
+            "warning" or "warn" or "1" => "WARNING",
+            "error" or "err" or "2" => "ERROR",
+            _ => level ?? "INFO",
+        };
 
     public async Task<IReadOnlyList<DsmDockerImage>> ListDockerImagesAsync(CancellationToken ct = default)
     {

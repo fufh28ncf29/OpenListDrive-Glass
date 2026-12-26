@@ -1,165 +1,33 @@
 <Page
     x:Class="OpenListDrive.App.Views.MusicPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="#050507">
 
-    <Grid Padding="22,16,22,102" RowSpacing="14">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <Grid Background="#050507">
+        <WebView2 x:Name="MusicWebView" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-        <!-- Header -->
-        <Grid ColumnSpacing="10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Spacing="4">
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <FontIcon Glyph="&#xE8D6;" FontSize="22" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                    <TextBlock Text="音乐中心" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                    <Border Style="{StaticResource LiquidGlassCapsuleStyle}" VerticalAlignment="Center">
-                        <TextBlock x:Name="MusicCountBadge" Text="0 首歌曲" FontSize="12" />
-                    </Border>
-                </StackPanel>
-                <TextBlock Text="复用全局索引 · ATL.NET 按需读取 FLAC/MP3/M4A 标签与内嵌封面 · BetterLyrics 风格流光同步歌词（本地 .lrc + LRCLIB 自动补齐）"
-                           Opacity="0.72" TextWrapping="Wrap" />
+        <Border x:Name="MusicBootOverlay"
+                Background="#050507"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch">
+            <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420">
+                <ProgressRing x:Name="BootProgressRing" IsActive="True" Width="40" Height="40" HorizontalAlignment="Center" />
+                <TextBlock x:Name="BootStatusText"
+                           Text="正在启动 MeloX 统一音乐引擎…"
+                           Foreground="#E2E8F0"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap" />
+                <Button x:Name="RetryBootButton"
+                        Content="重新连接音乐中心"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Center"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        Click="RetryBoot_Click" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <ToggleButton x:Name="MusicShowAllToggle" Content="显示全盘索引" IsChecked="False" Height="40" CornerRadius="20" Click="ShowAllMusicToggle_Click" />
-                <ToggleButton x:Name="LrclibToggle" Content="LRCLIB 自动歌词" IsChecked="True" Height="40" CornerRadius="20" Click="LrclibToggle_Click" />
-                <Button Content="管理目录" Height="40" CornerRadius="20" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="ManageMusicScopes_Click" />
-                <Button Content="+ 添加音乐目录" Height="40" CornerRadius="20" Style="{ThemeResource AccentButtonStyle}" Click="AddMusicScope_Click" />
-            </StackPanel>
-        </Grid>
-
-        <!-- Mode Pills & Search -->
-        <Grid Grid.Row="1" ColumnSpacing="10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="220" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="✨ 沉浸播放与歌词" Height="38" CornerRadius="19" Style="{ThemeResource AccentButtonStyle}" Click="MusicTab_Click" Tag="immersive" />
-                <Button Content="全部歌曲" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="MusicTab_Click" Tag="songs" />
-                <Button Content="💿 专辑" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="MusicTab_Click" Tag="albums" />
-                <Button Content="🎤 歌手" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="MusicTab_Click" Tag="artists" />
-                <Button Content="📁 按文件夹" Height="38" CornerRadius="19" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="MusicTab_Click" Tag="folders" />
-            </StackPanel>
-            <TextBox x:Name="MusicSearchBox" Grid.Column="1" PlaceholderText="搜索歌名/歌手/专辑…" TextChanged="MusicSearchBox_TextChanged" />
-        </Grid>
-
-        <!-- Content Area -->
-        <Grid Grid.Row="2">
-            <!-- Instant 0ms Empty State when no music folder added yet -->
-            <Border x:Name="MusicEmptyPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Padding="32,28">
-                <StackPanel Spacing="14" HorizontalAlignment="Center">
-                    <FontIcon Glyph="&#xE8D6;" FontSize="46" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Text="请选择要加入音乐中心的曲库目录" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
-                    <TextBlock Text="为避免每次打开全盘扫描导致卡顿，音乐中心默认只展示你选定的音乐目录。支持无损 FLAC / MP3 / M4A 标签与双语同步歌词。"
-                               TextWrapping="Wrap" TextAlignment="Center" Opacity="0.74" />
-                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                        <Button Content="+ 添加第一个音乐目录" Height="42" Padding="20,0" CornerRadius="21" Style="{ThemeResource AccentButtonStyle}" Click="AddMusicScope_Click" />
-                        <Button Content="临时浏览全盘已索引音乐" Height="42" Padding="18,0" CornerRadius="21" Style="{StaticResource LiquidGlassPillButtonStyle}" Click="EnableShowAllMusic_Click" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- BetterLyrics / Apple Music Luminous Split Stage -->
-            <Border x:Name="ImmersiveStage" CornerRadius="22" BorderBrush="#28FFFFFF" BorderThickness="1" Background="#141824">
-                <Grid>
-                    <!-- Luminous blurred backdrop from embedded cover -->
-                    <Image x:Name="LuminousBackdrop" Stretch="UniformToFill" Opacity="0.24" />
-                    <Border Background="#9910141F" />
-                    <Grid Padding="28" ColumnSpacing="32">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="340" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <!-- Left: Cover Art + BetterLyrics / Apple Music Scrubber & Controls -->
-                        <StackPanel VerticalAlignment="Center" Spacing="14">
-                            <Border Width="280" Height="280" CornerRadius="22" Background="#24FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" HorizontalAlignment="Center">
-                                <Grid>
-                                    <FontIcon Glyph="&#xE8D6;" FontSize="72" Foreground="#88FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <Image x:Name="NowPlayingCover" Stretch="UniformToFill" />
-                                </Grid>
-                            </Border>
-                            <StackPanel Spacing="4" HorizontalAlignment="Center">
-                                <TextBlock x:Name="NowPlayingTitle" Text="从下方或「全部歌曲」点一首歌开始播放" Foreground="White" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="310" />
-                                <TextBlock x:Name="NowPlayingArtistAlbum" Text="支持无损 FLAC / MP3 / M4A / ALAC 串流" Foreground="#B8FFFFFF" FontSize="13" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="310" />
-                                <Border HorizontalAlignment="Center" Padding="10,2" CornerRadius="10" Background="#24FFFFFF">
-                                    <TextBlock x:Name="NowPlayingLyricSource" Text="本地 .lrc · LRCLIB · 网易云双语" Foreground="#C8FFFFFF" FontSize="11" />
-                                </Border>
-                            </StackPanel>
-                            <StackPanel Spacing="2" Width="300" HorizontalAlignment="Center">
-                                <Slider x:Name="TrackProgressSlider" Minimum="0" Maximum="100" Value="0" ValueChanged="TrackProgressSlider_ValueChanged" />
-                                <Grid>
-                                    <TextBlock x:Name="ElapsedTimeText" Text="00:00" Foreground="#A0FFFFFF" FontSize="11" HorizontalAlignment="Left" />
-                                    <TextBlock x:Name="TotalTimeText" Text="00:00" Foreground="#A0FFFFFF" FontSize="11" HorizontalAlignment="Right" />
-                                </Grid>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
-                                <Button x:Name="ShuffleBtn" Height="40" Width="40" CornerRadius="20" Background="#1CFFFFFF" Foreground="White" Click="Shuffle_Click" ToolTipService.ToolTip="随机播放"><FontIcon Glyph="&#xE8B1;" FontSize="14" /></Button>
-                                <Button Height="44" Width="44" CornerRadius="22" Background="#24FFFFFF" Foreground="White" Click="PrevTrack_Click"><FontIcon Glyph="&#xE892;" /></Button>
-                                <Button x:Name="CenterPlayBtn" Height="56" Width="56" CornerRadius="28" Style="{ThemeResource AccentButtonStyle}" Click="PlayPause_Click"><FontIcon x:Name="CenterPlayIcon" Glyph="&#xE768;" FontSize="22" /></Button>
-                                <Button Height="44" Width="44" CornerRadius="22" Background="#24FFFFFF" Foreground="White" Click="NextTrack_Click"><FontIcon Glyph="&#xE893;" /></Button>
-                                <Button x:Name="RepeatBtn" Height="40" Width="40" CornerRadius="20" Background="#1CFFFFFF" Foreground="White" Click="Repeat_Click" ToolTipService.ToolTip="循环模式"><FontIcon x:Name="RepeatIcon" Glyph="&#xE8EE;" FontSize="14" /></Button>
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- Right: BetterLyrics Style Large Smooth Synced Lyrics -->
-                        <ScrollViewer x:Name="ImmersiveLyricsScroller" Grid.Column="1" VerticalScrollBarVisibility="Hidden">
-                            <StackPanel x:Name="ImmersiveLyricsPanel" Spacing="18" Padding="12,48,12,120" />
-                        </ScrollViewer>
-                    </Grid>
-                </Grid>
-            </Border>
-
-            <!-- Songs List -->
-            <Border x:Name="SongsPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
-                <ListView x:Name="SongsList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SongItem_Click">
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Padding="10,8" ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="36" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="180" />
-                                    <ColumnDefinition Width="180" />
-                                    <ColumnDefinition Width="80" />
-                                </Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE8D6;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding FolderName}" FontSize="11" Opacity="0.62" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" Text="{Binding Artist}" VerticalAlignment="Center" Opacity="0.82" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Grid.Column="3" Text="{Binding Album}" VerticalAlignment="Center" Opacity="0.72" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Grid.Column="4" Text="{Binding SizeDisplay}" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12" Opacity="0.7" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Border>
-
-            <!-- Albums / Artists / Folders Grouped Grid -->
-            <Border x:Name="GroupsPanel" Visibility="Collapsed" Style="{StaticResource LiquidGlassCardStyle}">
-                <GridView x:Name="MusicGroupsGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="MusicGroup_Click">
-                    <GridView.ItemTemplate>
-                        <DataTemplate>
-                            <Border Width="188" Height="116" Margin="6" Padding="14" CornerRadius="16" Background="{ThemeResource LiquidGlassSurfaceSubtleBrush}" BorderBrush="#22FFFFFF" BorderThickness="1">
-                                <StackPanel VerticalAlignment="Center" Spacing="6">
-                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding CountText}" FontSize="12" Opacity="0.7" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </GridView.ItemTemplate>
-                </GridView>
-            </Border>
-        </Grid>
+        </Border>
     </Grid>
 </Page>

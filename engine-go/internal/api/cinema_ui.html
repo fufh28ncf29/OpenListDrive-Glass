@@ -1,0 +1,2092 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>视界影院 · OpenList Drive Glass</title>
+<style>
+:root {
+  --bg: #07090F;
+  --bg-elev: #0E121D;
+  --surface: rgba(255,255,255,0.075);
+  --surface-hover: rgba(255,255,255,0.13);
+  --surface-strong: rgba(20,24,36,0.82);
+  --border: rgba(255,255,255,0.13);
+  --border-hi: rgba(255,255,255,0.24);
+  --text: #F6F8FC;
+  --text-sec: rgba(235,240,250,0.72);
+  --text-dim: rgba(215,224,242,0.48);
+  --gold: #F5C451;
+  --gold-deep: #E5A520;
+  --orange: #F97316;
+  --violet: #A78BFA;
+  --teal: #34D399;
+  --rose: #FB7185;
+  --radius-card: 14px;
+  --radius-pill: 999px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0; width: 100%; min-height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  user-select: none;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: none; padding: 0; }
+::-webkit-scrollbar { height: 6px; width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.28); }
+
+/* Floating Top Liquid Glass Navigation Bar */
+.topbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 60;
+  padding: calc(12px + var(--safe-top)) clamp(14px, 3vw, 34px) 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: linear-gradient(180deg, rgba(7,9,15,0.88) 0%, rgba(7,9,15,0.38) 70%, rgba(7,9,15,0) 100%);
+  pointer-events: none;
+}
+.topbar > * { pointer-events: auto; }
+.brand-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 16px; font-weight: 700; letter-spacing: 0.3px;
+  padding: 8px 14px; border-radius: var(--radius-pill);
+  background: rgba(15,19,30,0.62); border: 1px solid var(--border);
+  backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
+  white-space: nowrap; transition: all .2s ease;
+}
+.brand-pill:hover { background: rgba(255,255,255,0.14); border-color: var(--border-hi); }
+.brand-bar { width: 3px; height: 15px; border-radius: 9px; background: linear-gradient(180deg, var(--gold), var(--orange)); }
+
+.nav-pills {
+  display: flex; align-items: center; gap: 4px;
+  padding: 5px; border-radius: var(--radius-pill);
+  background: rgba(14,18,29,0.68); border: 1px solid var(--border);
+  backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
+  box-shadow: 0 10px 34px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.12);
+  overflow-x: auto; scrollbar-width: none; max-width: 100%;
+}
+.nav-pills::-webkit-scrollbar { display: none; }
+.nav-btn {
+  padding: 7px 15px; border-radius: var(--radius-pill);
+  font-size: 13.5px; font-weight: 600; color: var(--text-sec);
+  white-space: nowrap; transition: all .2s ease;
+}
+.nav-btn:hover { color: var(--text); background: rgba(255,255,255,0.08); }
+.nav-btn.active {
+  color: #14120B; background: linear-gradient(135deg, #FCE08B 0%, var(--gold) 100%);
+  box-shadow: 0 4px 16px rgba(245,196,81,0.34);
+}
+.util-pills {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 8px; border-radius: var(--radius-pill);
+  background: rgba(14,18,29,0.68); border: 1px solid var(--border);
+  backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
+  box-shadow: 0 10px 34px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.12);
+}
+.util-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 7px 11px; border-radius: var(--radius-pill);
+  font-size: 12.5px; font-weight: 600; color: var(--text-sec);
+  white-space: nowrap; transition: all .18s ease;
+}
+.util-btn:hover { color: var(--text); background: rgba(255,255,255,0.12); }
+.util-btn.accent { color: var(--gold); }
+.util-btn.spinning .ico { display: inline-block; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Main Container */
+.app { padding-bottom: calc(56px + var(--safe-bottom)); }
+.page-pad { padding: 0 clamp(16px, 3.2vw, 40px); }
+
+/* Hero Showcase Carousel (Screenshots 1 & 2 + Tsukimi FadedBackdrop) */
+.hero {
+  position: relative; width: 100%; height: clamp(410px, 62vh, 640px);
+  overflow: hidden; background: #0A0D16;
+}
+.hero-bg-layer {
+  position: absolute; inset: 0; background-size: cover; background-position: center 22%;
+  opacity: 0; transform: scale(1.03);
+  transition: opacity .55s cubic-bezier(.22,1,.36,1), transform 1.2s ease;
+}
+.hero-bg-layer.show { opacity: 1; transform: scale(1); }
+.hero-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(7,9,15,0.92) 0%, rgba(7,9,15,0.62) 44%, rgba(7,9,15,0.18) 78%, rgba(7,9,15,0.34) 100%),
+    linear-gradient(180deg, rgba(7,9,15,0.45) 0%, rgba(7,9,15,0.0) 32%, rgba(7,9,15,0.72) 78%, #07090F 100%);
+}
+.hero-content {
+  position: relative; z-index: 5; height: 100%;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  padding: calc(74px + var(--safe-top)) clamp(18px, 3.5vw, 46px) 34px;
+  max-width: 780px;
+}
+.hero-kicker {
+  display: inline-flex; align-items: center; gap: 8px; width: fit-content;
+  padding: 5px 12px; border-radius: var(--radius-pill); margin-bottom: 14px;
+  background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.14);
+  backdrop-filter: blur(16px); font-size: 12px; font-weight: 600; color: var(--text-sec);
+}
+.hero-kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: #60A5FA; box-shadow: 0 0 10px #60A5FA; }
+.hero-logo {
+  max-height: 84px; max-width: min(380px, 76vw); object-fit: contain; object-position: left center;
+  margin-bottom: 10px; filter: drop-shadow(0 8px 24px rgba(0,0,0,0.75));
+}
+.hero-title {
+  margin: 0 0 8px; font-size: clamp(26px, 4vw, 46px); font-weight: 800; line-height: 1.12;
+  letter-spacing: -0.4px; text-shadow: 0 6px 26px rgba(0,0,0,0.7);
+}
+.hero-sub {
+  font-size: 15px; font-weight: 600; color: rgba(255,255,255,0.88); margin-bottom: 8px;
+}
+.meta-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  font-size: 13.5px; color: var(--text-sec); margin-bottom: 12px;
+}
+.star-rating { color: var(--gold); font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
+.hero-overview {
+  margin: 0 0 20px; font-size: 14px; line-height: 1.62; color: rgba(236,241,252,0.80);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  max-width: 640px;
+}
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.btn-gold {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 11px 22px; border-radius: 12px;
+  background: linear-gradient(135deg, #FCE08B 0%, var(--gold) 55%, var(--gold-deep) 100%);
+  color: #14120B; font-size: 14.5px; font-weight: 800;
+  box-shadow: 0 8px 26px rgba(245,196,81,0.34);
+  transition: transform .16s ease, box-shadow .16s ease;
+}
+.btn-gold:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 12px 32px rgba(245,196,81,0.46); }
+.btn-glass {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 11px 18px; border-radius: 12px;
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  color: var(--text); font-size: 14px; font-weight: 600;
+  transition: all .18s ease;
+}
+.btn-glass:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.3); }
+.btn-circle {
+  width: 44px; height: 44px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 17px;
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  transition: all .18s ease;
+}
+.btn-circle:hover { background: rgba(255,255,255,0.20); transform: translateY(-1px); }
+.btn-circle.active { background: rgba(251,113,133,0.24); border-color: rgba(251,113,133,0.55); color: var(--rose); }
+.btn-circle.watched-on { background: rgba(52,211,153,0.22); border-color: rgba(52,211,153,0.52); color: var(--teal); }
+
+.hero-controls {
+  position: absolute; right: clamp(16px, 3.5vw, 44px); bottom: 32px; z-index: 6;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+}
+.hero-arrows { display: flex; gap: 8px; }
+.hero-arrow {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: rgba(15,19,30,0.62); border: 1px solid rgba(255,255,255,0.18);
+  backdrop-filter: blur(14px); color: var(--text); font-size: 15px;
+  display: flex; align-items: center; justify-content: center; transition: .16s;
+}
+.hero-arrow:hover { background: rgba(255,255,255,0.18); }
+.hero-dots {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border-radius: var(--radius-pill); background: rgba(10,14,24,0.55); border: 1px solid rgba(255,255,255,0.12);
+}
+.hero-dot {
+  width: 7px; height: 7px; border-radius: 99px; background: rgba(255,255,255,0.34); transition: all .28s ease;
+}
+.hero-dot.active { width: 26px; background: #FFF; }
+
+/* Technical Badges (4K / DV / HDR10 / Atmos) */
+.badge {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.25px; line-height: 1.35;
+  background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.16); color: #F1F5F9;
+}
+.badge.b-4k { background: rgba(245,196,81,0.20); border-color: rgba(245,196,81,0.44); color: #FDE68A; }
+.badge.b-dv { background: rgba(139,92,246,0.26); border-color: rgba(167,139,250,0.48); color: #DDD6FE; }
+.badge.b-hdr { background: rgba(251,146,60,0.24); border-color: rgba(251,146,60,0.46); color: #FED7AA; }
+.badge.b-audio { background: rgba(16,185,129,0.22); border-color: rgba(52,211,153,0.45); color: #A7F3D0; }
+.badge.b-tmdb { background: rgba(14,165,233,0.24); border-color: rgba(56,189,248,0.45); color: #BAE6FD; }
+
+/* Quick Filter Chips (Screenshot 2) */
+.chip-row {
+  display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none;
+  padding: 4px 0 18px;
+}
+.chip-row::-webkit-scrollbar { display: none; }
+.chip {
+  padding: 7px 15px; border-radius: var(--radius-pill);
+  font-size: 13px; font-weight: 600; color: var(--text-sec);
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.11);
+  white-space: nowrap; transition: all .16s ease;
+}
+.chip:hover { background: rgba(255,255,255,0.13); color: var(--text); }
+.chip.active { background: #F8FAFC; color: #090D16; border-color: #F8FAFC; }
+
+/* Shelf Sections */
+.shelf { margin: 8px 0 30px; }
+.shelf-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin-bottom: 14px;
+}
+.shelf-title-wrap { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.shelf-title { margin: 0; font-size: clamp(17px, 2vw, 21px); font-weight: 800; letter-spacing: -0.2px; }
+.shelf-sub { font-size: 12.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf-more {
+  font-size: 12.5px; font-weight: 600; color: var(--text-sec);
+  padding: 5px 12px; border-radius: var(--radius-pill);
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10);
+  white-space: nowrap; transition: .16s;
+}
+.shelf-more:hover { background: rgba(255,255,255,0.14); color: var(--text); }
+
+.h-scroll {
+  display: flex; gap: 15px; overflow-x: auto; padding: 4px 2px 12px;
+  scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch;
+}
+
+/* 16:9 Landscape Card (Continue Watching, 4K HDR Showcase, Personal Self-Shot Videos) */
+.card-wide {
+  flex: 0 0 clamp(248px, 24vw, 316px); scroll-snap-align: start;
+  cursor: pointer; transition: transform .2s ease;
+}
+.card-wide:hover { transform: translateY(-3px); }
+.card-wide-thumb {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-card);
+  overflow: hidden; background: linear-gradient(135deg, #161C2E, #0D111C);
+  border: 1px solid rgba(255,255,255,0.10);
+  box-shadow: 0 10px 28px rgba(0,0,0,0.42);
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.card-wide:hover .card-wide-thumb {
+  border-color: rgba(245,196,81,0.68);
+  box-shadow: 0 14px 36px rgba(0,0,0,0.58), 0 0 0 1px rgba(245,196,81,0.28);
+}
+.card-wide-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card-grad {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(7,9,15,0.34) 0%, rgba(7,9,15,0) 40%, rgba(7,9,15,0.88) 100%);
+}
+.card-top-left {
+  position: absolute; top: 8px; left: 8px; display: flex; gap: 5px; align-items: center; z-index: 2;
+}
+.card-top-right {
+  position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; align-items: center; z-index: 2;
+}
+.score-pill {
+  padding: 2px 7px; border-radius: 7px; font-size: 11.5px; font-weight: 700;
+  background: rgba(7,9,15,0.72); border: 1px solid rgba(255,255,255,0.16);
+  backdrop-filter: blur(10px); color: var(--gold);
+}
+.count-pill {
+  padding: 2px 7px; border-radius: 7px; font-size: 11px; font-weight: 700;
+  background: rgba(7,9,15,0.76); border: 1px solid rgba(255,255,255,0.18);
+  backdrop-filter: blur(10px); color: #F8FAFC;
+}
+.prog-track {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,0.18); z-index: 3;
+}
+.prog-fill { height: 100%; background: linear-gradient(90deg, var(--gold), var(--orange)); border-radius: 0 4px 4px 0; }
+.card-wide-meta { padding: 9px 2px 0; }
+.card-title {
+  font-size: 14px; font-weight: 700; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.card-sub {
+  margin-top: 2px; font-size: 12px; color: var(--text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.card-wide-overlay-meta {
+  position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 2;
+}
+.play-hover-btn {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  opacity: 0; background: rgba(7,9,15,0.28); transition: opacity .18s ease; z-index: 2;
+}
+.card-wide:hover .play-hover-btn, .ep-card:hover .play-hover-btn { opacity: 1; }
+.play-hover-circle {
+  width: 46px; height: 46px; border-radius: 50%;
+  background: rgba(245,196,81,0.94); color: #14120B; font-size: 18px; padding-left: 3px;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+}
+
+/* 2:3 Vertical Poster Card (Screenshot 3 — 1 POSTER PER SERIES!) */
+.card-poster {
+  flex: 0 0 clamp(142px, 13.8vw, 178px); scroll-snap-align: start;
+  cursor: pointer; transition: transform .2s cubic-bezier(.22,1,.36,1);
+}
+.card-poster:hover { transform: translateY(-4px) scale(1.02); }
+.poster-box {
+  position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: var(--radius-card);
+  overflow: hidden; background: linear-gradient(155deg, #1A2238 0%, #0E1321 100%);
+  border: 1px solid rgba(255,255,255,0.10);
+  box-shadow: 0 12px 30px rgba(0,0,0,0.46);
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.card-poster:hover .poster-box {
+  border-color: rgba(255,255,255,0.34);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.64);
+}
+.poster-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-fallback {
+  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 16px; text-align: center;
+  background: radial-gradient(circle at 30% 20%, rgba(99,102,241,0.32), rgba(15,23,42,0.96));
+}
+.poster-fallback-icon { font-size: 32px; opacity: 0.72; margin-bottom: 10px; }
+.poster-fallback-title { font-size: 14px; font-weight: 700; line-height: 1.35; color: var(--text); }
+
+/* Infuse Signature Orange Unwatched Corner Triangle (Screenshot 4!) */
+.unwatched-tri {
+  position: absolute; top: 0; right: 0; width: 0; height: 0; z-index: 4;
+  border-top: 24px solid var(--orange); border-left: 24px solid transparent;
+  filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));
+}
+.watched-check {
+  position: absolute; top: 7px; right: 7px; width: 20px; height: 20px; border-radius: 50%; z-index: 4;
+  background: rgba(16,185,129,0.88); color: #052E16; font-size: 12px; font-weight: 900;
+  display: flex; align-items: center; justify-content: center;
+}
+.unwatched-badge {
+  position: absolute; bottom: 8px; right: 8px; z-index: 3;
+  padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 800;
+  background: rgba(249,115,22,0.92); color: #FFF;
+  box-shadow: 0 4px 12px rgba(249,115,22,0.45);
+}
+
+/* Poster Wall Grid View (Screenshot 3) */
+.wall-header {
+  padding-top: calc(78px + var(--safe-top)); margin-bottom: 18px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+}
+.wall-title { font-size: 26px; font-weight: 800; margin: 0; display: flex; align-items: baseline; gap: 10px; }
+.wall-count { font-size: 13.5px; font-weight: 600; color: var(--text-dim); }
+.wall-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.glass-select, .glass-input {
+  padding: 8px 13px; border-radius: 10px; font-size: 13px;
+  background: rgba(255,255,255,0.07); border: 1px solid var(--border); color: var(--text);
+  outline: none; transition: .16s;
+}
+.glass-select option { background: #101522; color: #F8FAFC; }
+.glass-select:focus, .glass-input:focus { border-color: var(--gold); background: rgba(255,255,255,0.11); }
+.poster-grid {
+  display: grid; gap: 18px 15px;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+}
+.wide-grid {
+  display: grid; gap: 18px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+}
+.poster-grid .card-poster { flex: none; width: 100%; }
+.wide-grid .card-wide { flex: none; width: 100%; }
+
+/* Infuse Series & Movie Detail Page (Screenshot 4!) */
+.detail-hero {
+  position: relative; width: 100%; min-height: clamp(440px, 60vh, 580px);
+  overflow: hidden; background: #090C14;
+  display: flex; align-items: flex-end;
+}
+.detail-bg {
+  position: absolute; inset: 0; background-size: cover; background-position: center 20%;
+  transition: opacity .5s ease;
+}
+.detail-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(7,9,15,0.95) 0%, rgba(7,9,15,0.72) 48%, rgba(7,9,15,0.22) 82%, rgba(7,9,15,0.40) 100%),
+    linear-gradient(180deg, rgba(7,9,15,0.45) 0%, rgba(7,9,15,0.06) 36%, rgba(7,9,15,0.82) 82%, #07090F 100%);
+}
+.detail-body {
+  position: relative; z-index: 4; width: 100%;
+  padding: calc(82px + var(--safe-top)) clamp(18px, 3.5vw, 46px) 28px;
+  max-width: 820px;
+}
+.detail-ep-line {
+  font-size: 18px; font-weight: 700; color: #FFFFFF; margin: 4px 0 8px;
+}
+.detail-overview {
+  margin: 0 0 18px; font-size: 14px; line-height: 1.65; color: rgba(236,241,252,0.84);
+  max-width: 680px;
+}
+.detail-circle-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.detail-play-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.infuse-resume-btn {
+  position: relative; overflow: hidden;
+  min-width: 240px; padding: 13px 26px; border-radius: var(--radius-pill);
+  background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.28);
+  backdrop-filter: blur(24px) saturate(170%); -webkit-backdrop-filter: blur(24px) saturate(170%);
+  color: #FFF; font-size: 15px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.42); transition: all .18s ease;
+}
+.infuse-resume-btn:hover { background: rgba(255,255,255,0.24); transform: translateY(-1px); }
+.infuse-resume-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,255,255,0.22); pointer-events: none;
+}
+.infuse-resume-label { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; }
+
+/* Season Tabs & 16:9 Episode Stills Carousel */
+.season-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 12px 0 14px;
+}
+.season-tabs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.season-tabs::-webkit-scrollbar { display: none; }
+.season-tab {
+  padding: 8px 16px; border-radius: var(--radius-pill);
+  font-size: 14px; font-weight: 700; color: var(--text-sec);
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10);
+  white-space: nowrap; transition: .18s;
+}
+.season-tab:hover { background: rgba(255,255,255,0.13); color: var(--text); }
+.season-tab.active { background: #FFF; color: #0B0E17; border-color: #FFF; }
+
+.ep-card {
+  flex: 0 0 clamp(248px, 23vw, 296px); scroll-snap-align: start; cursor: pointer;
+  transition: transform .18s ease;
+}
+.ep-card:hover { transform: translateY(-3px); }
+.ep-still {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(135deg, #1B2338, #0D111C);
+  border: 1px solid rgba(255,255,255,0.10);
+  box-shadow: 0 10px 26px rgba(0,0,0,0.44);
+}
+.ep-card.active-ep .ep-still { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 12px 30px rgba(0,0,0,0.55); }
+.ep-still img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ep-dur-pill {
+  position: absolute; left: 8px; bottom: 8px; z-index: 2;
+  padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
+  background: rgba(7,9,15,0.74); color: #F1F5F9; backdrop-filter: blur(8px);
+}
+.ep-title {
+  margin-top: 9px; font-size: 13.5px; font-weight: 700; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ep-overview {
+  margin-top: 3px; font-size: 12px; line-height: 1.45; color: var(--text-dim);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* Cast & Crew Strip (Screenshot 4!) */
+.cast-card { flex: 0 0 104px; text-align: center; scroll-snap-align: start; }
+.cast-avatar {
+  width: 88px; height: 88px; border-radius: 50%; margin: 0 auto 8px; overflow: hidden;
+  background: linear-gradient(145deg, #25304A, #121827);
+  border: 2px solid rgba(255,255,255,0.14);
+  display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: var(--text-sec);
+  box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+}
+.cast-avatar img { width: 100%; height: 100%; object-fit: cover; object-position: center 18%; }
+.cast-name { font-size: 12.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cast-role { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Multi-Version Switcher (Movie Detail) */
+.version-list { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.version-card {
+  padding: 10px 14px; border-radius: 12px; text-align: left;
+  background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+  transition: .16s; min-width: 210px;
+}
+.version-card:hover { background: rgba(255,255,255,0.12); }
+.version-card.selected { border-color: var(--gold); background: rgba(245,196,81,0.12); }
+
+/* Empty State */
+.empty-box {
+  margin: calc(108px + var(--safe-top)) auto 40px; max-width: 580px; text-align: center;
+  padding: 42px 28px; border-radius: 24px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.065), rgba(255,255,255,0.03));
+  border: 1px solid var(--border); backdrop-filter: blur(24px);
+}
+.empty-icon { font-size: 52px; margin-bottom: 14px; }
+.empty-box h2 { margin: 0 0 10px; font-size: 22px; font-weight: 800; }
+.empty-box p { margin: 0 0 24px; font-size: 14px; line-height: 1.65; color: var(--text-sec); }
+
+/* Liquid Glass Modals */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 120; background: rgba(3,5,10,0.74);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.modal {
+  width: min(680px, 100%); max-height: 86vh; display: flex; flex-direction: column;
+  border-radius: 22px; overflow: hidden;
+  background: rgba(15,19,31,0.94); border: 1px solid rgba(255,255,255,0.16);
+  box-shadow: 0 28px 80px rgba(0,0,0,0.72);
+}
+.modal-head {
+  padding: 18px 22px; border-bottom: 1px solid rgba(255,255,255,0.09);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.modal-head h3 { margin: 0; font-size: 17px; font-weight: 800; }
+.modal-close {
+  width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,0.08);
+  color: var(--text); font-size: 16px; display: flex; align-items: center; justify-content: center;
+}
+.modal-close:hover { background: rgba(255,255,255,0.18); }
+.modal-body { padding: 18px 22px; overflow-y: auto; flex: 1; }
+.modal-foot {
+  padding: 14px 22px; border-top: 1px solid rgba(255,255,255,0.09);
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+}
+.field { margin-bottom: 14px; }
+.field label { display: block; font-size: 12.5px; font-weight: 700; color: var(--text-sec); margin-bottom: 6px; }
+.field input[type="text"], .field input[type="password"], .field input[type="number"], .field select {
+  width: 100%; padding: 10px 13px; border-radius: 10px; font-size: 13.5px;
+  background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text); outline: none;
+}
+.field input:focus, .field select:focus { border-color: var(--gold); }
+.list-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 13px; border-radius: 12px; margin-bottom: 8px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+}
+.list-row.clickable { cursor: pointer; }
+.list-row.clickable:hover { background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.2); }
+.cand-row {
+  display: flex; gap: 12px; padding: 10px; border-radius: 12px; margin-bottom: 8px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); cursor: pointer;
+}
+.cand-row:hover { background: rgba(245,196,81,0.12); border-color: rgba(245,196,81,0.45); }
+.cand-poster { width: 54px; height: 80px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: #1B2338; }
+
+/* Toast Banner */
+.toast {
+  position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%);
+  z-index: 200; padding: 11px 20px; border-radius: var(--radius-pill);
+  background: rgba(16,22,36,0.94); border: 1px solid rgba(245,196,81,0.44);
+  backdrop-filter: blur(20px); color: var(--text); font-size: 13.5px; font-weight: 600;
+  box-shadow: 0 14px 36px rgba(0,0,0,0.62); max-width: min(92vw, 560px); text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity .22s ease, transform .22s ease;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
+
+@media (max-width: 780px) {
+  .topbar { flex-wrap: wrap; gap: 8px; }
+  .nav-pills { order: 3; width: 100%; justify-content: flex-start; }
+  .util-btn .lbl { display: none; }
+  .hero { height: clamp(390px, 56vh, 500px); }
+  .hero-controls { bottom: 16px; }
+  .poster-grid { grid-template-columns: repeat(auto-fill, minmax(114px, 1fr)); gap: 14px 10px; }
+  .wide-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+}
+</style>
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+<main class="app" id="app"></main>
+<div id="modalRoot"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const KEY = hashParams.get('key') || '';
+  const SITE_ID = hashParams.get('site_id') || 'local-openlist';
+  const PLATFORM = hashParams.get('platform') || 'desktop';
+  const SAFE_TOP = Number(hashParams.get('safe_top') || '0');
+  const SAFE_BOTTOM = Number(hashParams.get('safe_bottom') || '0');
+  if (SAFE_TOP > 0) document.documentElement.style.setProperty('--safe-top', SAFE_TOP + 'px');
+  if (SAFE_BOTTOM > 0) document.documentElement.style.setProperty('--safe-bottom', SAFE_BOTTOM + 'px');
+
+  const state = {
+    tab: 'home', // home | wall | movie | tv | anime | personal | favorites | detail
+    prevTab: 'home',
+    homeFilter: 'all',
+    sortBy: 'recent',
+    scopeFilter: 'all',
+    searchQuery: '',
+    searchOpen: false,
+    heroIdx: 0,
+    heroTimer: null,
+    home: null,
+    detail: null,
+    detailSkip: { intro_sec: 0, outro_sec: 0 },
+    activeSeasonIdx: 0,
+    selectedVersionIdx: 0,
+    hoveredEp: null,
+    loading: true,
+    scraping: false,
+    syncing: false,
+    autoHydrated: false,
+    pickerDir: '/',
+    pickerDirs: [],
+    pickerVideoCount: 0,
+    pickerLoading: false,
+    pickerError: '',
+    pickerKind: 'tv',
+    pickerLabel: '',
+    pickerWriteback: true,
+    pickerAutoRename: true,
+    renamePlan: [],
+    renameScopeIdx: 0,
+    modal: null
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function api(path, opts) {
+    const o = Object.assign({ method: 'GET', headers: {} }, opts || {});
+    if (KEY) o.headers['Authorization'] = 'Bearer ' + KEY;
+    if (o.body && typeof o.body === 'object') {
+      o.headers['Content-Type'] = 'application/json';
+      o.body = JSON.stringify(o.body);
+    }
+    return fetch(path, o).then(async r => {
+      const txt = await r.text();
+      let data = null;
+      try { data = txt ? JSON.parse(txt) : null; } catch(_) { data = { raw: txt }; }
+      if (!r.ok) throw new Error((data && (data.error || data.message)) || txt || ('HTTP ' + r.status));
+      return data;
+    });
+  }
+
+  function imgProxy(url, sidecarPath, fallbackThumb) {
+    if (url && /^https?:\/\//i.test(url)) {
+      return '/v1/cinema/img?url=' + encodeURIComponent(url) + '&k=' + encodeURIComponent(KEY);
+    }
+    if (sidecarPath) {
+      return '/v1/cinema/openlist-img?site_id=' + encodeURIComponent(SITE_ID) + '&path=' + encodeURIComponent(sidecarPath) + '&k=' + encodeURIComponent(KEY);
+    }
+    if (fallbackThumb && /^https?:\/\//i.test(fallbackThumb)) {
+      return fallbackThumb;
+    }
+    return '';
+  }
+
+  function emitHost(payload) {
+    try {
+      const msg = Object.assign({ site_id: SITE_ID }, payload);
+      if (window.parent && window.parent !== window && typeof window.parent.__glassHubBridge === 'function') {
+        return window.parent.__glassHubBridge('cinema', msg);
+      }
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(msg);
+        return true;
+      }
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cinemaBridge) {
+        window.webkit.messageHandlers.cinemaBridge.postMessage(msg);
+        return true;
+      }
+      if (window.AndroidCinemaBridge && window.AndroidCinemaBridge.postMessage) {
+        window.AndroidCinemaBridge.postMessage(JSON.stringify(msg));
+        return true;
+      }
+    } catch(e) { console.error(e); }
+    return false;
+  }
+
+  let toastTimer = null;
+  function toast(msg, ms) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms || 3200);
+  }
+
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function badgeClass(p) {
+    const u = String(p || '').toUpperCase();
+    if (u === '4K') return 'b-4k';
+    if (u.includes('DOLBY VISION') || u === 'DV') return 'b-dv';
+    if (u.includes('HDR')) return 'b-hdr';
+    if (u.includes('ATMOS') || u.includes('TRUEHD') || u.includes('DTS')) return 'b-audio';
+    return '';
+  }
+
+  function renderBadges(badges, maxCount) {
+    const pills = (badges && badges.pills) ? badges.pills.slice(0, maxCount || 4) : [];
+    return pills.map(p => `<span class="badge ${badgeClass(p)}">${esc(p === 'Dolby Vision' ? 'DV' : p)}</span>`).join('');
+  }
+
+  function renderBadgesFull(badges) {
+    const pills = (badges && badges.pills) ? badges.pills.slice(0, 5) : [];
+    return pills.map(p => `<span class="badge ${badgeClass(p)}">${esc(p)}</span>`).join('');
+  }
+
+  function playEpisode(ep, title, seriesKey, episodesQueue) {
+    if (!ep || !ep.remote_path) return;
+    emitHost({
+      type: 'play',
+      remote_path: ep.remote_path,
+      name: ep.name || title,
+      title: title || ep.title || ep.name,
+      sign: ep.sign || '',
+      size: ep.size || 0,
+      position_sec: ep.position_sec || 0,
+      series_key: seriesKey || '',
+      season_num: ep.season_num || 0,
+      episode_num: ep.episode_num || 0,
+      queue: (episodesQueue || []).map(x => ({
+        remote_path: x.remote_path, name: x.name, sign: x.sign || '', size: x.size || 0,
+        title: x.title || x.name, season_num: x.season_num || 0, episode_num: x.episode_num || 0
+      }))
+    });
+    toast('正在呼起原生硬件播放器：' + (ep.title || ep.name));
+  }
+
+  async function loadHome(silent) {
+    if (!silent) { state.loading = true; render(); }
+    try {
+      const data = await api('/v1/cinema/home?site_id=' + encodeURIComponent(SITE_ID));
+      state.home = data;
+      if (state.heroIdx >= (data.hero || []).length) state.heroIdx = 0;
+      startHeroTimer();
+      const totalItems = (data.shows||[]).length + (data.movies||[]).length + (data.anime||[]).length + (data.personal||[]).length;
+      if (!state.autoHydrated && (data.scopes||[]).length > 0 && totalItems === 0) {
+        state.autoHydrated = true;
+        toast('正在首次同步已绑定影视目录…', 3500);
+        try {
+          const syncRes = await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID } });
+          if ((syncRes.indexed_files || 0) > 0) {
+            const fresh = await api('/v1/cinema/home?site_id=' + encodeURIComponent(SITE_ID));
+            state.home = fresh;
+            startHeroTimer();
+          }
+        } catch(_) {}
+      }
+    } catch(e) {
+      toast('加载影院数据失败：' + e.message, 4500);
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  async function openDetail(seriesKey) {
+    if (!seriesKey) return;
+    if (state.tab !== 'detail') state.prevTab = state.tab;
+    state.tab = 'detail';
+    state.hoveredEp = null;
+    state.selectedVersionIdx = 0;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    render();
+    try {
+      const data = await api('/v1/cinema/detail?site_id=' + encodeURIComponent(SITE_ID) + '&series_key=' + encodeURIComponent(seriesKey));
+      state.detail = data.detail;
+      state.detailSkip = data.skip_config || { intro_sec: 0, outro_sec: 0 };
+      // Auto-select season of next_up episode!
+      let sIdx = 0;
+      if (state.detail && state.detail.next_up && state.detail.seasons) {
+        const idx = state.detail.seasons.findIndex(sg => sg.season_num === state.detail.next_up.season_num);
+        if (idx >= 0) sIdx = idx;
+      }
+      state.activeSeasonIdx = sIdx;
+      render();
+    } catch(e) {
+      toast('打开影片详情失败：' + e.message);
+      state.tab = state.prevTab || 'home';
+      render();
+    }
+  }
+
+  function startHeroTimer() {
+    clearInterval(state.heroTimer);
+    if (!state.home || !state.home.hero || state.home.hero.length <= 1) return;
+    state.heroTimer = setInterval(() => {
+      if (state.tab === 'home' && !state.modal) {
+        state.heroIdx = (state.heroIdx + 1) % state.home.hero.length;
+        renderHeroOnly();
+      }
+    }, 9000);
+  }
+
+  async function runRichScrape(seriesKey, force) {
+    if (state.scraping) return;
+    state.scraping = true;
+    renderTopbar();
+    toast(seriesKey ? '正在拉取高清剧照、ClearLogo 与演职员表…' : '正在按剧集去重刮削 TMDB / Bangumi（已保护自摄视频）…', 6000);
+    try {
+      const res = await api('/v1/cinema/scrape-rich', {
+        method: 'POST',
+        body: { site_id: SITE_ID, series_key: seriesKey || '', force: !!force }
+      });
+      toast(res.diagnostic || '刮削完成', 5200);
+      if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+        emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+      }
+      await loadHome(true);
+      if (state.tab === 'detail' && state.detail) {
+        // Re-open detail by title/tmdb key if series_key changed after scraping
+        const all = [].concat(state.home.shows || [], state.home.movies || [], state.home.anime || [], state.home.personal || []);
+        const match = all.find(c => c.series_key === state.detail.series_key || (c.root_dir === state.detail.root_dir && c.kind === state.detail.kind));
+        if (match) await openDetail(match.series_key);
+      }
+    } catch(e) {
+      toast('刮削失败：' + e.message, 5200);
+    } finally {
+      state.scraping = false;
+      renderTopbar();
+    }
+  }
+
+  async function toggleFavorite(card) {
+    const next = !card.favorite;
+    const targetPath = '/series/' + card.series_key;
+    try {
+      await api('/v1/favorites', {
+        method: 'POST',
+        body: { site_id: SITE_ID, remote_path: targetPath, kind: 'video', deleted: !next }
+      });
+      card.favorite = next;
+      toast(next ? '已加入收藏' : '已取消收藏');
+      await loadHome(true);
+      if (state.tab === 'detail' && state.detail && state.detail.series_key === card.series_key) {
+        state.detail.favorite = next;
+        render();
+      }
+    } catch(e) { toast('收藏操作失败：' + e.message); }
+  }
+
+  async function toggleWatched(paths, watched) {
+    try {
+      await api('/v1/cinema/watched', {
+        method: 'POST',
+        body: { site_id: SITE_ID, remote_paths: paths, watched: !!watched }
+      });
+      toast(watched ? '已标记为已看' : '已标记为未看');
+      await loadHome(true);
+      if (state.tab === 'detail' && state.detail) {
+        await openDetail(state.detail.series_key);
+      }
+    } catch(e) { toast('更新状态失败：' + e.message); }
+  }
+
+  function renderTopbar() {
+    const tb = document.getElementById('topbar');
+    const isDetail = state.tab === 'detail';
+    const leftHTML = isDetail
+      ? `<button class="brand-pill" data-act="back">← 返回</button>`
+      : `<button class="brand-pill" data-act="nav" data-tab="home"><span class="brand-bar"></span><span>视界影院</span></button>`;
+
+    const navItems = [
+      ['home', '首页'],
+      ['wall', '海报墙'],
+      ['movie', '电影'],
+      ['tv', '剧集'],
+      ['anime', '番剧'],
+      ['personal', '自摄'],
+      ['favorites', '收藏']
+    ];
+    const centerHTML = `<nav class="nav-pills">${navItems.map(([id, lbl]) =>
+      `<button class="nav-btn ${(state.tab === id || (isDetail && state.prevTab === id)) ? 'active' : ''}" data-act="nav" data-tab="${id}">${lbl}</button>`
+    ).join('')}</nav>`;
+
+    const rightHTML = `<div class="util-pills">
+      <button class="util-btn" data-act="open-search" title="搜索影片"><span class="ico">🔍</span></button>
+      <button class="util-btn" data-act="open-scopes" title="管理影视目录"><span class="ico">📁</span><span class="lbl">目录</span></button>
+      <button class="util-btn" data-act="open-rename" title="自动规范重命名"><span class="ico">✨</span><span class="lbl">重命名</span></button>
+      <button class="util-btn accent ${state.scraping ? 'spinning' : ''}" data-act="scrape-all" title="智能刮削元数据与剧照"><span class="ico">🔄</span><span class="lbl">${state.scraping ? '刮削中' : '刮削'}</span></button>
+      <button class="util-btn" data-act="open-settings" title="TMDB / Bangumi 设置"><span class="ico">⚙</span></button>
+    </div>`;
+
+    tb.innerHTML = leftHTML + centerHTML + rightHTML;
+  }
+
+  function renderHeroOnly() {
+    const heroEl = document.getElementById('heroSection');
+    if (!heroEl || !state.home || !state.home.hero || state.home.hero.length === 0) return;
+    heroEl.outerHTML = buildHeroHTML();
+  }
+
+  function buildHeroHTML() {
+    const list = (state.home && state.home.hero) || [];
+    if (list.length === 0) return '';
+    const idx = state.heroIdx % list.length;
+    const c = list[idx];
+    const bg = imgProxy(c.backdrop_url || c.poster_url, c.sidecar_backdrop || c.sidecar_poster, c.thumb_url);
+    const logo = imgProxy(c.logo_url);
+    const numStr = `${String(idx + 1).padStart(2, '0')} / ${String(list.length).padStart(2, '0')}`;
+    const hasProgress = c.next_up && c.next_up.in_progress;
+    const playLabel = hasProgress ? '▶ 继续播放' : '▶ 立即播放';
+    let epLine = '';
+    if (c.kind !== 'movie' && c.next_up && (c.next_up.season_num || c.next_up.episode_num)) {
+      const code = `S${String(c.next_up.season_num || 1).padStart(2,'0')}E${String(c.next_up.episode_num || 1).padStart(2,'0')}`;
+      epLine = hasProgress && c.next_up.remaining_min > 0
+        ? `${code} · 剩余 ${c.next_up.remaining_min} 分钟`
+        : `${code} · ${c.seasons_count || 1} 季 共 ${c.episodes_count || 1} 集`;
+    } else if (hasProgress && c.next_up.remaining_min > 0) {
+      epLine = `剩余 ${c.next_up.remaining_min} 分钟`;
+    }
+    const metaParts = [];
+    if (c.rating) metaParts.push(`<span class="star-rating">★ ${Number(c.rating).toFixed(1)}</span>`);
+    if (c.year) metaParts.push(`<span>${c.year}</span>`);
+    if (c.runtime_min > 0) metaParts.push(`<span>${c.runtime_min} 分钟</span>`);
+    if (c.genres) metaParts.push(`<span>${esc(c.genres)}</span>`);
+
+    return `<section class="hero" id="heroSection">
+      <div class="hero-bg-layer show" style="${bg ? `background-image:url('${esc(bg)}')` : 'background:radial-gradient(circle at 65% 30%, #243154 0%, #090C14 75%)'}"></div>
+      <div class="hero-vignette"></div>
+      <div class="hero-content">
+        <div class="hero-kicker"><span class="dot"></span><span>影院精选 · ${numStr}</span></div>
+        ${logo ? `<img class="hero-logo" src="${esc(logo)}" alt="${esc(c.title)}">` : `<h1 class="hero-title">${esc(c.title)}</h1>`}
+        ${logo ? `<div class="hero-sub">${esc(c.title)}${epLine ? ' · ' + esc(epLine) : ''}</div>` : (epLine ? `<div class="hero-sub">${esc(epLine)}</div>` : '')}
+        <div class="meta-row">${metaParts.join('<span>·</span>')}${renderBadgesFull(c.badges)}</div>
+        ${c.overview ? `<p class="hero-overview">${esc(c.overview)}</p>` : ''}
+        <div class="hero-actions">
+          <button class="btn-gold" data-act="hero-play" data-key="${esc(c.series_key)}">${playLabel}</button>
+          <button class="btn-glass" data-act="open-detail" data-key="${esc(c.series_key)}">ⓘ 影片详情</button>
+          <button class="btn-circle ${c.favorite ? 'active' : ''}" data-act="toggle-fav" data-key="${esc(c.series_key)}" title="收藏">${c.favorite ? '♥' : '♡'}</button>
+          <button class="btn-glass" data-act="random-pick">🎲 随机挑片</button>
+        </div>
+      </div>
+      ${list.length > 1 ? `<div class="hero-controls">
+        <div class="hero-arrows">
+          <button class="hero-arrow" data-act="hero-prev" title="上一部">‹</button>
+          <button class="hero-arrow" data-act="hero-next" title="下一部">›</button>
+        </div>
+        <div class="hero-dots">${list.map((_, i) => `<button class="hero-dot ${i === idx ? 'active' : ''}" data-act="hero-goto" data-idx="${i}"></button>`).join('')}</div>
+      </div>` : ''}
+    </section>`;
+  }
+
+  function renderPosterCard(c, rankNum) {
+    const img = imgProxy(c.poster_url || c.backdrop_url, c.sidecar_poster, c.thumb_url);
+    const kindBadge = c.kind === 'movie'
+      ? (c.versions_count > 1 ? `<span class="count-pill">${c.versions_count} 版本</span>` : renderBadges(c.badges, 2))
+      : `<span class="count-pill">${c.seasons_count > 1 ? c.seasons_count + '季·' : ''}${c.episodes_count}集</span>`;
+    const subParts = [];
+    if (c.year) subParts.push(c.year);
+    if (c.genres) subParts.push(c.genres.split('·')[0].trim());
+    else subParts.push(c.kind === 'movie' ? '电影' : (c.kind === 'anime' ? '番剧' : '电视剧'));
+
+    return `<div class="card-poster" data-act="open-detail" data-key="${esc(c.series_key)}">
+      <div class="poster-box">
+        ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(c.title)}">` :
+          `<div class="poster-fallback"><div class="poster-fallback-icon">${c.kind === 'movie' ? '🎬' : (c.kind === 'anime' ? '🌸' : '📺')}</div><div class="poster-fallback-title">${esc(c.title)}</div></div>`}
+        <div class="card-top-left">
+          ${rankNum ? `<span class="score-pill">#${rankNum}</span>` : ''}
+          ${c.rating ? `<span class="score-pill">★ ${Number(c.rating).toFixed(1)}</span>` : ''}
+        </div>
+        <div class="card-top-right">${kindBadge}</div>
+        ${c.kind !== 'movie' && c.unwatched_count > 0 ? `<span class="unwatched-badge">${c.unwatched_count}</span>` : ''}
+        ${c.watched ? `<span class="watched-check">✓</span>` : ''}
+      </div>
+      <div class="card-wide-meta">
+        <div class="card-title">${esc(c.title)}</div>
+        <div class="card-sub">${esc(subParts.join(' · '))}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderContinueCard(cw) {
+    const img = imgProxy(cw.still_url || cw.backdrop_url || cw.poster_url, cw.sidecar_img_path, cw.thumb_url);
+    return `<div class="card-wide" data-act="cw-play" data-path="${esc(cw.remote_path)}" data-key="${esc(cw.series_key)}">
+      <div class="card-wide-thumb">
+        ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(cw.title)}">` :
+          `<div class="poster-fallback"><div class="poster-fallback-icon">▶</div><div class="poster-fallback-title">${esc(cw.title)}</div></div>`}
+        <div class="card-grad"></div>
+        <div class="play-hover-btn"><div class="play-hover-circle">▶</div></div>
+        <div class="card-top-right">${renderBadges(cw.badges, 2)}</div>
+        <div class="prog-track"><div class="prog-fill" style="width:${Math.max(4, Math.min(100, cw.progress_pct || 5))}%"></div></div>
+      </div>
+      <div class="card-wide-meta">
+        <div class="card-title">${esc(cw.title)}</div>
+        <div class="card-sub">${esc(cw.subtitle || ('已看 ' + (cw.progress_pct || 0) + '%'))}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderWideShowcaseCard(c) {
+    const img = imgProxy(c.backdrop_url || c.poster_url, c.sidecar_backdrop || c.sidecar_poster, c.thumb_url);
+    const sub = [c.year || '', c.genres || (c.kind === 'video_personal' ? '自摄原片' : '')].filter(Boolean).join(' · ');
+    const act = c.kind === 'video_personal' ? 'personal-play' : 'open-detail';
+    return `<div class="card-wide" data-act="${act}" data-key="${esc(c.series_key)}">
+      <div class="card-wide-thumb">
+        ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(c.title)}">` :
+          `<div class="poster-fallback"><div class="poster-fallback-icon">${c.kind === 'video_personal' ? '🎥' : '🎞️'}</div><div class="poster-fallback-title">${esc(c.title)}</div></div>`}
+        <div class="card-grad"></div>
+        <div class="play-hover-btn"><div class="play-hover-circle">▶</div></div>
+        <div class="card-top-left">${c.rating ? `<span class="score-pill">★ ${Number(c.rating).toFixed(1)}</span>` : ''}</div>
+        <div class="card-top-right">${renderBadges(c.badges, 3)}</div>
+        ${c.kind !== 'video_personal' ? `<div class="card-wide-overlay-meta">
+          <div class="card-title">${esc(c.title)}</div>
+          <div class="card-sub" style="color:rgba(241,245,249,0.78)">${esc(sub)}</div>
+        </div>` : ''}
+        ${c.next_up && c.next_up.in_progress ? `<div class="prog-track"><div class="prog-fill" style="width:${c.next_up.progress_pct}%"></div></div>` : ''}
+      </div>
+      ${c.kind === 'video_personal' ? `<div class="card-wide-meta">
+        <div class="card-title">${esc(c.title)}</div>
+        <div class="card-sub">${esc(c.scope_label || '自摄视频')}${c.next_up && c.next_up.version_label ? ' · ' + esc(c.next_up.version_label) : ''}</div>
+      </div>` : ''}
+    </div>`;
+  }
+
+  function renderHomeView() {
+    const h = state.home;
+    if (!h || (h.scopes || []).length === 0) {
+      return `<div class="page-pad"><div class="empty-box">
+        <div class="empty-icon">🎬</div>
+        <h2>欢迎来到视界影院</h2>
+        <p>我们绝不自动扫描您的整个网盘。请点击下方按钮从 OpenList 选择电影、电视剧、番剧或自摄视频目录入库：<br>
+        · 电视剧/番剧自动按<b>剧集 → 季 → 集</b>聚合为单张海报，配备高清分集剧照与演职员表<br>
+        · 自摄与个人视频严格隔离为 16:9 横屏专区，仅使用本地 NFO 与同目录封面，绝不上传刮削</p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+          <button class="btn-gold" data-act="open-scopes">+ 添加 OpenList 影视目录</button>
+          <button class="btn-glass" data-act="open-settings">⚙ 配置 TMDB 密钥</button>
+        </div>
+      </div></div>`;
+    }
+
+    const total = (h.shows||[]).length + (h.movies||[]).length + (h.anime||[]).length + (h.personal||[]).length;
+    if (total === 0) {
+      return `<div class="page-pad"><div class="empty-box">
+        <div class="empty-icon">📂</div>
+        <h2>已绑定 ${h.scopes.length} 个目录，尚未索引到视频</h2>
+        <p>点击下方按钮立即扫描已绑定的 OpenList 目录，或在目录管理中检查路径是否正确。</p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+          <button class="btn-gold" data-act="resync-scopes">🔄 立即扫描入库</button>
+          <button class="btn-glass" data-act="open-scopes">📁 管理影视目录</button>
+        </div>
+      </div></div>`;
+    }
+
+    const filters = [
+      ['all', '全部精选'],
+      ['uhd', '4K / 杜比视界'],
+      ['top', '高分口碑'],
+      ['tv', '电视剧 (' + (h.shows||[]).length + ')'],
+      ['movie', '电影 (' + (h.movies||[]).length + ')'],
+      ['anime', '番剧 (' + (h.anime||[]).length + ')'],
+      ['personal', '自摄视频 (' + (h.personal||[]).length + ')']
+    ];
+
+    let html = buildHeroHTML();
+    html += `<div class="page-pad">`;
+    html += `<div class="chip-row">${filters.map(([id, lbl]) =>
+      `<button class="chip ${state.homeFilter === id ? 'active' : ''}" data-act="home-filter" data-filter="${id}">${lbl}</button>`
+    ).join('')}</div>`;
+
+    const f = state.homeFilter;
+
+    if ((f === 'all') && (h.continue_watching || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">继续观看</h2><span class="shelf-sub">${h.continue_watching.length} 部进行中</span></div>
+        </div>
+        <div class="h-scroll">${h.continue_watching.map(renderContinueCard).join('')}</div>
+      </section>`;
+    }
+
+    if ((f === 'all' || f === 'uhd') && (h.uhd_hdr || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">4K 杜比视界 · HDR 臻享</h2><span class="shelf-sub">超高动态范围与全景声精选</span></div>
+          <button class="shelf-more" data-act="nav" data-tab="wall">探索全部 (${h.uhd_hdr.length}) ›</button>
+        </div>
+        <div class="h-scroll">${h.uhd_hdr.map(renderWideShowcaseCard).join('')}</div>
+      </section>`;
+    }
+
+    if ((f === 'all' || f === 'tv') && (h.shows || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">电视剧</h2><span class="shelf-sub">共 ${h.shows.length} 部 · 自动按季聚合</span></div>
+          <button class="shelf-more" data-act="nav" data-tab="tv">查看全部 ›</button>
+        </div>
+        <div class="h-scroll">${h.shows.slice(0, 20).map(c => renderPosterCard(c)).join('')}</div>
+      </section>`;
+    }
+
+    if ((f === 'all' || f === 'movie') && (h.movies || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">电影库</h2><span class="shelf-sub">共 ${h.movies.length} 部 · 同片多版本自动合并</span></div>
+          <button class="shelf-more" data-act="nav" data-tab="movie">查看全部 ›</button>
+        </div>
+        <div class="h-scroll">${h.movies.slice(0, 20).map(c => renderPosterCard(c)).join('')}</div>
+      </section>`;
+    }
+
+    if ((f === 'all' || f === 'anime') && (h.anime || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">番剧动漫</h2><span class="shelf-sub">共 ${h.anime.length} 部 · Bangumi / TMDB</span></div>
+          <button class="shelf-more" data-act="nav" data-tab="anime">查看全部 ›</button>
+        </div>
+        <div class="h-scroll">${h.anime.slice(0, 20).map(c => renderPosterCard(c)).join('')}</div>
+      </section>`;
+    }
+
+    if ((f === 'all' || f === 'top') && (h.top_rated || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">高分口碑榜</h2><span class="shelf-sub">片库高分必看</span></div>
+          <button class="shelf-more" data-act="nav" data-tab="wall">海报墙 ›</button>
+        </div>
+        <div class="h-scroll">${h.top_rated.map((c, i) => renderPosterCard(c, i + 1)).join('')}</div>
+      </section>`;
+    }
+
+    if ((f === 'all' || f === 'personal') && (h.personal || []).length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head">
+          <div class="shelf-title-wrap"><h2 class="shelf-title">自摄与个人视频</h2><span class="shelf-sub">16:9 横屏专区 · 本地 NFO 与缩略图优先</span></div>
+          <button class="shelf-more" data-act="nav" data-tab="personal">全部 (${h.personal.length}) ›</button>
+        </div>
+        <div class="h-scroll">${h.personal.slice(0, 24).map(renderWideShowcaseCard).join('')}</div>
+      </section>`;
+    }
+
+    html += `</div>`;
+    return html;
+  }
+
+  function renderWallView() {
+    const h = state.home || {};
+    const titles = { wall: '海报墙', movie: '电影', tv: '电视剧', anime: '番剧', personal: '自摄与个人视频', favorites: '我的收藏' };
+    let items = [];
+    if (state.tab === 'wall') items = [].concat(h.shows || [], h.movies || [], h.anime || []);
+    else if (state.tab === 'movie') items = (h.movies || []).slice();
+    else if (state.tab === 'tv') items = (h.shows || []).slice();
+    else if (state.tab === 'anime') items = (h.anime || []).slice();
+    else if (state.tab === 'personal') items = (h.personal || []).slice();
+    else if (state.tab === 'favorites') items = (h.favorites || []).slice();
+
+    if (state.scopeFilter !== 'all') {
+      items = items.filter(c => c.scope_id === state.scopeFilter);
+    }
+    if (state.searchQuery.trim()) {
+      const q = state.searchQuery.trim().toLowerCase();
+      items = items.filter(c =>
+        (c.title || '').toLowerCase().includes(q) ||
+        (c.original_title || '').toLowerCase().includes(q) ||
+        (c.genres || '').toLowerCase().includes(q)
+      );
+    }
+    if (state.sortBy === 'rating') {
+      items.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    } else if (state.sortBy === 'year') {
+      items.sort((a, b) => (b.year || 0) - (a.year || 0));
+    } else if (state.sortBy === 'title') {
+      items.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN'));
+    } else {
+      items.sort((a, b) => (b.latest_modified || 0) - (a.latest_modified || 0));
+    }
+
+    const scopes = (h.scopes || []).filter(sc =>
+      state.tab === 'wall' ? sc.kind !== 'video_personal'
+      : state.tab === 'personal' ? sc.kind === 'video_personal'
+      : state.tab === 'favorites' ? true
+      : sc.kind === state.tab
+    );
+
+    const isWide = state.tab === 'personal';
+    return `<div class="page-pad">
+      <div class="wall-header">
+        <h1 class="wall-title">${titles[state.tab] || '影院'} <span class="wall-count">共 ${items.length} 部</span></h1>
+        <div class="wall-controls">
+          <input class="glass-input" id="wallSearchInput" type="text" placeholder="搜索片名、类型…" value="${esc(state.searchQuery)}">
+          <select class="glass-select" id="wallSortSelect">
+            <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>最近添加</option>
+            <option value="rating" ${state.sortBy === 'rating' ? 'selected' : ''}>评分最高</option>
+            <option value="year" ${state.sortBy === 'year' ? 'selected' : ''}>年份最新</option>
+            <option value="title" ${state.sortBy === 'title' ? 'selected' : ''}>名称排序</option>
+          </select>
+        </div>
+      </div>
+      ${scopes.length > 1 ? `<div class="chip-row">
+        <button class="chip ${state.scopeFilter === 'all' ? 'active' : ''}" data-act="scope-filter" data-scope="all">全部目录</button>
+        ${scopes.map(sc => `<button class="chip ${state.scopeFilter === sc.scope_id ? 'active' : ''}" data-act="scope-filter" data-scope="${esc(sc.scope_id)}">${esc(sc.label || sc.root_path)}</button>`).join('')}
+      </div>` : ''}
+      ${items.length === 0 ? `<div class="empty-box" style="margin-top:32px;">
+        <div class="empty-icon">${isWide ? '🎥' : '🎞️'}</div>
+        <h2>当前分类暂无内容</h2>
+        <p>点击顶部「目录」添加对应分类的 OpenList 文件夹，或切换筛选条件。</p>
+        <button class="btn-gold" data-act="open-scopes">+ 添加目录</button>
+      </div>` : `<div class="${isWide ? 'wide-grid' : 'poster-grid'}">
+        ${isWide ? items.map(renderWideShowcaseCard).join('') : items.map(c => renderPosterCard(c)).join('')}
+      </div>`}
+    </div>`;
+  }
+
+  function renderDetailView() {
+    const d = state.detail;
+    if (!d) {
+      return `<div class="page-pad"><div class="empty-box"><div class="empty-icon">✨</div><h2>正在加载详情…</h2></div></div>`;
+    }
+    const seasons = d.seasons || [];
+    const curSeason = seasons[state.activeSeasonIdx] || seasons[0] || null;
+    const versions = d.versions || [];
+    const activeVersion = versions[state.selectedVersionIdx] || d.next_up || versions[0] || null;
+    const activeEp = state.hoveredEp || (d.kind === 'movie' ? activeVersion : (d.next_up || (curSeason && curSeason.episodes && curSeason.episodes[0]) || null));
+
+    const bg = imgProxy(d.backdrop_url || d.poster_url, d.sidecar_backdrop || d.sidecar_poster, d.thumb_url);
+    const logo = imgProxy(d.logo_url);
+
+    let epSubtitle = '';
+    if (d.kind !== 'movie' && activeEp && (activeEp.season_num || activeEp.episode_num)) {
+      epSubtitle = `S${activeEp.season_num || 1} · E${activeEp.episode_num || 1}${activeEp.title ? ' — ' + activeEp.title : ''}`;
+    } else if (d.tagline) {
+      epSubtitle = d.tagline;
+    }
+
+    const runtime = (activeEp && activeEp.runtime_min) || d.runtime_min || 0;
+    const metaBits = [];
+    if (runtime > 0) metaBits.push(`${runtime} 分钟`);
+    if (activeEp && activeEp.air_date) metaBits.push(activeEp.air_date);
+    else if (d.year) metaBits.push(String(d.year));
+    if (d.genres) metaBits.push(d.genres);
+    if (d.kind !== 'movie' && d.episodes_count > 0) metaBits.push(`${d.seasons_count || 1} 季 · ${d.episodes_count} 集`);
+
+    const plotText = (activeEp && activeEp.overview) ? activeEp.overview : (d.overview || '暂无简介，点击「重新刮削」或「修正匹配」即可拉取中文剧集介绍与高清剧照。');
+
+    let playLabel = '▶ 立即播放';
+    let playPct = 0;
+    if (activeEp) {
+      const code = d.kind !== 'movie' && (activeEp.season_num || activeEp.episode_num)
+        ? ` S${String(activeEp.season_num || 1).padStart(2,'0')}E${String(activeEp.episode_num || 1).padStart(2,'0')}`
+        : '';
+      if (activeEp.in_progress && activeEp.position_sec > 0) {
+        playLabel = `▶ 继续播放${code} · ${fmtTime(activeEp.position_sec)}`;
+        playPct = Math.max(8, Math.min(95, activeEp.progress_pct || 12));
+      } else {
+        playLabel = `▶ 立即播放${code}`;
+      }
+    }
+
+    let html = `<section class="detail-hero">
+      <div class="detail-bg" style="${bg ? `background-image:url('${esc(bg)}')` : 'background:radial-gradient(circle at 70% 25%, #273459, #07090F 74%)'}"></div>
+      <div class="detail-vignette"></div>
+      <div class="detail-body">
+        ${logo ? `<img class="hero-logo" src="${esc(logo)}" alt="${esc(d.title)}">` : `<h1 class="hero-title">${esc(d.title)}</h1>`}
+        ${epSubtitle ? `<div class="detail-ep-line">${esc(epSubtitle)}</div>` : ''}
+        <div class="meta-row">
+          ${d.rating ? `<span class="badge b-tmdb">${d.source === 'douban' ? '豆瓣' : (d.source === 'bangumi' ? 'BGM' : (d.source === 'imdb' ? 'IMDb' : 'TMDB'))} ${Number(d.rating).toFixed(1)}</span>` : ''}
+          ${metaBits.map(m => `<span>${esc(m)}</span>`).join('<span>·</span>')}
+          ${renderBadgesFull((activeEp && activeEp.badges) || d.badges)}
+        </div>
+        <p class="detail-overview">${esc(plotText)}</p>
+        <div class="detail-circle-row">
+          <button class="btn-circle ${d.watched ? 'watched-on' : ''}" data-act="detail-watched" title="${d.watched ? '标记为未看' : '标记全部已看'}">👁</button>
+          <button class="btn-circle ${d.favorite ? 'active' : ''}" data-act="toggle-fav" data-key="${esc(d.series_key)}" title="收藏">${d.favorite ? '♥' : '♡'}</button>
+          ${d.kind !== 'video_personal' ? `<button class="btn-circle" data-act="open-fix-match" title="手动修正匹配 (TMDB/Bangumi)">🎯</button>` : ''}
+          <button class="btn-circle" data-act="open-subtitles" title="Wyzie 在线字幕搜索">💬</button>
+          <button class="btn-circle" data-act="open-danmaku" title="弹弹play 弹幕查询">📺</button>
+          <button class="btn-circle" data-act="open-skip" title="跳过片头/片尾设置 (${state.detailSkip.intro_sec||0}s / ${state.detailSkip.outro_sec||0}s)">⏩</button>
+          ${d.kind !== 'video_personal' ? `<button class="btn-circle" data-act="scrape-this" title="重新拉取剧照与演职员表">🔄</button>` : ''}
+        </div>
+        <div class="detail-play-row">
+          <button class="infuse-resume-btn" data-act="detail-play">
+            ${playPct > 0 ? `<span class="infuse-resume-fill" style="width:${playPct}%"></span>` : ''}
+            <span class="infuse-resume-label">${esc(playLabel)}</span>
+          </button>
+          ${d.kind === 'movie' && versions.length > 1 ? `<span class="badge b-4k">${versions.length} 个片源版本</span>` : ''}
+        </div>
+      </div>
+    </section>`;
+
+    html += `<div class="page-pad" style="margin-top:8px;">`;
+
+    // Movie Multi-Version Switcher (Tsukimi ItemPlaybackSelectors!)
+    if (d.kind === 'movie' && versions.length > 1) {
+      html += `<section class="shelf">
+        <div class="shelf-head"><div class="shelf-title-wrap"><h2 class="shelf-title">片源版本切换</h2><span class="shelf-sub">同影片自动聚合，自由选源播放</span></div></div>
+        <div class="version-list">${versions.map((v, i) => `
+          <button class="version-card ${i === state.selectedVersionIdx ? 'selected' : ''}" data-act="select-version" data-idx="${i}">
+            <div style="font-size:13.5px;font-weight:700;margin-bottom:4px;">${esc(v.version_label || '原画直链')}</div>
+            <div style="font-size:11.5px;color:var(--text-dim);word-break:break-all;">${esc(v.name)}</div>
+          </button>`).join('')}</div>
+      </section>`;
+    }
+
+    // TV / Anime Season Selector + 16:9 Episode Stills Carousel (Infuse Screenshot 4!)
+    if (seasons.length > 0 && curSeason) {
+      const eps = curSeason.episodes || [];
+      html += `<section class="shelf">
+        <div class="season-bar">
+          <div class="season-tabs">${seasons.map((sg, i) =>
+            `<button class="season-tab ${i === state.activeSeasonIdx ? 'active' : ''}" data-act="select-season" data-idx="${i}">${esc(sg.label)} (${sg.episodes_count})</button>`
+          ).join('')}</div>
+          <button class="shelf-more" data-act="season-watched" data-watched="${curSeason.unwatched_count > 0 ? '1' : '0'}">${curSeason.unwatched_count > 0 ? '✓ 标记本季已看' : '↺ 重置本季未看'}</button>
+        </div>
+        <div class="h-scroll">${eps.map((ep, i) => {
+          const stImg = imgProxy(ep.still_url || d.backdrop_url || d.poster_url, ep.sidecar_img_path || d.sidecar_backdrop, ep.thumb_url);
+          const isCur = activeEp && activeEp.remote_path === ep.remote_path;
+          return `<div class="ep-card ${isCur ? 'active-ep' : ''}" data-act="play-ep" data-ep-idx="${i}">
+            <div class="ep-still">
+              ${stImg ? `<img loading="lazy" src="${esc(stImg)}" alt="${esc(ep.title)}">` :
+                `<div class="poster-fallback"><div class="poster-fallback-icon">▶</div><div class="poster-fallback-title">E${ep.episode_num || (i+1)}</div></div>`}
+              <div class="card-grad"></div>
+              <div class="play-hover-btn"><div class="play-hover-circle">▶</div></div>
+              ${!ep.watched ? `<div class="unwatched-tri" title="未观看"></div>` : `<div class="watched-check" title="已观看">✓</div>`}
+              ${ep.runtime_min > 0 ? `<span class="ep-dur-pill">${ep.runtime_min} 分钟</span>` : ''}
+              ${ep.in_progress ? `<div class="prog-track"><div class="prog-fill" style="width:${Math.max(5, ep.progress_pct)}%"></div></div>` : ''}
+            </div>
+            <div class="ep-title">${ep.episode_num > 0 ? ep.episode_num + '. ' : ''}${esc(ep.title || ep.name)}</div>
+            ${ep.overview ? `<div class="ep-overview">${esc(ep.overview)}</div>` : `<div class="ep-overview">${esc(ep.version_label || ep.name)}</div>`}
+          </div>`;
+        }).join('')}</div>
+      </section>`;
+    }
+
+    // Cast & Crew Strip (Screenshot 4!)
+    const cast = d.cast || [];
+    if (cast.length > 0) {
+      html += `<section class="shelf">
+        <div class="shelf-head"><div class="shelf-title-wrap"><h2 class="shelf-title">演职员表</h2><span class="shelf-sub">Cast & Crew</span></div></div>
+        <div class="h-scroll">${cast.map(cm => {
+          const av = imgProxy(cm.profile_url);
+          const initials = (cm.name || '?').slice(0, 1).toUpperCase();
+          return `<div class="cast-card">
+            <div class="cast-avatar">${av ? `<img loading="lazy" src="${esc(av)}" alt="${esc(cm.name)}">` : esc(initials)}</div>
+            <div class="cast-name">${esc(cm.name)}</div>
+            <div class="cast-role">${esc(cm.character || '')}</div>
+          </div>`;
+        }).join('')}</div>
+      </section>`;
+    }
+
+    html += `</div>`;
+    return html;
+  }
+
+  function render() {
+    renderTopbar();
+    const app = document.getElementById('app');
+    if (state.loading && !state.home) {
+      app.innerHTML = `<div class="page-pad"><div class="empty-box"><div class="empty-icon">✨</div><h2>正在加载视界影院…</h2><p>正在从统一引擎读取片库索引与剧集信息</p></div></div>`;
+      return;
+    }
+    if (state.tab === 'home') app.innerHTML = renderHomeView();
+    else if (state.tab === 'detail') app.innerHTML = renderDetailView();
+    else app.innerHTML = renderWallView();
+    renderModal();
+  }
+
+  // --- Built-in Liquid Glass Modals (Scopes / Folder Picker, Settings, Rename, Fix Match, Subtitles, Danmaku, Skip) ---
+  function closeModal() { state.modal = null; renderModal(); }
+
+  function renderModal() {
+    const root = document.getElementById('modalRoot');
+    if (!state.modal) { root.innerHTML = ''; return; }
+    const m = state.modal;
+    let title = '', body = '', foot = '';
+
+    if (m.type === 'scopes') {
+      title = '📁 影视目录管理与 OpenList 选择器';
+      const scopes = (state.home && state.home.scopes) || [];
+      const kindMap = { movie: '🎬 电影', tv: '📺 电视剧', anime: '🌸 番剧', video_personal: '🎥 自摄/个人' };
+      body = `
+        <div class="field">
+          <label>已添加的影视目录 (${scopes.length})</label>
+          ${scopes.length === 0 ? `<div style="font-size:13px;color:var(--text-dim);padding:6px 0;">暂未添加任何目录</div>` :
+            scopes.map(sc => `<div class="list-row">
+              <div style="min-width:0;">
+                <div style="font-size:13.5px;font-weight:700;">${kindMap[sc.kind] || sc.kind} · ${esc(sc.label || sc.root_path)}</div>
+                <div style="font-size:12px;color:var(--text-dim);word-break:break-all;">${esc(sc.root_path)}</div>
+              </div>
+              <button class="btn-glass" style="padding:6px 11px;font-size:12px;color:var(--rose);" data-act="del-scope" data-id="${esc(sc.scope_id)}">移除</button>
+            </div>`).join('')}
+        </div>
+        <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:14px;margin-top:14px;">
+          <div class="field">
+            <label>从 OpenList 浏览并选择要加入影院的文件夹</label>
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+              <button class="btn-glass" style="padding:7px 12px;font-size:12.5px;" data-act="picker-up">↑ 上一级</button>
+              <input id="pickerPathInput" type="text" value="${esc(state.pickerDir)}" style="flex:1;">
+              <button class="btn-glass" style="padding:7px 12px;font-size:12.5px;" data-act="picker-go">打开</button>
+            </div>
+            <div style="max-height:190px;overflow-y:auto;padding-right:4px;">
+              ${state.pickerLoading ? `<div style="font-size:12.5px;color:var(--gold);padding:12px;">正在读取云盘目录…</div>`
+                : state.pickerError ? `<div style="font-size:12.5px;color:var(--rose);padding:10px;">读取失败：${esc(state.pickerError)} <button class="btn-glass" style="padding:4px 10px;font-size:12px;margin-left:8px;" data-act="picker-go">重试</button></div>`
+                : (state.pickerDirs || []).length === 0 ? `<div style="font-size:12.5px;color:var(--text-dim);padding:10px;">此目录下无子文件夹（当前目录含 ${state.pickerVideoCount || 0} 个视频文件）</div>`
+                : state.pickerDirs.map(d => `<div class="list-row clickable" data-act="picker-enter" data-path="${esc(d.path)}">
+                  <span>📁 ${esc(d.name)}</span><span style="font-size:12px;color:var(--text-dim);">进入 ›</span>
+                </div>`).join('')}
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="field">
+              <label>内容分类（决定刮削与展示规则）</label>
+              <select id="pickerKindSel">
+                <option value="tv" ${state.pickerKind==='tv'?'selected':''}>📺 电视剧（按季聚合 + TMDB 剧照）</option>
+                <option value="movie" ${state.pickerKind==='movie'?'selected':''}>🎬 电影（多版本合并 + TMDB）</option>
+                <option value="anime" ${state.pickerKind==='anime'?'selected':''}>🌸 番剧（Bangumi 免 Key + TMDB）</option>
+                <option value="video_personal" ${state.pickerKind==='video_personal'?'selected':''}>🎥 自摄/个人视频（16:9，绝不联网刮削）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>自定义标签名称（可选）</label>
+              <input id="pickerLabelInput" type="text" value="${esc(state.pickerLabel || '')}" placeholder="留空自动使用文件夹名">
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin-top:8px;color:var(--text);">
+            <input id="pickerAutoRenameChk" type="checkbox" ${state.pickerAutoRename !== false ? 'checked' : ''}>
+            <span>添加电影/剧集/番剧目录时自动智能规范重命名（支持 MoviePilot 规则；自摄目录自动跳过）</span>
+          </label>
+        </div>`;
+      foot = `
+        <button class="btn-glass" data-act="close-modal">关闭</button>
+        <button class="btn-glass" data-act="resync-scopes">🔄 刷新全部目录</button>
+        <button class="btn-gold" data-act="add-scope-confirm" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '正在扫描入库…' : '+ 添加当前目录并扫描'}</button>`;
+    } else if (m.type === 'settings') {
+      const c = m.cfg || {};
+      title = '⚙ 多源刮削配置（TMDB + 免 Key 豆瓣 / IMDb / Bangumi）';
+      body = `
+        <div style="font-size:12.5px;color:#34D399;background:rgba(52,211,153,0.10);border:1px solid rgba(52,211,153,0.28);border-radius:12px;padding:10px 12px;margin-bottom:14px;">
+          ✨ 已内置 <strong>豆瓣 + IMDb + Bangumi 免 API Key 刮削</strong>与防和谐模糊匹配（如 <code>x球大战</code>、<code>瑞克和莫D</code>、<code>tmdb-1061474</code>）；填入 TMDB Key 可额外解锁 4K ClearLogo 与分集剧照。
+        </div>
+        <div class="field">
+          <label>TMDB API Key (v3) 或 Read Access Token (v4 JWT)（可选）</label>
+          <input id="cfgTmdbKey" type="text" value="${esc(c.tmdb_api_key || '')}" placeholder="支持 32 位 v3 Key 或 eyJhbGci... 长 Token">
+        </div>
+        <div class="field">
+          <label>TMDB API 地址（国内直连可填反代，或开启系统代理后保持官方地址）</label>
+          <input id="cfgTmdbBase" type="text" value="${esc(c.tmdb_api_base || 'https://api.themoviedb.org/3')}">
+        </div>
+        <div class="field">
+          <label>TMDB 图片 CDN 地址（统一通过本地引擎磁盘缓存代理）</label>
+          <input id="cfgImgBase" type="text" value="${esc(c.tmdb_image_base || 'https://image.tmdb.org/t/p/w500')}">
+        </div>
+        <div class="field">
+          <label>Bangumi API 地址（番剧免 Key 自动刮削）</label>
+          <input id="cfgBgmBase" type="text" value="${esc(c.bangumi_api_base || 'https://api.bgm.tv')}">
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;margin-top:6px;">
+          <input id="cfgWriteback" type="checkbox" ${c.default_writeback !== false ? 'checked' : ''}>
+          <span>刮削后自动回传 NFO 与海报/单集剧照至云盘原目录（四端免重刮，文件管理零 FFmpeg）</span>
+        </label>
+        <div id="cfgTestOut" style="margin-top:12px;font-size:13px;color:var(--gold);min-height:20px;">${esc(m.testMsg || '')}</div>`;
+      foot = `
+        <button class="btn-glass" data-act="save-settings">仅保存</button>
+        <button class="btn-gold" data-act="save-test-settings">保存并测试 TMDB 连接</button>`;
+    } else if (m.type === 'rename') {
+      title = '✨ 电影 / 剧集 自动规范重命名（Emby / Infuse 标准）';
+      const scopes = ((state.home && state.home.scopes) || []).filter(s => s.kind !== 'video_personal');
+      body = scopes.length === 0
+        ? `<p style="color:var(--text-sec);">当前没有电影、电视剧或番剧目录（自摄视频受保护，不会被重命名）。请先添加影视目录。</p>`
+        : `
+          <div class="field">
+            <label>选择要整理的目录（已自动排除自摄视频）</label>
+            <select id="renameScopeSel">${scopes.map((sc, i) =>
+              `<option value="${i}" ${i===state.renameScopeIdx?'selected':''}>[${esc(sc.kind)}] ${esc(sc.root_path)}</option>`
+            ).join('')}</select>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;cursor:pointer;">
+            <input id="renameOnlineChk" type="checkbox" checked>
+            <span>同时在线查询官方中文片名与年份（单剧限时 6 秒，超时自动本地规范化）</span>
+          </label>
+          <div style="max-height:260px;overflow-y:auto;">
+            ${(state.renamePlan || []).length === 0
+              ? `<div style="font-size:13px;color:var(--text-dim);padding:12px 0;">点击「生成预览」查看源文件夹、季目录及视频/字幕/NFO 联动重命名方案。</div>`
+              : state.renamePlan.map(it => `<div class="list-row" style="flex-direction:column;align-items:flex-start;gap:3px;">
+                  <div style="font-size:12px;color:var(--text-dim);">${it.is_dir ? '<span class="badge b-4k" style="margin-right:6px;">📁 源文件夹</span>' : ''}${esc(it.src_name)}</div>
+                  <div style="font-size:13px;font-weight:700;color:var(--gold);">→ ${esc(it.new_name)}</div>
+                </div>`).join('')}
+          </div>`;
+      foot = scopes.length === 0 ? `<button class="btn-glass" data-act="close-modal">关闭</button>` : `
+        <button class="btn-glass" data-act="rename-preview">🔍 生成预览</button>
+        ${(state.renamePlan || []).length > 0 ? `<button class="btn-gold" data-act="rename-apply">✅ 执行重命名 (${state.renamePlan.length} 项) 并刮削</button>` : ''}`;
+    } else if (m.type === 'fixmatch') {
+      const d = state.detail || {};
+      title = '🎯 手动修正匹配：' + (d.title || '');
+      body = `
+        <div style="display:grid;grid-template-columns:1fr auto auto;gap:8px;margin-bottom:12px;">
+          <input id="fmQuery" type="text" class="glass-input" value="${esc(m.query || d.title || '')}" placeholder="输入片名搜索 TMDB / 豆瓣 / Bangumi / IMDb（支持模糊搜索）">
+          <select id="fmKind" class="glass-select">
+            <option value="tv" ${(m.kind||d.kind)==='tv'?'selected':''}>电视剧</option>
+            <option value="movie" ${(m.kind||d.kind)==='movie'?'selected':''}>电影</option>
+            <option value="anime" ${(m.kind||d.kind)==='anime'?'selected':''}>番剧</option>
+          </select>
+          <button class="btn-gold" style="padding:8px 14px;" data-act="fm-search">搜索</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;">
+          <input id="fmDirectId" type="text" class="glass-input" style="flex:1;min-width:160px;" placeholder="或者直接输入 TMDB / 豆瓣 / Bangumi / IMDb(tt...) ID">
+          <button class="btn-glass" style="padding:8px 11px;font-size:12px;" data-act="fm-bind-id" data-src="tmdb">TMDB ID</button>
+          <button class="btn-glass" style="padding:8px 11px;font-size:12px;" data-act="fm-bind-id" data-src="douban">豆瓣 ID</button>
+          <button class="btn-glass" style="padding:8px 11px;font-size:12px;" data-act="fm-bind-id" data-src="bangumi">BGM ID</button>
+        </div>
+        <div style="max-height:280px;overflow-y:auto;">
+          ${(m.results || []).length === 0 ? `<div style="font-size:13px;color:var(--text-dim);padding:8px;">点击「搜索」查看 TMDB + 免 Key 豆瓣/IMDb/Bangumi 候选结果，绑定后自动同步整部剧集的高清海报、剧照与演职员表。</div>` :
+            m.results.map((c, idx) => `<div class="cand-row" data-act="fm-pick" data-idx="${idx}">
+              ${c.poster_url ? `<img class="cand-poster" src="${esc(imgProxy(c.poster_url))}">` : `<div class="cand-poster"></div>`}
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:14px;font-weight:700;">${esc(c.title)} ${c.year ? '(' + c.year + ')' : ''} <span class="badge">${c.source === 'douban' ? '豆瓣' : esc(c.source.toUpperCase())} ${c.imdb_id ? c.imdb_id : ('#' + c.external_id)}</span></div>
+                <div style="font-size:12px;color:var(--text-dim);margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">${esc(c.overview || c.original_title || '')}</div>
+              </div>
+            </div>`).join('')}
+        </div>`;
+      foot = `<button class="btn-glass" data-act="close-modal">关闭</button>`;
+    } else if (m.type === 'subtitles') {
+      title = '💬 Wyzie 在线字幕搜索与一键云端保存';
+      body = `
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input id="subQuery" type="text" class="glass-input" style="flex:1;" value="${esc(m.query || '')}" placeholder="输入片名">
+          <select id="subLang" class="glass-select"><option value="zh">中文 (zh)</option><option value="en">English (en)</option><option value="ja">日本語 (ja)</option></select>
+          <button class="btn-gold" style="padding:8px 14px;" data-act="sub-search">搜索</button>
+        </div>
+        <div style="max-height:290px;overflow-y:auto;">
+          ${(m.items || []).length === 0 ? `<div style="font-size:13px;color:var(--text-dim);padding:8px;">${esc(m.hint || '点击搜索获取在线字幕，支持一键直接保存到 OpenList 视频同目录。')}</div>` :
+            m.items.map((sub, i) => `<div class="list-row">
+              <div style="min-width:0;">
+                <div style="font-size:13px;font-weight:700;">${esc(sub.display || sub.file_name || sub.language)} <span class="badge">${esc((sub.format||'srt').toUpperCase())}</span></div>
+                <div style="font-size:11.5px;color:var(--text-dim);">${esc(sub.file_name || sub.source || '')}</div>
+              </div>
+              <button class="btn-gold" style="padding:6px 12px;font-size:12px;" data-act="sub-save" data-idx="${i}">存至云盘</button>
+            </div>`).join('')}
+        </div>`;
+      foot = `<button class="btn-glass" data-act="close-modal">关闭</button>`;
+    } else if (m.type === 'danmaku') {
+      title = '📺 弹弹play 弹幕剧集匹配';
+      body = `
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input id="dmQuery" type="text" class="glass-input" style="flex:1;" value="${esc(m.query || '')}" placeholder="输入番剧/剧集名称">
+          <button class="btn-gold" style="padding:8px 14px;" data-act="dm-search">检索</button>
+        </div>
+        <div style="max-height:290px;overflow-y:auto;">
+          ${(m.items || []).length === 0 ? `<div style="font-size:13px;color:var(--text-dim);padding:8px;">${esc(m.hint || '输入剧名检索弹弹play 剧集 ID 与弹幕池。')}</div>` :
+            m.items.map(ep => `<div class="list-row">
+              <div><div style="font-size:13px;font-weight:700;">${esc(ep.anime_title)}</div><div style="font-size:12px;color:var(--text-dim);">${esc(ep.episode_title)} · ID ${ep.episode_id}</div></div>
+              <span class="badge b-tmdb">已匹配</span>
+            </div>`).join('')}
+        </div>`;
+      foot = `<button class="btn-glass" data-act="close-modal">关闭</button>`;
+    } else if (m.type === 'skip') {
+      title = '⏩ 自动跳过片头 / 片尾设置';
+      body = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="field"><label>跳过片头（秒）</label><input id="skipIntroInput" type="number" min="0" value="${state.detailSkip.intro_sec || 0}"></div>
+          <div class="field"><label>跳过片尾（秒）</label><input id="skipOutroInput" type="number" min="0" value="${state.detailSkip.outro_sec || 0}"></div>
+        </div>
+        <p style="font-size:12.5px;color:var(--text-dim);">保存后将同步应用于当前剧集目录 <code>${esc((state.detail && state.detail.root_dir) || '')}</code> 并通过统一引擎四端同步。</p>`;
+      foot = `<button class="btn-glass" data-act="close-modal">取消</button><button class="btn-gold" data-act="save-skip">保存设置</button>`;
+    } else if (m.type === 'search') {
+      title = '🔍 全局搜索影视库';
+      const q = (m.query || '').trim().toLowerCase();
+      const h = state.home || {};
+      const all = [].concat(h.shows || [], h.movies || [], h.anime || [], h.personal || []);
+      const hits = q ? all.filter(c => (c.title||'').toLowerCase().includes(q) || (c.original_title||'').toLowerCase().includes(q) || (c.genres||'').toLowerCase().includes(q)).slice(0, 24) : all.slice(0, 10);
+      body = `
+        <div class="field"><input id="globalSearchInput" type="text" value="${esc(m.query || '')}" placeholder="输入中文片名、原名、类型…" autofocus></div>
+        <div style="max-height:320px;overflow-y:auto;">
+          ${hits.map(c => `<div class="cand-row" data-act="search-open" data-key="${esc(c.series_key)}">
+            ${(c.poster_url || c.sidecar_poster) ? `<img class="cand-poster" src="${esc(imgProxy(c.poster_url, c.sidecar_poster, c.thumb_url))}">` : `<div class="cand-poster"></div>`}
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:14px;font-weight:700;">${esc(c.title)} ${c.year ? '(' + c.year + ')' : ''}</div>
+              <div style="font-size:12px;color:var(--text-dim);margin-top:4px;">${c.kind === 'movie' ? '电影' : (c.kind === 'video_personal' ? '自摄视频' : `${c.seasons_count||1}季·${c.episodes_count||1}集`)} ${c.genres ? '· ' + esc(c.genres) : ''}</div>
+            </div>
+          </div>`).join('')}
+        </div>`;
+      foot = `<button class="btn-glass" data-act="close-modal">关闭</button>`;
+    }
+
+    root.innerHTML = `<div class="modal-backdrop" data-act="backdrop-close">
+      <div class="modal">
+        <div class="modal-head"><h3>${title}</h3><button class="modal-close" data-act="close-modal">✕</button></div>
+        <div class="modal-body">${body}</div>
+        <div class="modal-foot">${foot}</div>
+      </div>
+    </div>`;
+  }
+
+  async function loadPickerDir(dir) {
+    state.pickerDir = dir || '/';
+    state.pickerLoading = true;
+    state.pickerError = '';
+    renderModal();
+    try {
+      const res = await api('/v1/cinema/openlist/ls', { method: 'POST', body: { site_id: SITE_ID, dir_path: state.pickerDir } });
+      state.pickerDir = res.dir_path || '/';
+      state.pickerDirs = res.dirs || [];
+      state.pickerVideoCount = res.video_count || 0;
+      state.pickerLoading = false;
+      renderModal();
+    } catch(e) {
+      state.pickerLoading = false;
+      state.pickerError = e.message || '无法连接 OpenList';
+      renderModal();
+      toast('读取 OpenList 目录失败：' + e.message, 4000);
+    }
+  }
+
+  function findCardByKey(key) {
+    const h = state.home || {};
+    const pools = [h.hero, h.shows, h.movies, h.anime, h.personal, h.favorites, h.uhd_hdr, h.top_rated];
+    for (const p of pools) {
+      if (!p) continue;
+      const found = p.find(c => c.series_key === key);
+      if (found) return found;
+    }
+    if (state.detail && state.detail.series_key === key) return state.detail;
+    return null;
+  }
+
+  // Unified Event Delegation
+  document.addEventListener('click', async e => {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.getAttribute('data-act');
+
+    if (act === 'close-modal') { closeModal(); return; }
+    if (act === 'backdrop-close') {
+      if (e.target === el) closeModal();
+      return;
+    }
+    if (act === 'back') { state.tab = state.prevTab || 'home'; state.detail = null; render(); return; }
+    if (act === 'nav') {
+      state.tab = el.getAttribute('data-tab');
+      state.scopeFilter = 'all';
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      render(); return;
+    }
+    if (act === 'home-filter') { state.homeFilter = el.getAttribute('data-filter'); render(); return; }
+    if (act === 'scope-filter') { state.scopeFilter = el.getAttribute('data-scope'); render(); return; }
+    if (act === 'hero-prev') {
+      const n = (state.home && state.home.hero && state.home.hero.length) || 1;
+      state.heroIdx = (state.heroIdx - 1 + n) % n; renderHeroOnly(); return;
+    }
+    if (act === 'hero-next') {
+      const n = (state.home && state.home.hero && state.home.hero.length) || 1;
+      state.heroIdx = (state.heroIdx + 1) % n; renderHeroOnly(); return;
+    }
+    if (act === 'hero-goto') { state.heroIdx = Number(el.getAttribute('data-idx') || 0); renderHeroOnly(); return; }
+    if (act === 'open-detail') { openDetail(el.getAttribute('data-key')); return; }
+    if (act === 'search-open') { closeModal(); openDetail(el.getAttribute('data-key')); return; }
+    if (act === 'hero-play' || act === 'personal-play') {
+      const c = findCardByKey(el.getAttribute('data-key'));
+      if (c && c.next_up) playEpisode(c.next_up, c.title, c.series_key, [c.next_up]);
+      else if (c) openDetail(c.series_key);
+      return;
+    }
+    if (act === 'cw-play') {
+      const rp = el.getAttribute('data-path');
+      const cw = (state.home.continue_watching || []).find(x => x.remote_path === rp);
+      if (cw) playEpisode(cw, cw.title, cw.series_key, [cw]);
+      return;
+    }
+    if (act === 'random-pick') {
+      const h = state.home || {};
+      const pool = [].concat(h.shows || [], h.movies || [], h.anime || []);
+      if (pool.length > 0) {
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        openDetail(pick.series_key);
+      }
+      return;
+    }
+    if (act === 'toggle-fav') {
+      e.stopPropagation();
+      const c = findCardByKey(el.getAttribute('data-key'));
+      if (c) await toggleFavorite(c);
+      return;
+    }
+    if (act === 'select-season') {
+      state.activeSeasonIdx = Number(el.getAttribute('data-idx') || 0);
+      state.hoveredEp = null;
+      render(); return;
+    }
+    if (act === 'select-version') {
+      state.selectedVersionIdx = Number(el.getAttribute('data-idx') || 0);
+      render(); return;
+    }
+    if (act === 'detail-play') {
+      const d = state.detail;
+      if (!d) return;
+      if (d.kind === 'movie' || d.kind === 'video_personal') {
+        const v = (d.versions && d.versions[state.selectedVersionIdx]) || d.next_up;
+        if (v) playEpisode(v, d.title, d.series_key, [v]);
+      } else {
+        const curSeason = (d.seasons || [])[state.activeSeasonIdx] || (d.seasons || [])[0];
+        const eps = (curSeason && curSeason.episodes) || [];
+        const target = state.hoveredEp || d.next_up || eps[0];
+        if (target) playEpisode(target, d.title, d.series_key, eps);
+      }
+      return;
+    }
+    if (act === 'play-ep') {
+      const d = state.detail;
+      const curSeason = d && (d.seasons || [])[state.activeSeasonIdx];
+      const eps = (curSeason && curSeason.episodes) || [];
+      const ep = eps[Number(el.getAttribute('data-ep-idx') || 0)];
+      if (ep) playEpisode(ep, d.title, d.series_key, eps);
+      return;
+    }
+    if (act === 'detail-watched') {
+      const d = state.detail;
+      if (d && d.all_remote_paths) await toggleWatched(d.all_remote_paths, !d.watched);
+      return;
+    }
+    if (act === 'season-watched') {
+      const d = state.detail;
+      const sg = d && (d.seasons || [])[state.activeSeasonIdx];
+      if (sg && sg.episodes) await toggleWatched(sg.episodes.map(x => x.remote_path), el.getAttribute('data-watched') === '1');
+      return;
+    }
+    if (act === 'scrape-all') { await runRichScrape('', false); return; }
+    if (act === 'scrape-this') { if (state.detail) await runRichScrape(state.detail.series_key, true); return; }
+    if (act === 'open-search') { state.modal = { type: 'search', query: '' }; renderModal(); return; }
+
+    // Scopes & Folder Picker
+    if (act === 'open-scopes') {
+      state.modal = { type: 'scopes' };
+      renderModal();
+      await loadPickerDir(state.pickerDir || '/');
+      return;
+    }
+    if (act === 'picker-enter') { await loadPickerDir(el.getAttribute('data-path')); return; }
+    if (act === 'picker-go') {
+      const inp = document.getElementById('pickerPathInput');
+      await loadPickerDir((inp && inp.value) || '/'); return;
+    }
+    if (act === 'picker-up') {
+      const parts = (state.pickerDir || '/').split('/').filter(Boolean);
+      parts.pop();
+      await loadPickerDir('/' + parts.join('/')); return;
+    }
+    if (act === 'add-scope-confirm') {
+      const pathVal = (document.getElementById('pickerPathInput') || {}).value || state.pickerDir || '/';
+      const kindVal = (document.getElementById('pickerKindSel') || {}).value || 'tv';
+      const lblVal = (document.getElementById('pickerLabelInput') || {}).value || '';
+      const autoRenameVal = kindVal !== 'video_personal' && !!(document.getElementById('pickerAutoRenameChk') || { checked: true }).checked;
+      state.pickerKind = kindVal;
+      state.pickerAutoRename = autoRenameVal;
+      state.syncing = true; renderModal();
+      if (autoRenameVal) {
+        toast('正在智能规范重命名并扫描入库，请稍候…', 6000);
+      }
+      try {
+        const res = await api('/v1/cinema/sync-scope', {
+          method: 'POST',
+          body: { site_id: SITE_ID, root_path: pathVal, kind: kindVal, label: lblVal, auto_rename: autoRenameVal }
+        });
+        const parts = [`入库 ${res.indexed_files || 0} 个媒体文件`];
+        if ((res.renamed_count || 0) > 0) parts.unshift(`自动规范重命名 ${res.renamed_count} 项`);
+        if ((res.hydrated_nfos || 0) > 0) parts.push(`复用云盘 ${res.hydrated_nfos} 份 NFO`);
+        toast('目录已添加：' + parts.join(' · '), 4800);
+        emitHost({ type: 'scopes_changed' });
+        if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+          emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+        }
+        await loadHome(true);
+        state.syncing = false;
+        closeModal();
+        if (kindVal !== 'video_personal' && (res.indexed_files || 0) > 0) {
+          runRichScrape('', false);
+        }
+      } catch(err) {
+        state.syncing = false; renderModal();
+        toast('添加目录失败：' + err.message, 4500);
+      }
+      return;
+    }
+    if (act === 'del-scope') {
+      const sid = el.getAttribute('data-id');
+      const scObj = ((state.home && state.home.scopes) || []).find(x => x.scope_id === sid);
+      try {
+        await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID, scope_id: sid, delete: true } });
+        toast('已移除影视目录');
+        emitHost({ type: 'scope_deleted', scope_id: sid, root_path: scObj ? scObj.root_path : '' });
+        await loadHome(true);
+        renderModal();
+      } catch(err) { toast('移除失败：' + err.message); }
+      return;
+    }
+    if (act === 'resync-scopes') {
+      toast('正在重新扫描所有已绑定影视目录…', 4000);
+      try {
+        const res = await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID } });
+        toast(`扫描完成：访问 ${res.dirs_visited || 0} 个文件夹，索引 ${res.indexed_files || 0} 个文件`, 4200);
+        await loadHome(true);
+        closeModal();
+      } catch(err) { toast('扫描失败：' + err.message); }
+      return;
+    }
+
+    // TMDB / Bangumi Settings
+    if (act === 'open-settings') {
+      try {
+        const cfg = await api('/v1/cinema/scraper-config');
+        state.modal = { type: 'settings', cfg };
+        renderModal();
+      } catch(err) { toast('读取配置失败：' + err.message); }
+      return;
+    }
+    if (act === 'save-settings' || act === 'save-test-settings') {
+      const cfg = {
+        tmdb_api_key: (document.getElementById('cfgTmdbKey') || {}).value || '',
+        tmdb_api_base: (document.getElementById('cfgTmdbBase') || {}).value || 'https://api.themoviedb.org/3',
+        tmdb_image_base: (document.getElementById('cfgImgBase') || {}).value || 'https://image.tmdb.org/t/p/w500',
+        bangumi_api_base: (document.getElementById('cfgBgmBase') || {}).value || 'https://api.bgm.tv',
+        default_writeback: !!(document.getElementById('cfgWriteback') || {}).checked
+      };
+      try {
+        await api('/v1/cinema/scraper-config', { method: 'POST', body: cfg });
+        emitHost({ type: 'scraper_saved', config: cfg });
+        if (act === 'save-test-settings') {
+          const out = document.getElementById('cfgTestOut');
+          if (out) out.textContent = '正在测试 TMDB 连接…';
+          const test = await api('/v1/cinema/test-tmdb', { method: 'POST', body: cfg });
+          state.modal.cfg = cfg;
+          state.modal.testMsg = (test.ok ? '✅ ' : '⚠️ ') + test.message;
+          renderModal();
+        } else {
+          toast('配置已保存并四端同步');
+          closeModal();
+        }
+      } catch(err) { toast('保存失败：' + err.message); }
+      return;
+    }
+
+    // Auto-Standardize Rename
+    if (act === 'open-rename') {
+      state.renamePlan = [];
+      state.modal = { type: 'rename' };
+      renderModal(); return;
+    }
+    if (act === 'rename-preview') {
+      const scopes = ((state.home && state.home.scopes) || []).filter(s => s.kind !== 'video_personal');
+      const idx = Number((document.getElementById('renameScopeSel') || {}).value || 0);
+      state.renameScopeIdx = idx;
+      const sc = scopes[idx];
+      if (!sc) return;
+      const online = !!(document.getElementById('renameOnlineChk') || {}).checked;
+      toast('正在分析目录并生成标准重命名预览…', 4000);
+      try {
+        const res = await api('/v1/cinema/rename/preview', {
+          method: 'POST',
+          body: { site_id: SITE_ID, dir_path: sc.root_path, kind: sc.kind, resolve_online: online }
+        });
+        state.renamePlan = res.items || [];
+        if (state.renamePlan.length === 0) toast('该目录下文件命名已经规范，无需修改！');
+        renderModal();
+      } catch(err) { toast('生成预览失败：' + err.message, 4500); }
+      return;
+    }
+    if (act === 'rename-apply') {
+      toast('正在执行批量规范重命名…', 5000);
+      try {
+        const res = await api('/v1/cinema/rename/apply', {
+          method: 'POST',
+          body: { site_id: SITE_ID, items: state.renamePlan, scrape_after: false, writeback_nfo: false }
+        });
+        toast(`重命名完成：成功 ${res.renamed || 0} 项，失败 ${res.failed || 0} 项，正在刷新索引并刮削…`, 4500);
+        if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+          emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+        }
+        closeModal();
+        await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID, auto_rename: false } });
+        await loadHome(true);
+        await runRichScrape('', false);
+      } catch(err) { toast('执行重命名失败：' + err.message, 4500); }
+      return;
+    }
+
+    // Manual Fix Match
+    if (act === 'open-fix-match') {
+      const d = state.detail || {};
+      state.modal = { type: 'fixmatch', query: d.title || '', kind: d.kind || 'tv', results: [] };
+      renderModal(); return;
+    }
+    if (act === 'fm-search') {
+      const q = (document.getElementById('fmQuery') || {}).value || '';
+      const k = (document.getElementById('fmKind') || {}).value || 'tv';
+      state.modal.query = q; state.modal.kind = k;
+      try {
+        const res = await api('/v1/cinema/candidates', { method: 'POST', body: { kind: k, query: q } });
+        state.modal.results = res.candidates || [];
+        if (state.modal.results.length === 0) toast('未找到候选影片，可尝试英文原名或直接填入 TMDB ID');
+        renderModal();
+      } catch(err) { toast('搜索失败：' + err.message); }
+      return;
+    }
+    if (act === 'fm-pick' || act === 'fm-bind-id') {
+      const d = state.detail;
+      if (!d || state.bindingMatch) return;
+      let body = {
+        site_id: SITE_ID,
+        series_key: d.series_key,
+        root_dir: d.root_dir || '',
+        primary_video_path: d.primary_video_path || '',
+        kind: (document.getElementById('fmKind') || {}).value || d.kind
+      };
+      if (act === 'fm-pick') {
+        const c = (state.modal.results || [])[Number(el.getAttribute('data-idx') || 0)];
+        if (!c) return;
+        if (c.source === 'tmdb') body.tmdb_id = c.external_id;
+        else if (c.source === 'douban') body.douban_id = c.external_id;
+        else if (c.source === 'imdb') body.imdb_id = c.imdb_id;
+        else body.bangumi_id = c.external_id;
+      } else {
+        const rawVal = ((document.getElementById('fmDirectId') || {}).value || '').trim();
+        if (!rawVal) { toast('请输入有效 ID'); return; }
+        if (/^tt\d{6,9}$/i.test(rawVal)) {
+          body.imdb_id = rawVal.toLowerCase();
+        } else {
+          const idVal = Number(rawVal);
+          if (!idVal) { toast('请输入数字 ID 或 tt 开头的 IMDb ID'); return; }
+          const src = el.getAttribute('data-src');
+          if (src === 'tmdb') body.tmdb_id = idVal;
+          else if (src === 'douban') body.douban_id = idVal;
+          else body.bangumi_id = idVal;
+        }
+      }
+      state.bindingMatch = true;
+      toast('正在绑定整部剧集并拉取高清剧照与演职员表…', 5000);
+      try {
+        const res = await api('/v1/cinema/fix-match-series', { method: 'POST', body });
+        const wbMsg = res.writeback_async
+          ? '，NFO/海报正在后台回传云盘原目录'
+          : ((res.writeback_files || 0) > 0 ? `，已回传 ${res.writeback_files} 个 NFO/海报` : '');
+        toast(`已绑定为「${res.title}」（同步 ${res.episodes_meta || 0} 集剧照${wbMsg}）`, 4500);
+        if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
+          emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
+        }
+        closeModal();
+        await loadHome(true);
+        await openDetail(res.new_series_key || d.series_key);
+      } catch(err) { toast('绑定失败：' + err.message, 4500); }
+      finally { state.bindingMatch = false; }
+      return;
+    }
+
+    // Wyzie Subtitles
+    if (act === 'open-subtitles') {
+      const d = state.detail || {};
+      state.modal = { type: 'subtitles', query: d.title || '', items: [] };
+      renderModal(); return;
+    }
+    if (act === 'sub-search') {
+      const d = state.detail || {};
+      const q = (document.getElementById('subQuery') || {}).value || d.title || '';
+      const lang = (document.getElementById('subLang') || {}).value || 'zh';
+      const ep = state.hoveredEp || d.next_up || {};
+      let url = `/v1/cinema/subtitles/search?query=${encodeURIComponent(q)}&lang=${encodeURIComponent(lang)}`;
+      if (d.tmdb_id) url += `&tmdb_id=${d.tmdb_id}`;
+      if (ep.season_num) url += `&season=${ep.season_num}`;
+      if (ep.episode_num) url += `&episode=${ep.episode_num}`;
+      try {
+        const res = await api(url);
+        state.modal.query = q;
+        state.modal.items = res.subtitles || [];
+        state.modal.hint = state.modal.items.length === 0 ? '未找到匹配字幕，可尝试英文原名或切换语言。' : '';
+        renderModal();
+      } catch(err) { toast('字幕搜索失败：' + err.message); }
+      return;
+    }
+    if (act === 'sub-save') {
+      const d = state.detail || {};
+      const sub = (state.modal.items || [])[Number(el.getAttribute('data-idx') || 0)];
+      const ep = state.hoveredEp || d.next_up || {};
+      if (!sub || !ep.remote_path) return;
+      toast('正在下载字幕并写入 OpenList 同目录…');
+      try {
+        const res = await api('/v1/cinema/subtitles/download-to-cloud', {
+          method: 'POST',
+          body: { site_id: SITE_ID, subtitle_url: sub.url, video_remote_path: ep.remote_path, lang: sub.language || 'zh', format: sub.format || 'srt' }
+        });
+        toast('字幕已保存：' + (res.saved_path || '成功'));
+      } catch(err) { toast('保存字幕失败：' + err.message); }
+      return;
+    }
+
+    // DandanPlay Danmaku
+    if (act === 'open-danmaku') {
+      const d = state.detail || {};
+      state.modal = { type: 'danmaku', query: d.title || '', items: [] };
+      renderModal(); return;
+    }
+    if (act === 'dm-search') {
+      const q = (document.getElementById('dmQuery') || {}).value || '';
+      try {
+        const res = await api(`/v1/cinema/danmaku/search?anime=${encodeURIComponent(q)}`);
+        state.modal.query = q;
+        state.modal.items = res.episodes || [];
+        state.modal.hint = state.modal.items.length === 0 ? '未检索到匹配弹幕剧集。' : '';
+        renderModal();
+      } catch(err) { toast('弹幕检索失败：' + err.message); }
+      return;
+    }
+
+    // Skip Intro/Outro
+    if (act === 'open-skip') { state.modal = { type: 'skip' }; renderModal(); return; }
+    if (act === 'save-skip') {
+      const intro = Number((document.getElementById('skipIntroInput') || {}).value || 0);
+      const outro = Number((document.getElementById('skipOutroInput') || {}).value || 0);
+      const key = (state.detail && state.detail.root_dir) || '/';
+      try {
+        await api('/v1/cinema/skip-config', { method: 'POST', body: { scope_key: key, intro_sec: intro, outro_sec: outro } });
+        state.detailSkip = { scope_key: key, intro_sec: intro, outro_sec: outro };
+        toast(`已保存：跳过片头 ${intro}s / 片尾 ${outro}s`);
+        closeModal();
+      } catch(err) { toast('保存失败：' + err.message); }
+      return;
+    }
+  });
+
+  // Live hover episode preview in Detail view (Infuse desktop feel!)
+  document.addEventListener('mouseover', e => {
+    if (state.tab !== 'detail' || !state.detail) return;
+    const epEl = e.target.closest('.ep-card');
+    if (!epEl) return;
+    const curSeason = (state.detail.seasons || [])[state.activeSeasonIdx];
+    const ep = curSeason && curSeason.episodes && curSeason.episodes[Number(epEl.getAttribute('data-ep-idx') || 0)];
+    if (ep && (!state.hoveredEp || state.hoveredEp.remote_path !== ep.remote_path)) {
+      state.hoveredEp = ep;
+      const lineEl = document.querySelector('.detail-ep-line');
+      if (lineEl) lineEl.textContent = `S${ep.season_num || 1} · E${ep.episode_num || 1}${ep.title ? ' — ' + ep.title : ''}`;
+      if (ep.overview) {
+        const ovEl = document.querySelector('.detail-overview');
+        if (ovEl) ovEl.textContent = ep.overview;
+      }
+    }
+  });
+
+  document.addEventListener('input', e => {
+    if (e.target.id === 'wallSearchInput') {
+      state.searchQuery = e.target.value;
+      render();
+      const inp = document.getElementById('wallSearchInput');
+      if (inp) { inp.focus(); inp.selectionStart = inp.selectionEnd = inp.value.length; }
+    } else if (e.target.id === 'pickerLabelInput') {
+      state.pickerLabel = e.target.value;
+    } else if (e.target.id === 'globalSearchInput' && state.modal && state.modal.type === 'search') {
+      state.modal.query = e.target.value;
+      renderModal();
+      const inp = document.getElementById('globalSearchInput');
+      if (inp) { inp.focus(); inp.selectionStart = inp.selectionEnd = inp.value.length; }
+    }
+  });
+
+  document.addEventListener('change', e => {
+    if (e.target.id === 'wallSortSelect') { state.sortBy = e.target.value; render(); }
+    else if (e.target.id === 'pickerKindSel') { state.pickerKind = e.target.value; }
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (state.modal) closeModal();
+      else if (state.tab === 'detail') { state.tab = state.prevTab || 'home'; state.detail = null; render(); }
+    }
+  });
+
+  // Expose live refresh hook for native hosts (called when playback stops to update Continue Watching!)
+  window.__glassCinemaRefresh = () => {
+    loadHome(true);
+    if (state.tab === 'detail' && state.detail) openDetail(state.detail.series_key);
+  };
+
+  loadHome(false);
+})();
+</script>
+</body>
+</html>

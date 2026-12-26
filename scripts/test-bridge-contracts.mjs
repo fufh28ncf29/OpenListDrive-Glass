@@ -1,0 +1,127 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+
+const read = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
+
+const appHtml = read('engine-go/internal/api/app_ui.html');
+const cinemaHtml = read('engine-go/internal/api/cinema_ui.html');
+const photosHtml = read('engine-go/internal/api/photos_ui.html');
+const musicHtml = read('engine-go/internal/api/music_ui.html');
+const booksHtml = read('engine-go/internal/api/books_ui.html');
+
+const winShell = read('windows/src/OpenListDrive.App/Views/UnifiedShellPage.xaml.cs');
+const macShell = read('Sources/OpenListDriveApp/Views/MainWindowView.swift');
+const iosShell = read('mobile/ios/UnifiedShellView.swift');
+const androidShell = read('mobile/android/src/main/java/io/openlistdrive/mobile/UnifiedShellScreen.kt');
+
+test('Unified app_ui.html and all 4 embedded hubs parse cleanly with zero JS syntax errors', () => {
+  for (const [name, html] of [
+    ['app_ui.html', appHtml],
+    ['cinema_ui.html', cinemaHtml],
+    ['photos_ui.html', photosHtml],
+    ['music_ui.html', musicHtml],
+    ['books_ui.html', booksHtml],
+  ]) {
+    const scripts = [...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/g)];
+    assert.ok(scripts.length > 0, `${name} should contain inline script`);
+    for (let i = 0; i < scripts.length; i++) {
+      const check = spawnSync(process.execPath, ['--check'], { input: scripts[i][1] });
+      assert.equal(check.status, 0, `${name} script #${i} syntax error:\n${check.stderr.toString()}`);
+    }
+  }
+});
+
+test('All 4 existing media hubs forward emitHost/postBridge messages through window.parent.__glassHubBridge when embedded', () => {
+  for (const [name, html, hubId] of [
+    ['cinema_ui.html', cinemaHtml, 'cinema'],
+    ['photos_ui.html', photosHtml, 'photos'],
+    ['music_ui.html', musicHtml, 'music'],
+    ['books_ui.html', booksHtml, 'books'],
+  ]) {
+    assert.ok(
+      html.includes(`window.parent.__glassHubBridge('${hubId}'`),
+      `${name} must relay embedded hub messages via window.parent.__glassHubBridge('${hubId}', ...)`
+    );
+  }
+  assert.ok(appHtml.includes('window.__glassHubBridge = function'), 'app_ui.html must expose window.__glassHubBridge');
+});
+
+test('Unified app_ui.html obeys ui-ux-pro-max design discipline (zero external CDNs, zero emojis in chrome, reduced motion & transparency)', () => {
+  assert.ok(!/https?:\/\/(cdn\.|fonts\.googleapis|unpkg\.com|cdnjs\.)/i.test(appHtml), 'app_ui.html must be 100% offline-ready with zero external CDN links');
+  assert.ok(appHtml.includes('prefers-reduced-motion: reduce'), 'app_ui.html must respect prefers-reduced-motion');
+  assert.ok(appHtml.includes('prefers-reduced-transparency: reduce'), 'app_ui.html must respect prefers-reduced-transparency');
+  assert.ok(appHtml.includes('focus-visible'), 'app_ui.html must preserve visible keyboard focus rings');
+  // Ensure no emoji characters are used as structural navigation icons in topbar/sidebar/mobile dock
+  const chromeSegment = appHtml.slice(appHtml.indexOf('<header class="topbar">'), appHtml.indexOf('<!-- Drag & Drop'));
+  assert.ok(!/[\u{1F300}-\u{1FAFF}]/u.test(chromeSegment), 'Navigation chrome must use crisp vector SVGs, never emojis');
+});
+
+test('All 4 native thin shells connect to /v1/app-ui with derived glass-app SHA-256 key and correct JS bridge channel', () => {
+  assert.ok(winShell.includes('/v1/app-ui#key=') && winShell.includes('"glass-app:"'), 'Windows shell must load /v1/app-ui with glass-app key');
+  assert.ok(macShell.includes('/v1/app-ui#key=') && macShell.includes('"glass-app:"') && macShell.includes('"appBridge"'), 'macOS shell must load /v1/app-ui with appBridge');
+  assert.ok(iosShell.includes('/v1/app-ui#key=') && iosShell.includes('"glass-app:"') && iosShell.includes('"appBridge"'), 'iOS shell must load /v1/app-ui with appBridge');
+  assert.ok(androidShell.includes('/v1/app-ui#key=') && androidShell.includes('"glass-app:"') && androidShell.includes('"AndroidAppBridge"'), 'Android shell must load /v1/app-ui with AndroidAppBridge');
+});
+
+test('Core cross-platform bridge actions are handled consistently across Windows, macOS, iOS, and Android', () => {
+  const requiredAllPlatforms = [
+    'open_video',
+    'download',
+    'download_file',
+    'play',
+    'open_stream_url',
+    'play_audio',
+    'play_queue',
+    'toggle_play',
+    'next',
+    'prev',
+    'seek',
+    'set_volume',
+    'toggle_shuffle',
+    'cycle_repeat',
+    'open_book',
+    'open_cloud_book',
+    'select_site',
+    'add_site',
+    'copy_text',
+    'open_external_url',
+    'host_action',
+    'export_diagnostics',
+    'restart_service',
+    'open_native_settings',
+  ];
+
+  const platforms = [
+    ['Windows', winShell],
+    ['macOS', macShell],
+    ['iOS', iosShell],
+    ['Android', androidShell],
+  ];
+
+  for (const [platformName, src] of platforms) {
+    for (const action of requiredAllPlatforms) {
+      assert.ok(
+        src.includes(`"${action}"`),
+        `${platformName} thin shell is missing bridge handler for "${action}"`
+      );
+    }
+  }
+});
+
+test('Desktop OS-specific mount capabilities are bridged cleanly on Windows & macOS', () => {
+  for (const act of ['open_mount', 'mount_disk', 'unmount_disk', 'manage_sync', 'rebuild_index', 'open_cfapi']) {
+    assert.ok(winShell.includes(`"${act}"`), `Windows thin shell missing OS capability "${act}"`);
+  }
+  for (const act of ['open_mount', 'mount_disk', 'unmount_disk', 'manage_sync', 'rebuild_index']) {
+    assert.ok(macShell.includes(`"${act}"`), `macOS thin shell missing OS capability "${act}"`);
+  }
+});
+
+test('All 4 native shells forward real-time music playback state via __glassAppMusicState', () => {
+  assert.ok(appHtml.includes('window.__glassAppMusicState'), 'app_ui.html must expose __glassAppMusicState');
+  for (const [name, src] of [['Windows', winShell], ['macOS', macShell], ['iOS', iosShell], ['Android', androidShell]]) {
+    assert.ok(src.includes('__glassAppMusicState'), `${name} shell must push playback updates to __glassAppMusicState`);
+  }
+});

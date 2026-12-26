@@ -281,6 +281,27 @@ public sealed class MetadataDatabase : IDisposable
         finally { _gate.Release(); }
     }
 
+    // Do not replace rows belonging to the two-way sync engine, or race a newly queued edit.
+    public async Task MarkPlaceholderReleasedAsync(Guid siteId, string remotePath, string filePath)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE indexed_items SET sync_state='CloudOnly', is_pinned_offline=0, local_cache_path=NULL,
+                    local_modified=NULL
+                WHERE site_id=$sid AND remote_path=$rp AND parent_id='cfapi'
+                AND local_cache_path=$file COLLATE NOCASE AND sync_state IN ('Synced','CloudOnly');
+                """;
+            cmd.Parameters.AddWithValue("$sid", siteId.ToString("D"));
+            cmd.Parameters.AddWithValue("$rp", OpenListPath.Normalize(remotePath));
+            cmd.Parameters.AddWithValue("$file", filePath);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task<IndexedFileRecord?> FetchItemAsync(Guid siteId, string remotePath, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
@@ -1292,11 +1313,40 @@ public sealed class MetadataDatabase : IDisposable
         finally { _gate.Release(); }
     }
 
+    public static readonly IComparer<string> LibraryOrder =
+        new NaturalSort.Extension.NaturalSortComparer(StringComparison.OrdinalIgnoreCase);
+
+    // Read the live native index until the Go engine also owns directory updates.
+    public List<RemoteFileItem> ReadCenterFiles(Guid siteId, IEnumerable<string> roots,
+        IReadOnlyCollection<string> extensions, bool allIndexed, CancellationToken ct = default)
+    {
+        const int batch = 512;
+        var result = new List<RemoteFileItem>();
+        var covered = new List<string>();
+        IEnumerable<string> selected = allIndexed ? new[] { "/" } : roots;
+        foreach (var root in selected.Select(p => OpenListPath.Normalize(p)).Distinct(StringComparer.Ordinal).OrderBy(p => p.Length))
+        {
+            if (covered.Any(parent => parent == "/" || root.StartsWith(parent + "/", StringComparison.Ordinal))) continue;
+            covered.Add(root);
+            string? cursor = null;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var page = QueryIndexedFilesByExtensions(siteId, root, extensions, batch, cursor);
+                result.AddRange(page);
+                if (page.Count < batch) break;
+                cursor = page[^1].Path;
+            }
+        }
+        result.Sort((a, b) => LibraryOrder.Compare(a.Path, b.Path));
+        return result;
+    }
+
     /// <summary>
     /// Queries files directly from the existing global `dir_index_entries` table under a given site & folder prefix — ZERO redundant cloud rescans!
     /// Filters by file extension directly in SQL BEFORE `LIMIT` so large photo libraries never crowd out videos, music, or books.
     /// </summary>
-    public List<RemoteFileItem> QueryIndexedFilesByExtensions(Guid siteId, string? pathPrefix, IReadOnlyCollection<string> extensions, int limit = 5000)
+    public List<RemoteFileItem> QueryIndexedFilesByExtensions(Guid siteId, string? pathPrefix, IReadOnlyCollection<string> extensions, int limit = 5000, string? after = null)
     {
         _gate.Wait();
         try
@@ -1314,9 +1364,16 @@ public sealed class MetadataDatabase : IDisposable
 
             if (normPrefix != "/")
             {
-                whereParts.Add("(remote_path = $p OR remote_path LIKE $plike)");
+                // Binary path range: '_' and '%' are literal folder characters.
+                whereParts.Add("(remote_path = $p OR (remote_path >= $lo AND remote_path < $hi))");
                 cmd.Parameters.AddWithValue("$p", normPrefix);
-                cmd.Parameters.AddWithValue("$plike", normPrefix + "/%");
+                cmd.Parameters.AddWithValue("$lo", normPrefix + "/");
+                cmd.Parameters.AddWithValue("$hi", normPrefix + "0");
+            }
+            if (after is not null)
+            {
+                whereParts.Add("remote_path > $after");
+                cmd.Parameters.AddWithValue("$after", after);
             }
 
             if (cleanExts.Count > 0)

@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 
 /// macOS client & watchdog supervisor for the unified local Go backend (`engine-go` / `glass-engine`).
@@ -38,6 +39,30 @@ public actor GlassEngineClient {
         let proc = Process()
         proc.executableURL = bin
         proc.arguments = ["--data", dataDirectory.path, "--port", "0", "--device", deviceID]
+        // Inherit macOS System Proxy settings (Clash/Surge/Shadowrocket) so engine-go can reach TMDB/Bangumi/LRCLIB!
+        if let proxyDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] {
+            var env = ProcessInfo.processInfo.environment
+            var proxyURL: String?
+            if (proxyDict["HTTPSEnable"] as? Int) == 1,
+               let host = proxyDict["HTTPSProxy"] as? String, !host.isEmpty,
+               let portNum = proxyDict["HTTPSPort"] as? Int, portNum > 0 {
+                proxyURL = "http://\(host):\(portNum)"
+            } else if (proxyDict["HTTPEnable"] as? Int) == 1,
+                      let host = proxyDict["HTTPProxy"] as? String, !host.isEmpty,
+                      let portNum = proxyDict["HTTPPort"] as? Int, portNum > 0 {
+                proxyURL = "http://\(host):\(portNum)"
+            } else if (proxyDict["SOCKSEnable"] as? Int) == 1,
+                      let host = proxyDict["SOCKSProxy"] as? String, !host.isEmpty,
+                      let portNum = proxyDict["SOCKSPort"] as? Int, portNum > 0 {
+                proxyURL = "socks5://\(host):\(portNum)"
+            }
+            if let p = proxyURL {
+                env["HTTPS_PROXY"] = p
+                env["HTTP_PROXY"] = p
+                env["NO_PROXY"] = "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+                proc.environment = env
+            }
+        }
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
@@ -123,5 +148,50 @@ public actor GlassEngineClient {
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(LyricsResultDTO.self, from: data)
+    }
+
+    public func bootstrapApp(_ body: Data) async -> Bool {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/app/bootstrap") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = body
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return true
+    }
+
+    public func pushAppHostState(_ body: Data) async {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/app/host-state") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 8
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = body
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    public func exportConfigBundleData() async -> Data? {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/config/export") else { return nil }
+        var req = URLRequest(url: url)
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
+    public func importConfigBundleData(_ body: Data) async -> Bool {
+        guard isRunning, !baseURL.isEmpty, let url = URL(string: baseURL + "/v1/config/import") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = body
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return true
     }
 }

@@ -10,7 +10,6 @@
     </Window.SystemBackdrop>
 
     <Grid>
-        <!-- Apple Liquid Glass subtle luminous ambient glow behind translucent panes -->
         <Border Background="{ThemeResource LiquidGlassAmbientGlowBrush}" IsHitTestVisible="False" />
 
         <Grid>
@@ -19,117 +18,48 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-        <!-- Custom Fluent Title Bar -->
-        <Grid x:Name="AppTitleBar" Height="44" Padding="16,0">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock Text="OpenList Drive" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                <Border Style="{StaticResource LiquidGlassCapsuleStyle}">
-                    <TextBlock x:Name="TitleSyncStatusText" Text="已就绪" Style="{StaticResource CaptionTextBlockStyle}" />
-                </Border>
-            </StackPanel>
-        </Grid>
-
-        <NavigationView
-            x:Name="NavView"
-            Grid.Row="1"
-            PaneDisplayMode="Auto"
-            CompactModeThresholdWidth="780"
-            ExpandedModeThresholdWidth="1060"
-            IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="True"
-            OpenPaneLength="240"
-            SelectionChanged="NavView_SelectionChanged">
-
-            <NavigationView.PaneHeader>
-                <StackPanel Padding="12,4,12,8" Spacing="6">
-                    <TextBlock Text="当前站点" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <ComboBox x:Name="SiteSelectorBox" HorizontalAlignment="Stretch" SelectionChanged="SiteSelectorBox_SelectionChanged" />
+            <!-- Compact Native Fluent Drag Title Bar -->
+            <Grid x:Name="AppTitleBar" Height="36" Padding="14,0">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE753;" FontSize="15" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock Text="OpenList Drive Glass" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                    <Border Style="{StaticResource LiquidGlassCapsuleStyle}">
+                        <TextBlock x:Name="TitleSyncStatusText" Text="已就绪" Style="{StaticResource CaptionTextBlockStyle}" />
+                    </Border>
                 </StackPanel>
-            </NavigationView.PaneHeader>
+            </Grid>
 
-            <NavigationView.MenuItems>
-                <NavigationViewItem Content="全部文件" Tag="files">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="时光相册" Tag="photos">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xEB9F;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="媒体中心" Tag="cinema">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE714;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="音乐中心" Tag="music">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="图书中心" Tag="books">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE736;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="资源管理器与虚拟磁盘" Tag="clouddrives">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xEDA2;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="本地目录同步" Tag="sync">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="TransfersNavItem" Content="任务中心" Tag="transfers">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8CB;" /></NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="ActiveTasksBadge" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
-                </NavigationViewItem>
-                <NavigationViewItem Content="分享管理" Tag="shares">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE72D;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="设备与 NAS" Tag="devices">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE977;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItemSeparator />
-                <NavigationViewItem Content="原生管理后台" Tag="admin">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="本地 OpenList 服务" Tag="service">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE968;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
+            <!-- Primary Unified Apple Liquid Glass 2.0 Shell Surface -->
+            <Grid Grid.Row="1">
+                <Frame x:Name="UnifiedShellFrame" />
 
-            <NavigationView.PaneFooter>
-                <StackPanel Padding="12,6,12,12" Spacing="8">
-                    <!-- Prominent Global Active Tasks Indicator (visible whenever CFAPI / WinFsp / FileBrowser has running tasks!) -->
-                    <Button x:Name="ActiveTasksFooterCard"
-                            Visibility="Collapsed"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            Padding="10,8"
-                            CornerRadius="8"
-                            Click="OpenTaskCenter_Click">
-                        <StackPanel Spacing="4">
-                            <Grid>
-                                <TextBlock x:Name="ActiveTasksTitleText"
-                                           Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                           FontSize="12"
-                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                <TextBlock x:Name="ActiveTasksPercentText"
-                                           HorizontalAlignment="Right"
-                                           FontSize="11"
-                                           Opacity="0.82" />
-                            </Grid>
-                            <TextBlock x:Name="ActiveTasksDetailText"
-                                       FontSize="11"
-                                       Opacity="0.78"
-                                       TextTrimming="CharacterEllipsis" />
-                            <ProgressBar x:Name="ActiveTasksProgressBar" Minimum="0" Maximum="100" Value="0" />
-                            <TextBlock x:Name="ActiveTasksSpeedText"
-                                       FontSize="11"
-                                       Opacity="0.7"
-                                       TextTrimming="CharacterEllipsis" />
+                <!-- Native Windows Utility Overlay (CFAPI/WinFsp/Sync/Immersive Book Reader) -->
+                <Grid x:Name="NativeUtilityOverlay"
+                      Visibility="Collapsed"
+                      Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid x:Name="NativeUtilityHeader"
+                          Height="46"
+                          Padding="14,0"
+                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                          BorderThickness="0,0,0,1">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Button Click="CloseNativeUtility_Click" Padding="10,6" CornerRadius="10">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="13" />
+                                    <TextBlock Text="返回统一工作台" FontSize="12.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock x:Name="NativeUtilityTitleText"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
                         </StackPanel>
-                    </Button>
-
-                    <Button Content="在资源管理器中打开云盘" Style="{StaticResource LiquidGlassPillButtonStyle}" HorizontalAlignment="Stretch" Click="OpenInExplorer_Click" />
-                </StackPanel>
-            </NavigationView.PaneFooter>
-
-            <Grid>
-                <Frame x:Name="ContentFrame" />
+                    </Grid>
+                    <Frame x:Name="NativeUtilityFrame" Grid.Row="1" />
+                </Grid>
 
                 <!-- Expandable Floating Apple Liquid Glass Lyrics & Queue Drawer -->
                 <Border x:Name="AudioQueueDrawer"
@@ -269,7 +199,6 @@
                     IsOpen="False"
                     IsClosable="True" />
             </Grid>
-        </NavigationView>
         </Grid>
     </Grid>
 </Window>

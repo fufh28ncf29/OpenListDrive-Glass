@@ -22,6 +22,7 @@ namespace OpenListDrive.App.Views;
 /// </summary>
 public sealed partial class VideoPlayerWindow : Window
 {
+    public static event Action? PlaybackClosed;
     private readonly OpenListClient _client;
     private readonly RemoteFileItem _item;
     private readonly IReadOnlyList<RemoteFileItem>? _siblings;
@@ -484,17 +485,19 @@ public sealed partial class VideoPlayerWindow : Window
                 var dur = _player.PlaybackSession.NaturalDuration.TotalSeconds;
                 if (pos > 3 && double.IsFinite(pos))
                 {
+                    var safeDur = double.IsFinite(dur) ? dur : 0;
                     App.Coordinator.Database.UpsertPlaybackProgress(new OpenListDrive.Core.Storage.MetadataDatabase.PlaybackProgressRow(
                         SiteId: siteId.Value,
                         RemotePath: _item.Path,
                         Kind: "video",
                         PositionSec: pos,
-                        DurationSec: double.IsFinite(dur) ? dur : 0,
+                        DurationSec: safeDur,
                         CfiOrPage: "",
                         BookmarksJson: "[]",
                         SubtitlePref: "",
                         AudioPref: "",
                         UpdatedAt: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                    _ = App.Coordinator.GlassEngine.PostVideoProgressAsync(siteId.Value.ToString(), _item.Path, pos, safeDur);
                 }
             }
             _player?.Pause();
@@ -503,5 +506,6 @@ public sealed partial class VideoPlayerWindow : Window
             _player = null;
         }
         catch { }
+        try { PlaybackClosed?.Invoke(); } catch { }
     }
 }

@@ -49,7 +49,10 @@ public sealed class ShellIpcBridge : IDisposable
     {
         StopServer();
         _cts = new CancellationTokenSource();
-        _ = Task.Run(() => ListenLoopAsync(_cts.Token));
+        var firstServer = new NamedPipeServerStream(
+            _pipeName, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        _ = Task.Run(() => ListenLoopAsync(firstServer, _cts.Token));
     }
 
     public void StopServer()
@@ -82,15 +85,17 @@ public sealed class ShellIpcBridge : IDisposable
         }
     }
 
-    private async Task ListenLoopAsync(CancellationToken ct)
+    private async Task ListenLoopAsync(NamedPipeServerStream? initialServer, CancellationToken ct)
     {
+        var pending = initialServer;
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                await using var server = new NamedPipeServerStream(
+                await using var server = pending ?? new NamedPipeServerStream(
                     _pipeName, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                pending = null;
                 await server.WaitForConnectionAsync(ct);
                 using var ms = new MemoryStream();
                 await server.CopyToAsync(ms, ct);
@@ -98,8 +103,17 @@ public sealed class ShellIpcBridge : IDisposable
                 if (msg is not null)
                     CommandReceived?.Invoke(msg);
             }
-            catch (OperationCanceledException) { break; }
-            catch { await Task.Delay(250, ct); }
+            catch (OperationCanceledException)
+            {
+                pending?.Dispose();
+                break;
+            }
+            catch
+            {
+                pending?.Dispose();
+                pending = null;
+                await Task.Delay(250, ct);
+            }
         }
     }
 

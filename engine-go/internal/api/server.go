@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/db"
@@ -16,16 +17,64 @@ import (
 	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/syncmeta"
 )
 
+type cinemaOpenListSession struct {
+	OpenListURL   string
+	OpenListToken string
+	UpdatedAt     time.Time
+}
+
 type Server struct {
-	Store      *db.Store
-	Lyrics     *lyrics.Aggregator
-	Scraper    *scraper.Scraper
-	SyncRunner *syncmeta.CloudRunner
-	Token      string
-	SyncCfg    syncmeta.SyncConfig
-	mux        *http.ServeMux
-	ln         net.Listener
-	httpSrv    *http.Server
+	Store          *db.Store
+	Lyrics         *lyrics.Aggregator
+	Scraper        *scraper.Scraper
+	SyncRunner     *syncmeta.CloudRunner
+	Token          string
+	SyncCfg        syncmeta.SyncConfig
+	mux            *http.ServeMux
+	ln             net.Listener
+	httpSrv        *http.Server
+	logMu          sync.Mutex
+	diagLogs       []string
+	cinemaMu       sync.RWMutex
+	cinemaSessions map[string]cinemaOpenListSession
+	app            *appRuntimeState
+	nas            *nasSessionManager
+}
+
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusCaptureWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (s *Server) logDiag(level, tag, msg string) {
+	line := time.Now().Format("2006-01-02 15:04:05.000") + " [" + level + "] [" + tag + "] " + msg
+	s.logMu.Lock()
+	s.diagLogs = append(s.diagLogs, line)
+	if len(s.diagLogs) > 1000 {
+		s.diagLogs = s.diagLogs[len(s.diagLogs)-1000:]
+	}
+	s.logMu.Unlock()
+}
+
+func (s *Server) recentDiagLogs(limit int) []string {
+	if limit <= 0 {
+		limit = 300
+	}
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	if len(s.diagLogs) <= limit {
+		out := make([]string, len(s.diagLogs))
+		copy(out, s.diagLogs)
+		return out
+	}
+	out := make([]string, limit)
+	copy(out, s.diagLogs[len(s.diagLogs)-limit:])
+	return out
 }
 
 func New(store *db.Store, token string) *Server {
@@ -35,13 +84,16 @@ func New(store *db.Store, token string) *Server {
 		token = hex.EncodeToString(b)
 	}
 	s := &Server{
-		Store:      store,
-		Lyrics:     lyrics.NewAggregator(),
-		Scraper:    scraper.New(scraper.Config{}),
-		SyncRunner: syncmeta.NewCloudRunner(),
-		Token:      token,
-		SyncCfg:    syncmeta.DefaultConfig("local-device"),
-		mux:        http.NewServeMux(),
+		Store:          store,
+		Lyrics:         lyrics.NewAggregator(),
+		Scraper:        scraper.New(scraper.Config{}),
+		SyncRunner:     syncmeta.NewCloudRunner(),
+		Token:          token,
+		SyncCfg:        syncmeta.DefaultConfig("local-device"),
+		mux:            http.NewServeMux(),
+		cinemaSessions: make(map[string]cinemaOpenListSession),
+		app:            newAppRuntimeState(),
+		nas:            newNasSessionManager(),
 	}
 	s.registerRoutes()
 	return s
@@ -70,20 +122,34 @@ func (s *Server) Close() error {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		if r.URL.Path == "/v1/health" {
-			next.ServeHTTP(w, r)
+		start := time.Now()
+		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		cw.Header().Set("Content-Type", "application/json; charset=utf-8")
+		defer func() {
+			if r.URL.Path == "/v1/diagnostics/logs" {
+				return
+			}
+			lvl := "INFO"
+			if cw.status >= 500 {
+				lvl = "ERROR"
+			} else if cw.status >= 400 {
+				lvl = "WARN"
+			}
+			s.logDiag(lvl, "HTTP", r.Method+" "+r.URL.Path+" status="+strconv.Itoa(cw.status)+" ms="+strconv.FormatInt(time.Since(start).Milliseconds(), 10))
+		}()
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/favicon.ico" || r.URL.Path == "/v1/app-ui" || r.URL.Path == "/v1/app/fs/thumb" || r.URL.Path == "/v1/app/fs/stream" || r.URL.Path == "/v1/app/nas/files/stream" || r.URL.Path == "/v1/app/nas/photos/thumb" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/books-ui" || r.URL.Path == "/v1/books/cover" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" || r.URL.Path == "/v1/music-ui" || r.URL.Path == "/v1/music/cover" {
+			next.ServeHTTP(cw, r)
 			return
 		}
 		if s.Token != "" {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if got != s.Token {
-				w.WriteHeader(http.StatusUnauthorized)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+			if got != s.Token && !s.authorizedApp(r.URL.Path, got) && !s.authorizedBooks(r.URL.Path, got) && !s.authorizedCinema(r.URL.Path, got) && !s.authorizedPhotos(r.URL.Path, got) && !s.authorizedMusic(r.URL.Path, got) {
+				cw.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(cw).Encode(map[string]string{"error": "unauthorized"})
 				return
 			}
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(cw, r)
 	})
 }
 
@@ -101,6 +167,20 @@ func parsePageParams(r *http.Request) (cursor string, limit int) {
 }
 
 func (s *Server) registerRoutes() {
+	s.registerAppHub()
+	s.registerAppNas()
+	s.registerBooks()
+	s.registerBooksHub()
+	s.registerPhotos()
+	s.registerPhotosHub()
+	s.registerMusicHub()
+	s.registerRenamer()
+	s.registerNeoPlayer()
+	s.registerCinemaHub()
+	s.registerConfigBundle()
+	s.mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	s.mux.HandleFunc("/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		ver, _ := s.Store.SchemaVersion()
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -109,6 +189,12 @@ func (s *Server) registerRoutes() {
 			"version":        "1.1.0",
 			"schema_version": ver,
 		})
+	})
+
+	s.mux.HandleFunc("/v1/diagnostics/logs", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		lines := s.recentDiagLogs(limit)
+		_ = json.NewEncoder(w).Encode(map[string]any{"count": len(lines), "lines": lines})
 	})
 
 	s.mux.HandleFunc("/v1/import/legacy", func(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +279,8 @@ func (s *Server) registerRoutes() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cands := scraper.New(req.Config).SearchCandidates(r.Context(), req.Kind, req.Query, req.Year)
+		effCfg := s.effectiveScraperConfig(r.Context(), req.Config.TmdbAPIKey, req.Config.TmdbAPIBase, req.Config.TmdbImageBase, req.Config.BangumiBase)
+		cands := scraper.New(effCfg).SearchCandidates(r.Context(), req.Kind, req.Query, req.Year)
 		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": cands})
 	})
 
@@ -214,13 +301,14 @@ func (s *Server) registerRoutes() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		effCfg := s.effectiveScraperConfig(r.Context(), req.Config.TmdbAPIKey, req.Config.TmdbAPIBase, req.Config.TmdbImageBase, req.Config.BangumiBase)
 		var enr *db.MediaEnrichment
 		if req.Candidate != nil {
 			enr = scraper.CandidateToEnrichment(req.SiteID, req.RemotePath, *req.Candidate, nil, nil, true)
 		} else if (req.TmdbID != nil && *req.TmdbID > 0) || (req.BangumiID != nil && *req.BangumiID > 0) {
-			enr = scraper.New(req.Config).FetchByExplicitID(r.Context(), req.SiteID, req.RemotePath, req.Kind, req.TmdbID, req.BangumiID)
+			enr = scraper.New(effCfg).FetchByExplicitID(r.Context(), req.SiteID, req.RemotePath, req.Kind, req.TmdbID, req.BangumiID)
 		} else if strings.TrimSpace(req.CustomTitle) != "" {
-			cands := scraper.New(req.Config).SearchCandidates(r.Context(), req.Kind, req.CustomTitle, req.Year)
+			cands := scraper.New(effCfg).SearchCandidates(r.Context(), req.Kind, req.CustomTitle, req.Year)
 			if len(cands) > 0 {
 				enr = scraper.CandidateToEnrichment(req.SiteID, req.RemotePath, cands[0], nil, nil, true)
 			} else {
@@ -263,7 +351,8 @@ func (s *Server) registerRoutes() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		enr := scraper.New(req.Config).ScrapeOne(r.Context(), req.SiteID, req.RemotePath, req.FileName, req.Kind, req.ExistingNfo)
+		effCfg := s.effectiveScraperConfig(r.Context(), req.Config.TmdbAPIKey, req.Config.TmdbAPIBase, req.Config.TmdbImageBase, req.Config.BangumiBase)
+		enr := scraper.New(effCfg).ScrapeOne(r.Context(), req.SiteID, req.RemotePath, req.FileName, req.Kind, req.ExistingNfo)
 		if err := s.Store.UpsertEnrichment(r.Context(), *enr); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -503,6 +592,12 @@ func (s *Server) registerRoutes() {
 		}
 		if req.Config.DeviceID == "" {
 			req.Config = s.SyncCfg
+		}
+		if strings.TrimSpace(req.OpenListBaseURL) == "" {
+			s.app.mu.RLock()
+			activeSite := s.app.host.ActiveSiteID
+			s.app.mu.RUnlock()
+			req.OpenListBaseURL, req.OpenListToken = s.resolveOpenListSession(activeSite, "", "")
 		}
 		sum, err := s.SyncRunner.RunOnce(r.Context(), s.Store, req)
 		if err != nil {

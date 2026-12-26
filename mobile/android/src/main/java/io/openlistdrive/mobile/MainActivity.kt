@@ -202,6 +202,27 @@ private fun AppRoot(
                 SiteStore.setActiveId(ctx, id)
             },
             onAddSite = { showAddSite = true },
+            onImportSites = { incoming ->
+                val merged = sites.toMutableList()
+                incoming.forEach { imp ->
+                    if (imp.isLocal || imp.baseURL.isBlank()) return@forEach
+                    val cleanUrl = imp.baseURL.trim().trimEnd('/')
+                    val idx = merged.indexOfFirst { !it.isLocal && it.baseURL.trim().trimEnd('/').equals(cleanUrl, ignoreCase = true) }
+                    if (idx >= 0) {
+                        val old = merged[idx]
+                        merged[idx] = old.copy(
+                            name = imp.name.ifBlank { old.name },
+                            username = imp.username.ifBlank { old.username },
+                            password = imp.password.ifEmpty { old.password },
+                            token = imp.token.ifEmpty { old.token }
+                        )
+                    } else {
+                        merged.add(imp.copy(id = "remote-${java.util.UUID.randomUUID().toString().take(8)}", isLocal = false, baseURL = cleanUrl))
+                    }
+                }
+                sites = merged
+                SiteStore.saveSites(ctx, merged)
+            },
             onRemoveSite = { id ->
                 if (id != SiteConfig.localDefault.id) {
                     val updated = sites.filterNot { it.id == id }
@@ -262,6 +283,7 @@ private fun AppRoot(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScaffold(
     drive: Drive,
@@ -272,6 +294,7 @@ private fun HomeScaffold(
     onClearShared: () -> Unit,
     onSelectSite: (String) -> Unit,
     onAddSite: () -> Unit,
+    onImportSites: (List<SiteConfig>) -> Unit,
     onRemoveSite: (String) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -339,113 +362,75 @@ private fun HomeScaffold(
         onDispose { audioController.stopAndClose() }
     }
 
-    BackHandler(enabled = tab == 0 && currentPath != "/") {
-        currentPath = currentPath.substringBeforeLast('/').ifEmpty { "/" }
-    }
+    var showNativeSettings by remember { mutableStateOf(false) }
 
-    val isWideScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
-    val navTabs = listOf(
-        Triple(0, "文件", Icons.Filled.Folder),
-        Triple(1, "时光", Icons.Filled.PhotoLibrary),
-        Triple(2, "媒体", Icons.Filled.Movie),
-        Triple(3, "音乐", Icons.Filled.MusicNote),
-        Triple(4, "图书", Icons.Filled.MenuBook),
-        Triple(5, "设备", Icons.Filled.Dns),
-        Triple(6, "设置", Icons.Filled.Settings)
-    )
-
-    Row(Modifier.fillMaxSize()) {
-        if (isWideScreen) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                navTabs.forEach { (idx, title, icon) ->
-                    NavigationRailItem(
-                        selected = tab == idx,
-                        onClick = { tab = idx },
-                        icon = { Icon(icon, title) },
-                        label = { Text(title, maxLines = 1) }
-                    )
-                }
+    if (showNativeSettings) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("本机设置与配置互导") },
+                    navigationIcon = {
+                        IconButton(onClick = { showNativeSettings = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回统一界面")
+                        }
+                    }
+                )
+            }
+        ) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                SettingsScreen(
+                    drive = drive,
+                    sites = sites,
+                    activeSiteId = activeSiteId,
+                    albumRoot = albumRoot,
+                    thumbBudgetMB = thumbBudgetMB,
+                    allowFullThumb = allowFullThumb,
+                    audioController = audioController,
+                    onSelectSite = onSelectSite,
+                    onAddSite = onAddSite,
+                    onImportSites = onImportSites,
+                    onRemoveSite = onRemoveSite,
+                    onUpdateAlbumRoot = { dir ->
+                        albumRoot = dir
+                        prefs.edit().putString("source", dir).apply()
+                    },
+                    onOpenAdmin = { showAdmin = true },
+                    onChangeBudget = { thumbBudgetMB = it; prefs.edit().putInt("thumbBudgetMB", it).apply() },
+                    onToggleFull = { allowFullThumb = it; prefs.edit().putBoolean("fill", it).apply() }
+                )
             }
         }
+        return
+    }
 
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            bottomBar = {
-                Column {
-                    AndroidLiquidGlassMiniPlayer(controller = audioController)
-                    if (!isWideScreen) {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            navTabs.forEach { (idx, title, icon) ->
-                                NavigationBarItem(
-                                    selected = tab == idx,
-                                    onClick = { tab = idx },
-                                    icon = { Icon(icon, title) },
-                                    label = { Text(title, maxLines = 1) }
-                                )
-                            }
-                        }
-                    }
-                }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidUnifiedShellScreen(
+                    drive = drive,
+                    sites = sites,
+                    activeSiteId = activeSiteId,
+                    audioController = audioController,
+                    onSelectSite = onSelectSite,
+                    onAddSite = onAddSite,
+                    onReconnectLocal = reconnectLocal,
+                    onOpenNativeSettings = { showNativeSettings = true }
+                )
             }
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                when (tab) {
-                    0 -> key(drive, currentPath) { FileBrowserScreen(
-                        drive = drive,
-                        path = currentPath,
-                        albumRoot = albumRoot,
-                        allowFull = allowFullThumb,
-                        budgetMB = thumbBudgetMB,
-                        onNavigate = { currentPath = it },
-                        onSetAlbum = { dir ->
-                            albumRoot = dir
-                            prefs.edit().putString("source", dir).apply()
-                        },
-                        onPlayVideo = { PlaybackActivity.video(ctx, drive, it) },
-                        onPlayAudio = { dir, list, entry -> audioController.playFromFolder(drive, dir, list, entry) },
-                        onOpenPhotos = { gallery, idx -> PlaybackActivity.gallery(ctx, drive, gallery, idx, allowFullThumb, thumbBudgetMB) }
-                    ) }
-                    1 -> galleryState.SaveableStateProvider("album") { PhotosScreen(
-                        drive = drive,
-                        albumRoot = albumRoot,
-                        allowFull = allowFullThumb,
-                        budgetMB = thumbBudgetMB,
-                        onGoFiles = { tab = 0 },
-                        onOpenViewer = { list, idx -> PlaybackActivity.gallery(ctx, drive, list, idx, allowFullThumb, thumbBudgetMB) }
-                    ) }
-                    2 -> AndroidCinemaScreen(drive = drive)
-                    3 -> AndroidMusicScreen(drive = drive, audioController = audioController)
-                    4 -> AndroidBooksScreen(drive = drive)
-                    5 -> NasDevicesScreen(sites = sites)
-                    6 -> SettingsScreen(
-                        drive = drive,
-                        sites = sites,
-                        activeSiteId = activeSiteId,
-                        albumRoot = albumRoot,
-                        thumbBudgetMB = thumbBudgetMB,
-                        allowFullThumb = allowFullThumb,
-                        onSelectSite = onSelectSite,
-                        onAddSite = onAddSite,
-                        onRemoveSite = onRemoveSite,
-                        onOpenAdmin = { showAdmin = true },
-                        onChangeBudget = { thumbBudgetMB = it; prefs.edit().putInt("thumbBudgetMB", it).apply() },
-                        onToggleFull = { allowFullThumb = it; prefs.edit().putBoolean("fill", it).apply() }
-                    )
-                }
+            AndroidLiquidGlassMiniPlayer(controller = audioController)
+        }
 
-                shareUploadStatus?.let { status ->
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        tonalElevation = 6.dp,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
-                    ) {
-                        Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(status, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
+        shareUploadStatus?.let { status ->
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+            ) {
+                Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(status, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -466,6 +451,7 @@ private fun FileBrowserScreen(
     onSetAlbum: (String) -> Unit,
     onPlayVideo: (Entry) -> Unit,
     onPlayAudio: (String, List<Entry>, Entry) -> Unit,
+    onOpenBook: (Entry) -> Unit,
     onOpenPhotos: (Gallery, Int) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -610,6 +596,16 @@ private fun FileBrowserScreen(
                         modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { isSelecting = !isSelecting; selectedPaths = emptySet() },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                if (isSelecting) Icons.Default.Close else Icons.Default.CheckCircleOutline,
+                                if (isSelecting) "退出多选" else "多选操作",
+                                tint = if (isSelecting) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                            )
+                        }
                         IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.AddCircleOutline, "上传文件")
                         }
@@ -738,6 +734,8 @@ private fun FileBrowserScreen(
                                     onPlayAudio(path, displayed, e)
                                 } else if (e.video) {
                                     onPlayVideo(e)
+                                } else if (e.suffix == "pdf" || io.openlistdrive.shared.BookCatalogRules.isBookFile(e.name)) {
+                                    onOpenBook(e)
                                 } else if (e.photo) {
                                     val photos = displayed.filter { !it.dir && it.photo }
                                     onOpenPhotos(Gallery(photos, motions = entries.filter { it.liveMotion }.associateBy { it.motionKey }), photos.indexOfFirst { it.path == e.path }.coerceAtLeast(0))
@@ -773,6 +771,7 @@ private fun FileBrowserScreen(
                                     else if (e.dir) onNavigate(e.path)
                                     else if (io.openlistdrive.shared.AudioQueueReducer.isAudioFileName(e.name)) onPlayAudio(path, displayed, e)
                                     else if (e.video) onPlayVideo(e)
+                                    else if (e.suffix == "pdf" || io.openlistdrive.shared.BookCatalogRules.isBookFile(e.name)) onOpenBook(e)
                                     else if (e.photo) {
                                         val photos = displayed.filter { !it.dir && it.photo }
                                         onOpenPhotos(Gallery(photos, motions = entries.filter { it.liveMotion }.associateBy { it.motionKey }), photos.indexOfFirst { it.path == e.path }.coerceAtLeast(0))
@@ -897,6 +896,13 @@ private fun FileBrowserScreen(
                             Icon(Icons.Default.PhotoLibrary, null); Spacer(Modifier.width(10.dp)); Text("设为时光相册目录", Modifier.weight(1f))
                         }
                     }
+                    TextButton(onClick = {
+                        actionMenuEntry = null
+                        isSelecting = true
+                        selectedPaths = selectedPaths + entry.path
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.CheckCircleOutline, null); Spacer(Modifier.width(10.dp)); Text("多选此项（进入多选模式）", Modifier.weight(1f))
+                    }
                     TextButton(onClick = { actionMenuEntry = null; pendingTransfer = "复制" to listOf(entry.name) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(10.dp)); Text("复制到其他云盘 / 目录", Modifier.weight(1f))
                     }
@@ -922,16 +928,28 @@ private fun FileBrowserScreen(
     }
 
     pendingTransfer?.let { (mode, names) ->
+        val blockedDirs = if (mode == "移动") {
+            displayed.filter { it.dir && it.name in names }.map { it.path }.toSet()
+        } else {
+            emptySet()
+        }
         FolderPickerDialog(
             drive = drive,
             title = "选择${mode}目标目录",
+            initialPath = path,
+            blockedSourceDirs = blockedDirs,
             onDismiss = { pendingTransfer = null },
             onSelect = { dstDir ->
                 pendingTransfer = null
+                if (mode == "移动" && dstDir == path) {
+                    statusToast = "目标目录与当前目录相同"
+                    return@FolderPickerDialog
+                }
                 scope.launch {
                     runCatching {
                         if (mode == "复制") drive.copy(path, dstDir, names) else drive.move(path, dstDir, names)
                     }.onSuccess {
+                        cache.memory.remove(setOf(path, dstDir))
                         statusToast = "已提交$mode ${names.size} 项至 $dstDir"
                         isSelecting = false; selectedPaths = emptySet()
                         if (mode == "移动") load(true)
@@ -1560,9 +1578,12 @@ private fun SettingsScreen(
     albumRoot: String,
     thumbBudgetMB: Int,
     allowFullThumb: Boolean,
+    audioController: AndroidAudioController,
     onSelectSite: (String) -> Unit,
     onAddSite: () -> Unit,
+    onImportSites: (List<SiteConfig>) -> Unit,
     onRemoveSite: (String) -> Unit,
+    onUpdateAlbumRoot: (String) -> Unit,
     onOpenAdmin: () -> Unit,
     onChangeBudget: (Int) -> Unit,
     onToggleFull: (Boolean) -> Unit
@@ -1575,6 +1596,140 @@ private fun SettingsScreen(
     var dlBytes by remember { mutableLongStateOf(drive.downloadsCacheBytes()) }
     val coreBytes = remember { drive.coreDataBytes() }
     var toast by remember { mutableStateOf<String?>(null) }
+
+    val importConfigLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            toast = "正在解析并导入跨端配置…"
+            val resultMsg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: error("无法读取配置文件")
+                    val root = org.json.JSONObject(raw)
+                    var siteCount = 0
+                    var scopeCount = 0
+
+                    // 1. Remote sites
+                    val incomingSites = mutableListOf<SiteConfig>()
+                    val sitesArr = root.optJSONArray("sites")
+                    if (sitesArr != null) {
+                        for (i in 0 until sitesArr.length()) {
+                            val o = sitesArr.optJSONObject(i) ?: continue
+                            val isLocal = o.optBoolean("is_local", false)
+                            val baseUrl = o.optString("base_url").trim().trimEnd('/')
+                            if (isLocal || baseUrl.isEmpty()) continue
+                            incomingSites.add(
+                                SiteConfig(
+                                    id = o.optString("id").ifBlank { "remote-${java.util.UUID.randomUUID().toString().take(8)}" },
+                                    name = o.optString("name").ifBlank { "远程 OpenList" },
+                                    isLocal = false,
+                                    baseURL = baseUrl,
+                                    username = o.optString("username", "admin"),
+                                    password = o.optString("password", ""),
+                                    token = o.optString("token", "")
+                                )
+                            )
+                            siteCount++
+                        }
+                    }
+
+                    // 2. Scopes (Cinema / Music / Books)
+                    val allScopeObjs = mutableListOf<org.json.JSONObject>()
+                    root.optJSONArray("scopes")?.let { arr ->
+                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { allScopeObjs.add(it) }
+                    }
+                    root.optJSONObject("engine_data")?.optJSONArray("scopes")?.let { arr ->
+                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { allScopeObjs.add(it) }
+                    }
+                    fun mergeScopesInto(prefName: String, allowedKinds: Set<String>): Int {
+                        val sp = ctx.getSharedPreferences(prefName, android.content.Context.MODE_PRIVATE)
+                        val key = "scopes_${drive.siteId}"
+                        val existingArr = runCatching { org.json.JSONArray(sp.getString(key, "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
+                        val seen = mutableSetOf<String>()
+                        val merged = org.json.JSONArray()
+                        for (i in 0 until existingArr.length()) {
+                            val o = existingArr.optJSONObject(i) ?: continue
+                            val p = o.optString("rootPath").trim()
+                            val k = o.optString("kind").trim()
+                            if (p.isNotEmpty() && k.isNotEmpty() && seen.add("$k|$p")) merged.put(o)
+                        }
+                        var added = 0
+                        allScopeObjs.forEach { o ->
+                            val k = o.optString("kind").trim()
+                            var p = o.optString("root_path").ifBlank { o.optString("rootPath") }.trim()
+                            if (p.isNotEmpty() && !p.startsWith("/")) p = "/$p"
+                            if (p.length > 1) p = p.trimEnd('/')
+                            if (k in allowedKinds && p.isNotEmpty() && seen.add("$k|$p")) {
+                                merged.put(org.json.JSONObject().put("rootPath", p).put("kind", k))
+                                added++
+                            }
+                        }
+                        if (added > 0) sp.edit().putString(key, merged.toString()).apply()
+                        return added
+                    }
+                    scopeCount += mergeScopesInto("android_cinema_v2", setOf("movie", "tv", "anime", "video_personal"))
+                    scopeCount += mergeScopesInto("android_music_v2", setOf("music"))
+                    scopeCount += mergeScopesInto("android_books_v1", setOf("books"))
+
+                    // 3. Scraper TMDB Key
+                    root.optJSONObject("scraper")?.let { sc ->
+                        val key = sc.optString("tmdb_api_key").trim()
+                        if (key.isNotEmpty()) {
+                            ctx.getSharedPreferences("android_cinema_v2", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("tmdbKey", key).apply()
+                        }
+                    }
+
+                    // 4. Photos album root
+                    var newAlbumRoot = ""
+                    root.optJSONObject("photos")?.let { ph ->
+                        newAlbumRoot = ph.optString("album_root").trim()
+                        if (newAlbumRoot.isEmpty()) {
+                            val srcs = ph.optJSONArray("sources")
+                            if (srcs != null && srcs.length() > 0) {
+                                newAlbumRoot = srcs.optJSONObject(0)?.optString("remote_path").orEmpty().trim()
+                            }
+                        }
+                    }
+
+                    // 5. Music LRCLIB toggle
+                    val lrclibOpt = root.optJSONObject("music")?.let { m ->
+                        if (m.has("lrclib_enabled")) m.optBoolean("lrclib_enabled", true) else null
+                    }
+
+                    // 6. Forward unified engine_data to local engine-go
+                    val engPort = AndroidGlassEngineClient.port
+                    val engToken = AndroidGlassEngineClient.token
+                    if (engPort > 0) {
+                        runCatching {
+                            val reqBody = org.json.JSONObject().put("target_site_id", drive.siteId)
+                            root.optJSONObject("engine_data")?.let { reqBody.put("engine_data", it) }
+                            root.optJSONArray("scopes")?.let { reqBody.put("scopes", it) }
+                            val conn = (java.net.URL("http://127.0.0.1:$engPort/v1/config/import").openConnection() as java.net.HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 4000
+                                readTimeout = 6000
+                                doOutput = true
+                                setRequestProperty("Content-Type", "application/json")
+                                if (engToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $engToken")
+                            }
+                            conn.outputStream.use { it.write(reqBody.toString().toByteArray(Charsets.UTF_8)) }
+                            conn.responseCode
+                            conn.disconnect()
+                        }
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        if (incomingSites.isNotEmpty()) onImportSites(incomingSites)
+                        if (newAlbumRoot.isNotEmpty()) onUpdateAlbumRoot(newAlbumRoot)
+                        if (lrclibOpt != null) audioController.lrclibEnabled = lrclibOpt
+                    }
+                    "导入完成：远程站点 $siteCount 个、中心目录 $scopeCount 个（已同步刮削、相册、歌词与统一引擎数据）"
+                }.getOrElse { "导入失败：${it.message}" }
+            }
+            toast = resultMsg
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -1658,17 +1813,190 @@ private fun SettingsScreen(
 
             ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("错误诊断与日志导出", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("跨端配置导出与导入（四端通用）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "导出一份标准 JSON 配置文件（包含远程站点与凭据、三大中心目录、TMDB 刮削密钥、时光相册目录、歌词开关及统一引擎收藏/跳过片头片尾/歌单/在线书源），任意一端导出后均可直接导入其余三端。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    toast = "正在生成四端通用配置文件…"
+                                    val exportedFile = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val root = org.json.JSONObject()
+                                                .put("schema_version", 1)
+                                                .put("format", "openlistdrive_glass_config")
+                                                .put("exported_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                                }.format(java.util.Date()))
+                                                .put("source_platform", "android")
+
+                                            val sitesArr = org.json.JSONArray()
+                                            sites.forEach { s ->
+                                                sitesArr.put(
+                                                    org.json.JSONObject()
+                                                        .put("id", s.id)
+                                                        .put("name", s.name)
+                                                        .put("kind", if (s.isLocal) "local_openlist" else "remote_openlist")
+                                                        .put("is_local", s.isLocal)
+                                                        .put("base_url", s.baseURL)
+                                                        .put("username", s.username)
+                                                        .put("password", s.password)
+                                                        .put("token", s.token)
+                                                        .put("root_path", "/")
+                                                )
+                                            }
+                                            root.put("sites", sitesArr)
+
+                                            val scopesArr = org.json.JSONArray()
+                                            listOf("android_cinema_v2", "android_music_v2", "android_books_v1").forEach { prefName ->
+                                                val sp = ctx.getSharedPreferences(prefName, android.content.Context.MODE_PRIVATE)
+                                                val arr = runCatching { org.json.JSONArray(sp.getString("scopes_${drive.siteId}", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
+                                                for (i in 0 until arr.length()) {
+                                                    val o = arr.optJSONObject(i) ?: continue
+                                                    val rp = o.optString("rootPath").trim()
+                                                    val k = o.optString("kind").trim()
+                                                    if (rp.isNotEmpty() && k.isNotEmpty()) {
+                                                        scopesArr.put(
+                                                            org.json.JSONObject()
+                                                                .put("site_id", drive.siteId)
+                                                                .put("root_path", rp)
+                                                                .put("kind", k)
+                                                                .put("writeback_nfo", k in setOf("movie", "tv", "anime"))
+                                                                .put("label", rp.substringAfterLast('/').ifEmpty { "/" })
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            root.put("scopes", scopesArr)
+
+                                            val tmdbKey = ctx.getSharedPreferences("android_cinema_v2", android.content.Context.MODE_PRIVATE)
+                                                .getString("tmdbKey", "").orEmpty()
+                                            root.put("scraper", org.json.JSONObject()
+                                                .put("tmdb_api_key", tmdbKey)
+                                                .put("tmdb_api_base", "https://api.themoviedb.org/3")
+                                                .put("bangumi_api_base", "https://api.bgm.tv")
+                                                .put("default_writeback", true))
+
+                                            val photoSrcs = org.json.JSONArray()
+                                            if (albumRoot.isNotBlank()) {
+                                                photoSrcs.put(org.json.JSONObject()
+                                                    .put("remote_path", albumRoot)
+                                                    .put("title", albumRoot.substringAfterLast('/').ifEmpty { "时光相册" }))
+                                            }
+                                            root.put("photos", org.json.JSONObject()
+                                                .put("album_root", albumRoot)
+                                                .put("sources", photoSrcs))
+
+                                            root.put("music", org.json.JSONObject()
+                                                .put("lrclib_enabled", audioController.lrclibEnabled))
+
+                                            val engPort = AndroidGlassEngineClient.port
+                                            val engToken = AndroidGlassEngineClient.token
+                                            if (engPort > 0) {
+                                                runCatching {
+                                                    val conn = (java.net.URL("http://127.0.0.1:$engPort/v1/config/export").openConnection() as java.net.HttpURLConnection).apply {
+                                                        requestMethod = "GET"
+                                                        connectTimeout = 4000
+                                                        readTimeout = 6000
+                                                        if (engToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $engToken")
+                                                    }
+                                                    if (conn.responseCode in 200..299) {
+                                                        val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                                        root.put("engine_data", org.json.JSONObject(txt))
+                                                    }
+                                                    conn.disconnect()
+                                                }
+                                            }
+
+                                            val outFile = java.io.File(ctx.cacheDir, "OpenListDrive-Glass-Config.json")
+                                            outFile.writeText(root.toString(2), Charsets.UTF_8)
+                                            outFile
+                                        }.getOrNull()
+                                    }
+                                    if (exportedFile != null) {
+                                        drive.shareFile(ctx, exportedFile)
+                                        toast = "已生成配置文件，可通过系统面板保存或分享至其他设备"
+                                    } else {
+                                        toast = "导出配置文件失败"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("导出配置 (.json)")
+                        }
+                        OutlinedButton(
+                            onClick = { importConfigLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Download, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("导入配置 (.json)")
+                        }
+                    }
+                }
+            }
+
+            ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("详细调试日志与诊断导出", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    var verboseLogs by remember { mutableStateOf(Diagnostics.verboseEnabled) }
+                    var showLiveLogs by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("详细调试日志（Verbose）", style = MaterialTheme.typography.bodyMedium)
+                            Text("记录目录扫描、缩略图来源、播放器与 Go 引擎请求（自动脱敏）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = verboseLogs, onCheckedChange = {
+                            verboseLogs = it
+                            Diagnostics.setVerbose(ctx, it)
+                        })
+                    }
                     if (Diagnostics.previousCrashSummary != null) {
                         Text("检测到上次异常退出记录，可立即导出分析报告。", color = Color(0xFFFF9800), style = MaterialTheme.typography.bodySmall)
                     }
-                    Button(onClick = {
-                        val file = Diagnostics.exportReportFile(ctx, "ActiveSite=${drive.siteName}\nAlbumRoot=$albumRoot\nThumbBudgetMB=$thumbBudgetMB")
-                        drive.shareFile(ctx, file)
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("一键导出诊断日志包（已脱敏）")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showLiveLogs = true }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Article, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("查看实时日志")
+                        }
+                        Button(onClick = {
+                            val file = Diagnostics.exportReportFile(ctx, "ActiveSite=${drive.siteName}\nAlbumRoot=$albumRoot\nThumbBudgetMB=$thumbBudgetMB")
+                            drive.shareFile(ctx, file)
+                        }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("导出诊断包")
+                        }
+                    }
+                    if (showLiveLogs) {
+                        val lines = remember(showLiveLogs) { Diagnostics.recentLines(250) }
+                        AlertDialog(
+                            onDismissRequest = { showLiveLogs = false },
+                            title = { Text("实时运行与调试日志（最近 ${lines.size} 条）") },
+                            text = {
+                                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    items(lines) { ln ->
+                                        Text(ln, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showLiveLogs = false
+                                    val file = Diagnostics.exportReportFile(ctx, "ActiveSite=${drive.siteName}\nAlbumRoot=$albumRoot\nThumbBudgetMB=$thumbBudgetMB")
+                                    drive.shareFile(ctx, file)
+                                }) { Text("导出完整包") }
+                            },
+                            dismissButton = { TextButton(onClick = { showLiveLogs = false }) { Text("关闭") } }
+                        )
                     }
                 }
             }
@@ -1713,18 +2041,28 @@ private fun ThumbImage(
 }
 
 @Composable
-private fun FolderPickerDialog(
+internal fun FolderPickerDialog(
     drive: Drive,
     title: String,
+    initialPath: String = "/",
+    blockedSourceDirs: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
-    var current by remember { mutableStateOf("/") }
+    val scope = rememberCoroutineScope()
+    var current by remember { mutableStateOf(initialPath.ifBlank { "/" }) }
     var dirs by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var showNewFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var errText by remember { mutableStateOf<String?>(null) }
+
+    fun isBlocked(candidate: String): Boolean =
+        blockedSourceDirs.any { b -> candidate == b || candidate.startsWith("$b/") }
 
     LaunchedEffect(current) {
         loading = true
+        errText = null
         dirs = runCatching {
             val batch = drive.directories.memory[current]?.takeIf { it.fresh() }?.batch ?: drive.list(current, 1, false)
             batch.entries.filter { it.dir }
@@ -1736,31 +2074,85 @@ private fun FolderPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 Text("当前：$current", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                if (current != "/") {
-                    TextButton(onClick = { current = current.substringBeforeLast('/').ifEmpty { "/" } }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (current != "/") {
+                        TextButton(onClick = { current = current.substringBeforeLast('/').ifEmpty { "/" } }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("上一级")
+                        }
+                    }
+                    TextButton(onClick = { showNewFolder = !showNewFolder }) {
+                        Icon(Icons.Default.AddCircleOutline, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("返回上一级")
+                        Text("新建文件夹")
                     }
                 }
+                if (showNewFolder) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newFolderName,
+                            onValueChange = { newFolderName = it },
+                            placeholder = { Text("文件夹名称") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = newFolderName.isNotBlank(),
+                            onClick = {
+                                val trimmed = newFolderName.trim()
+                                val target = if (current == "/") "/$trimmed" else "$current/$trimmed"
+                                scope.launch {
+                                    runCatching { drive.makeDirectory(target) }
+                                        .onSuccess {
+                                            drive.directories.memory.remove(setOf(current))
+                                            newFolderName = ""
+                                            showNewFolder = false
+                                            current = target
+                                        }
+                                        .onFailure { err -> errText = "新建失败：${err.message}" }
+                                }
+                            }
+                        ) { Text("创建") }
+                    }
+                }
+                errText?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     items(dirs, key = { it.path }) { d ->
+                        val blocked = isBlocked(d.path)
                         Row(
-                            Modifier.fillMaxWidth().clickable { current = d.path }.padding(vertical = 10.dp, horizontal = 4.dp),
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = !blocked) { current = d.path }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Default.Folder,
+                                null,
+                                tint = if (blocked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
+                            )
                             Spacer(Modifier.width(10.dp))
-                            Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (blocked) "${d.name}（不可移入）" else d.name,
+                                color = if (blocked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         },
-        confirmButton = { Button(onClick = { onSelect(current) }) { Text("选定此处") } },
+        confirmButton = {
+            Button(enabled = !isBlocked(current), onClick = { onSelect(current) }) { Text("选定此处") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
 }

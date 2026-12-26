@@ -104,6 +104,26 @@ with tempfile.TemporaryDirectory() as tmp:
         exe = app/'Contents/MacOS/mpv'
     else:
         exe = next(player.rglob('mpv.exe'))
+        # Some "full" archives also include the client DLL. Prefer the same pinned build.
+        dll = next(player.rglob('libmpv-2.dll'), None)
+        if not dll:
+            lib_url, lib_sha = {
+                'arm64': ('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-aarch64-20261210-git-afd386480c.7z',
+                          '2d6c2be4386b90a7f93340df0382272b16769849e1002a055a85dbc7a31786d9'),
+                'x64': ('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z',
+                          '9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5'),
+            }[arch]
+            download(lib_url, tmp/'mpv-dev.7z', lib_sha)
+            libdir = tmp/'mpv-dev'
+            run('7z.exe','x','-y',tmp/'mpv-dev.7z','-o'+str(libdir))
+            dll = next(libdir.rglob('libmpv-2.dll'))
+            for notice in libdir.rglob('*'):
+                if notice.is_file() and notice.name.lower().startswith(('copying','license')):
+                    shutil.copy2(notice, dest/('libmpv-'+notice.name))
+        target = dest.parent/'libmpv-2.dll'
+        shutil.copy2(dll, target)
+        run(sys.executable,root/'scripts/check-libmpv.py',target,arch,timeout=50)
+        shutil.copy2(root/'engine-go/internal/api/workbench/LICENSE.react.txt',dest.parent/'LICENSE.react.txt')
     (dest/'player-path.txt').write_text(exe.relative_to(dest).as_posix(),encoding='utf-8')
     if can_exec:
         run(exe,'--no-config','--version',timeout=30)

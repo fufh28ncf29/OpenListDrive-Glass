@@ -173,3 +173,15 @@ under GPL-3.0, with attribution to its upstream motion reference preserved.
 The private build includes this GPL component. The repository's MIT notice does not
 relicense that code. Review combined distribution terms and provide corresponding
 source before distributing any combined build outside private use.
+
+### Windows embedded playback and shared file browser
+
+The offline front end includes React and ReactDOM 18.3.1 (MIT, Facebook, Inc.
+and its affiliates). See engine-go/internal/api/workbench/LICENSE.react.txt.
+The Windows video window links to the mpv client library (libmpv-2.dll).
+The packaging script uses the verified mpv v0.42.0 archive above where available,
+or the pinned mpv-dev build afd386480c (20261210) from
+https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210 .
+Build recipes and sources: https://github.com/shinchiro/mpv-winbuild-cmake
+and https://github.com/mpv-player/mpv/tree/afd386480c . See the bundled
+GPLv3 and accompanying player distribution notices.

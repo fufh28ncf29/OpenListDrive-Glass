@@ -281,22 +281,24 @@ func ExtractDirHints(dirPath string) (seriesHint string, seasonHint int, hasSeas
 			}
 			continue
 		}
-		// Glued `<SeriesName>S06.Downton.Abbey...` / `好想做一次S01`
-		if m := gluedSeasonDirRx.FindStringSubmatch(seg); len(m) == 4 {
-			sNum := 0
-			if m[2] != "" {
-				sNum, _ = strconv.Atoi(m[2])
-			} else if m[3] != "" {
-				sNum = parseChineseNumber(m[3])
+		// Glued `<SeriesName>S06.Downton.Abbey...` / `好想做一次S01` (never match multi-season packs like `S01~S09`!)
+		if !seasonRangeRx.MatchString(seg) {
+			if m := gluedSeasonDirRx.FindStringSubmatch(seg); len(m) == 4 {
+				sNum := 0
+				if m[2] != "" {
+					sNum, _ = strconv.Atoi(m[2])
+				} else if m[3] != "" {
+					sNum = parseChineseNumber(m[3])
+				}
+				if sNum > 0 && !hasSeasonHint {
+					hasSeasonHint = true
+					seasonHint = sNum
+				}
+				if candTitle := CleanTitleFragment(m[1]); candTitle != "" && seriesHint == "" {
+					seriesHint = candTitle
+				}
+				continue
 			}
-			if sNum > 0 && !hasSeasonHint {
-				hasSeasonHint = true
-				seasonHint = sNum
-			}
-			if candTitle := CleanTitleFragment(m[1]); candTitle != "" && seriesHint == "" {
-				seriesHint = candTitle
-			}
-			continue
 		}
 		// Quality/subtitle/codec-only folder (`4K 内封简英字幕 杜比环绕声-无损（BluRay.x265...）`)
 		if isQualityOnlyDir(seg) {
@@ -1217,19 +1219,22 @@ func PlanDirectoryRenames(
 		}
 
 		// Case B: Season folder inside a TV/Anime show (`S01`, `第一季（2013）全11集...`, `唐顿庄园S06.Downton.Abbey...`)
+		// Multi-season pack folders like `美剧.老爸老妈烂漫史 .S01~S09` are show root folders, NOT single-season folders!
 		isSeasonFolder := false
 		seasonNum := 0
 		if s, ok := ParseSeasonToken(base); ok {
 			isSeasonFolder = true
 			seasonNum = s
-		} else if m := gluedSeasonDirRx.FindStringSubmatch(base); len(m) == 4 {
-			if m[2] != "" {
-				seasonNum, _ = strconv.Atoi(m[2])
-			} else if m[3] != "" {
-				seasonNum = parseChineseNumber(m[3])
-			}
-			if seasonNum > 0 {
-				isSeasonFolder = true
+		} else if !seasonRangeRx.MatchString(base) {
+			if m := gluedSeasonDirRx.FindStringSubmatch(base); len(m) == 4 {
+				if m[2] != "" {
+					seasonNum, _ = strconv.Atoi(m[2])
+				} else if m[3] != "" {
+					seasonNum = parseChineseNumber(m[3])
+				}
+				if seasonNum > 0 {
+					isSeasonFolder = true
+				}
 			}
 		}
 

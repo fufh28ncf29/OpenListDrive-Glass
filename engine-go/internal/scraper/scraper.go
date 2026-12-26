@@ -24,15 +24,19 @@ import (
 // 2. Manual Fix-Match operates on ONE single remote_path only (never touches sibling files) and marks `manual_locked = true`.
 
 type Config struct {
-	TmdbAPIKey    string `json:"tmdb_api_key"`
-	TmdbAPIBase   string `json:"tmdb_api_base"`
-	TmdbImageBase string `json:"tmdb_image_base"`
-	BangumiBase   string `json:"bangumi_base"`
+	TmdbAPIKey       string `json:"tmdb_api_key"`
+	TmdbAPIBase      string `json:"tmdb_api_base"`
+	TmdbImageBase    string `json:"tmdb_image_base"`
+	BangumiBase      string `json:"bangumi_base"`
+	DoubanBase       string `json:"douban_base,omitempty"`
+	DoubanMobileBase string `json:"douban_mobile_base,omitempty"`
+	ImdbBase         string `json:"imdb_base,omitempty"`
 }
 
 type MatchCandidate struct {
-	Source        string   `json:"source"` // tmdb | bangumi
+	Source        string   `json:"source"` // tmdb | douban | bangumi | imdb
 	ExternalID    int      `json:"external_id"`
+	ImdbID        string   `json:"imdb_id,omitempty"`
 	Kind          string   `json:"kind"` // movie | tv | anime
 	Title         string   `json:"title"`
 	OriginalTitle string   `json:"original_title"`
@@ -41,6 +45,7 @@ type MatchCandidate struct {
 	Overview      string   `json:"overview"`
 	PosterURL     string   `json:"poster_url"`
 	BackdropURL   string   `json:"backdrop_url"`
+	Score         float64  `json:"score,omitempty"`
 }
 
 type ParsedTitle struct {
@@ -214,9 +219,10 @@ func (s *Scraper) ScrapeOne(ctx context.Context, siteID, remotePath, fileName, k
 		}
 	}
 
-	cands := s.SearchCandidates(ctx, kind, parsed.CleanTitle, parsed.Year)
-	if len(cands) > 0 {
-		return CandidateToEnrichment(siteID, remotePath, cands[0], parsed.Season, parsed.Episode, false)
+	// 3. Extract explicit IDs from path/filename first (e.g. `超人(2025)/tmdb-1061474/movie.mkv`), then fuzzy-scored SmartMatch!
+	ids := ExtractExplicitIDs(remotePath + "/" + fileName)
+	if best, _ := s.SmartMatch(ctx, kind, parsed.CleanTitle, "", parsed.Year, ids); best != nil {
+		return CandidateToEnrichment(siteID, remotePath, *best, parsed.Season, parsed.Episode, false)
 	}
 	return &db.MediaEnrichment{
 		SiteID: siteID, RemotePath: remotePath, Kind: kind,
@@ -225,20 +231,240 @@ func (s *Scraper) ScrapeOne(ctx context.Context, siteID, remotePath, fileName, k
 	}
 }
 
-func (s *Scraper) SearchCandidates(ctx context.Context, kind, query string, year *int) []MatchCandidate {
+// SmartMatch resolves the best authoritative candidate using MoviePilot + Filmly/网易爆米花 multi-stage logic:
+//  1. Explicit IDs (`tmdb-1061474`, `tt5950044`, `douban-12345`, `bgm-12345`) beat ALL text searches (100% accuracy).
+//  2. Censored/obfuscated query expansion (`x球大战` -> `球大战`, `R 瑞克和莫D` -> `瑞克和莫`) + bilingual AltTitle.
+//  3. Multi-source candidate pool: TMDB (when key set) + Douban (free, no key!) + IMDb Suggest (free!) + Bangumi (free!).
+//  4. Wildcard-aware fuzzy scoring + year verification + strict confidence threshold (MinAutoMatchScore = 0.55)
+//     so bogus results like "Netflix Tudum 2025" or "唐宫夜宴" are NEVER accepted!
+//  5. Automatic Douban/IMDb -> TMDB bridging when TMDB API key is configured.
+func (s *Scraper) SmartMatch(ctx context.Context, kind, query, altQuery string, year *int, ids ExplicitIDs) (*MatchCandidate, float64) {
+	// Stage 1: Explicit IDs ALWAYS win immediately (ZERO guesswork!)
+	if ids.TmdbID > 0 && strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" {
+		if c := s.fetchTMDBByID(ctx, kind, ids.TmdbID); c != nil {
+			c.Score = 1.20
+			return c, 1.20
+		}
+		// If kind bucket mismatched (e.g. movie in tv scope), try opposite TMDB media bucket
+		altKind := "movie"
+		if kind == "movie" {
+			altKind = "tv"
+		}
+		if c := s.fetchTMDBByID(ctx, altKind, ids.TmdbID); c != nil {
+			c.Score = 1.15
+			return c, 1.15
+		}
+	}
+	if ids.BangumiID > 0 {
+		if c := s.fetchBangumiByID(ctx, ids.BangumiID); c != nil {
+			c.Score = 1.20
+			return c, 1.20
+		}
+	}
+	if ids.ImdbID != "" {
+		if strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" {
+			if c := s.FindTMDBByIMDbID(ctx, kind, ids.ImdbID); c != nil {
+				c.Score = 1.18
+				return c, 1.18
+			}
+		}
+		if imdbCands := s.searchIMDbSuggest(ctx, kind, ids.ImdbID); len(imdbCands) > 0 {
+			c := imdbCands[0]
+			c.Score = 1.10
+			return &c, 1.10
+		}
+	}
+	if ids.DoubanID > 0 {
+		if d, err := s.FetchRichDoubanDetails(ctx, kind, ids.DoubanID); err == nil && d != nil {
+			if strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" {
+				if bridged := s.bridgeDoubanToTMDB(ctx, kind, d); bridged != nil {
+					bridged.Score = 1.15
+					return bridged, 1.15
+				}
+			}
+			return &MatchCandidate{
+				Source: "douban", ExternalID: ids.DoubanID, ImdbID: d.ImdbID, Kind: d.Kind,
+				Title: d.Title, OriginalTitle: d.OriginalTitle, Year: d.Year, Rating: d.Rating,
+				Overview: d.Overview, PosterURL: d.PosterURL, BackdropURL: d.BackdropURL, Score: 1.12,
+			}, 1.12
+		}
+	}
+
+	// Stage 2: Multi-query + multi-source candidate gathering (including censored-name expansion!)
+	cands := s.collectMultiSourceCandidates(ctx, kind, query, altQuery, year)
+	if len(cands) == 0 {
+		return nil, 0
+	}
+
+	best, bestScore := PickBestCandidate(query, altQuery, kind, year, cands)
+	if best == nil {
+		return nil, bestScore
+	}
+
+	// Stage 3: If best match came from Douban or IMDb (e.g. censored `x球大战` -> Douban `星球大战`)
+	// AND TMDB key IS configured, automatically bridge to TMDB so we get ClearLogo, Backdrop & episode stills!
+	if strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" && best.Source != "tmdb" && kind != "anime" {
+		if best.Source == "imdb" && best.ImdbID != "" {
+			if bridged := s.FindTMDBByIMDbID(ctx, kind, best.ImdbID); bridged != nil {
+				bridged.Score = bestScore
+				return bridged, bestScore
+			}
+		}
+		if best.Source == "douban" && best.ExternalID > 0 {
+			// Quick TMDB lookup using Douban's clean unmasked Chinese/original title + year!
+			tmCands := s.searchTMDB(ctx, kind, best.Title, best.Year)
+			if len(tmCands) == 0 && best.OriginalTitle != "" {
+				tmCands = s.searchTMDB(ctx, kind, best.OriginalTitle, best.Year)
+			}
+			if bridged, bScore := PickBestCandidate(best.Title, best.OriginalTitle, kind, best.Year, tmCands); bridged != nil && bScore >= 0.72 {
+				bridged.Score = bScore
+				return bridged, bScore
+			}
+			// Fallback: fetch Douban detail to grab IMDb ID and bridge via TMDB /find/
+			if d, err := s.FetchRichDoubanDetails(ctx, kind, best.ExternalID); err == nil && d != nil {
+				if bridged := s.bridgeDoubanToTMDB(ctx, kind, d); bridged != nil {
+					bridged.Score = bestScore
+					return bridged, bestScore
+				}
+			}
+		}
+	}
+
+	return best, bestScore
+}
+
+func (s *Scraper) bridgeDoubanToTMDB(ctx context.Context, kind string, d *RichSeriesDetails) *MatchCandidate {
+	if d == nil || strings.TrimSpace(s.Cfg.TmdbAPIKey) == "" {
+		return nil
+	}
+	if d.ImdbID != "" {
+		if c := s.FindTMDBByIMDbID(ctx, kind, d.ImdbID); c != nil {
+			return c
+		}
+	}
+	tmCands := s.searchTMDB(ctx, kind, d.Title, d.Year)
+	if len(tmCands) == 0 && d.OriginalTitle != "" {
+		tmCands = s.searchTMDB(ctx, kind, d.OriginalTitle, d.Year)
+	}
+	if bridged, score := PickBestCandidate(d.Title, d.OriginalTitle, kind, d.Year, tmCands); bridged != nil && score >= 0.72 {
+		return bridged
+	}
+	return nil
+}
+
+func (s *Scraper) collectMultiSourceCandidates(ctx context.Context, kind, query, altQuery string, year *int) []MatchCandidate {
+	queries := ExpandCensoredQueries(query)
+	if strings.TrimSpace(altQuery) != "" {
+		for _, aq := range ExpandCensoredQueries(altQuery) {
+			dup := false
+			for _, ex := range queries {
+				if strings.EqualFold(ex, aq) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				queries = append(queries, aq)
+			}
+		}
+	}
+	if len(queries) > 3 {
+		queries = queries[:3]
+	}
+
+	seen := map[string]bool{}
 	var out []MatchCandidate
-	if kind == "anime" {
-		out = append(out, s.searchBangumi(ctx, query)...)
-		if s.Cfg.TmdbAPIKey != "" {
-			out = append(out, s.searchTMDB(ctx, "tv", query, year)...)
+	addAll := func(list []MatchCandidate) {
+		for _, c := range list {
+			k := fmt.Sprintf("%s|%s|%d|%s", c.Source, c.Kind, c.ExternalID, c.ImdbID)
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, c)
+			}
 		}
-	} else {
-		if s.Cfg.TmdbAPIKey != "" {
-			out = append(out, s.searchTMDB(ctx, kind, query, year)...)
+	}
+
+	hasTMDB := strings.TrimSpace(s.Cfg.TmdbAPIKey) != ""
+	for qi, q := range queries {
+		if ctx.Err() != nil {
+			break
 		}
-		if kind == "tv" || len(out) == 0 {
-			out = append(out, s.searchBangumi(ctx, query)...)
+		if kind == "anime" {
+			addAll(s.searchBangumi(ctx, q))
+			if hasTMDB {
+				addAll(s.searchTMDB(ctx, "tv", q, year))
+				if year != nil && len(out) == 0 {
+					addAll(s.searchTMDB(ctx, "tv", q, nil))
+				}
+			}
+			if qi == 0 || len(out) == 0 {
+				addAll(s.searchDouban(ctx, "anime", q))
+			}
+		} else {
+			if hasTMDB {
+				tm := s.searchTMDB(ctx, kind, q, year)
+				if len(tm) == 0 && year != nil {
+					// Retry TMDB without year filter (regional release dates sometimes differ by 1 year)
+					tm = s.searchTMDB(ctx, kind, q, nil)
+				}
+				addAll(tm)
+			}
+			// Always query free Douban when TMDB key is missing OR when current TMDB pool lacks a strong match (>= 0.85)
+			needDouban := !hasTMDB || qi == 0
+			if hasTMDB && len(out) > 0 {
+				if _, topScore := PickBestCandidate(query, altQuery, kind, year, out); topScore >= 0.88 {
+					needDouban = false
+				}
+			}
+			if needDouban {
+				addAll(s.searchDouban(ctx, kind, q))
+			}
+			// Free IMDb Suggest API for English/ASCII queries when we still lack a strong match
+			if !hasHan(q) {
+				if _, topScore := PickBestCandidate(query, altQuery, kind, year, out); topScore < 0.85 {
+					addAll(s.searchIMDbSuggest(ctx, kind, q))
+				}
+			}
+			// Free Bangumi fallback for TV when still unmatched
+			if kind == "tv" && len(out) == 0 {
+				addAll(s.searchBangumi(ctx, q))
+			}
 		}
+		// Early exit once we already have a near-exact high-confidence hit
+		if _, topScore := PickBestCandidate(query, altQuery, kind, year, out); topScore >= 0.92 {
+			break
+		}
+	}
+	return out
+}
+
+// SearchCandidates returns fuzzy-ranked candidates across TMDB, Douban (free), Bangumi (free), and IMDb (free).
+func (s *Scraper) SearchCandidates(ctx context.Context, kind, query string, year *int) []MatchCandidate {
+	ids := ExtractExplicitIDs(query)
+	var out []MatchCandidate
+	if ids.TmdbID > 0 && strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" {
+		if c := s.fetchTMDBByID(ctx, kind, ids.TmdbID); c != nil {
+			c.Score = 1.2
+			out = append(out, *c)
+		}
+	}
+	if ids.BangumiID > 0 {
+		if c := s.fetchBangumiByID(ctx, ids.BangumiID); c != nil {
+			c.Score = 1.2
+			out = append(out, *c)
+		}
+	}
+	if ids.ImdbID != "" && strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" {
+		if c := s.FindTMDBByIMDbID(ctx, kind, ids.ImdbID); c != nil {
+			c.Score = 1.18
+			out = append(out, *c)
+		}
+	}
+	raw := s.collectMultiSourceCandidates(ctx, kind, query, "", year)
+	ranked := RankCandidates(query, "", kind, year, raw)
+	out = append(out, ranked...)
+	if len(out) > 16 {
+		out = out[:16]
 	}
 	return out
 }
@@ -632,8 +858,14 @@ func BuildRichSeriesNFO(d *RichSeriesDetails) string {
 	if d.TmdbID != nil && *d.TmdbID > 0 {
 		uids = append(uids, nfoUniqueID{Type: "tmdb", Default: true, Value: strconv.Itoa(*d.TmdbID)})
 	}
+	if d.DoubanID != nil && *d.DoubanID > 0 {
+		uids = append(uids, nfoUniqueID{Type: "douban", Default: len(uids) == 0, Value: strconv.Itoa(*d.DoubanID)})
+	}
 	if d.BangumiID != nil && *d.BangumiID > 0 {
 		uids = append(uids, nfoUniqueID{Type: "bangumi", Default: len(uids) == 0, Value: strconv.Itoa(*d.BangumiID)})
+	}
+	if strings.TrimSpace(d.ImdbID) != "" {
+		uids = append(uids, nfoUniqueID{Type: "imdb", Default: len(uids) == 0, Value: strings.TrimSpace(d.ImdbID)})
 	}
 	var genres []string
 	for _, g := range strings.Split(d.Genres, "·") {
@@ -754,15 +986,30 @@ func ParseRichSeriesNFO(xmlStr, defaultKind string) *RichSeriesDetails {
 	}
 	tmdbVal := doc.TmdbID
 	bgmVal := doc.BangumiID
+	doubanVal := 0
+	imdbVal := ""
 	for _, u := range doc.UniqueIDs {
 		t := strings.ToLower(strings.TrimSpace(u.Type))
-		if t == "tmdb" && tmdbVal == 0 {
-			tmdbVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
-		} else if t == "bangumi" && bgmVal == 0 {
-			bgmVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+		switch t {
+		case "tmdb":
+			if tmdbVal == 0 {
+				tmdbVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+			}
+		case "bangumi":
+			if bgmVal == 0 {
+				bgmVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+			}
+		case "douban":
+			if doubanVal == 0 {
+				doubanVal, _ = strconv.Atoi(strings.TrimSpace(u.Value))
+			}
+		case "imdb":
+			if imdbVal == "" {
+				imdbVal = strings.ToLower(strings.TrimSpace(u.Value))
+			}
 		}
 	}
-	var yr, tmdbPtr, bgmPtr *int
+	var yr, tmdbPtr, bgmPtr, doubanPtr *int
 	var rat *float64
 	if doc.Year > 1880 {
 		v := doc.Year
@@ -779,6 +1026,10 @@ func ParseRichSeriesNFO(xmlStr, defaultKind string) *RichSeriesDetails {
 	if bgmVal > 0 {
 		v := bgmVal
 		bgmPtr = &v
+	}
+	if doubanVal > 0 {
+		v := doubanVal
+		doubanPtr = &v
 	}
 	posterURL, logoURL, backdropURL := "", "", ""
 	for _, th := range doc.Thumbs {
@@ -831,6 +1082,8 @@ func ParseRichSeriesNFO(xmlStr, defaultKind string) *RichSeriesDetails {
 		RuntimeMin:    doc.Runtime,
 		TmdbID:        tmdbPtr,
 		BangumiID:     bgmPtr,
+		DoubanID:      doubanPtr,
+		ImdbID:        imdbVal,
 		PosterURL:     posterURL,
 		BackdropURL:   backdropURL,
 		LogoURL:       logoURL,

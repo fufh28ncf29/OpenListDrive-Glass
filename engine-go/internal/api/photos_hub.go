@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -165,6 +166,9 @@ type PhotoFeedItem struct {
 	IsVideo         bool    `json:"is_video"`
 	IsLivePhoto     bool    `json:"is_live"`
 	PairedVideoPath string  `json:"paired_video_path,omitempty"`
+	PairedVideoName string  `json:"paired_video_name,omitempty"`
+	PairedVideoSign string  `json:"paired_video_sign,omitempty"`
+	PairedVideoSize int64   `json:"paired_video_size,omitempty"`
 	IsFavorite      bool    `json:"is_favorite"`
 	Sign            string  `json:"sign,omitempty"`
 	Aspect          float64 `json:"aspect"`
@@ -538,27 +542,38 @@ func (s *Server) registerPhotosHub() {
 			}
 		}
 
-		// Detect Apple Live Photos (same folder & stem .mov <= 64 MiB paired with still image)
+		// Detect Apple Live Photos strictly within the SAME directory (always derived from RemotePath,
+		// NEVER trusting potentially stale DirPath!) with matching stem, .mov <= 20 MiB, and timestamp within 24h
+		// so standalone videos with reused IMG_xxxx stems NEVER mis-pair with unrelated photos!
 		movByStem := map[string]db.IndexedFile{}
 		for _, f := range rawFiles {
-			if fileExtLower(f.Name) == "mov" && f.Size > 0 && f.Size <= 64*1024*1024 {
+			if fileExtLower(f.Name) == "mov" && f.Size > 0 && f.Size <= 20*1024*1024 {
+				normPath := db.NormalizePath(f.RemotePath)
+				exactDir := db.NormalizePath(path.Dir(normPath))
 				stem := strings.TrimSuffix(f.Name, path.Ext(f.Name))
-				key := strings.ToLower(db.NormalizePath(f.DirPath) + "|" + stem)
+				key := strings.ToLower(exactDir + "|" + stem)
 				movByStem[key] = f
 			}
 		}
 		pairedMovPaths := map[string]bool{}
-		pairedVideoByImg := map[string]string{}
+		pairedVideoByImg := map[string]db.IndexedFile{}
 		for _, f := range rawFiles {
 			ext := fileExtLower(f.Name)
 			if !photosImageExtSet[ext] {
 				continue
 			}
+			normPath := db.NormalizePath(f.RemotePath)
+			exactDir := db.NormalizePath(path.Dir(normPath))
 			stem := strings.TrimSuffix(f.Name, path.Ext(f.Name))
-			key := strings.ToLower(db.NormalizePath(f.DirPath) + "|" + stem)
+			key := strings.ToLower(exactDir + "|" + stem)
 			if mov, ok := movByStem[key]; ok {
-				pairedMovPaths[db.NormalizePath(mov.RemotePath)] = true
-				pairedVideoByImg[db.NormalizePath(f.RemotePath)] = db.NormalizePath(mov.RemotePath)
+				// Guard against pairing a photo and video taken days/years apart that share an IMG_xxxx counter
+				if f.Modified > 0 && mov.Modified > 0 && math.Abs(f.Modified-mov.Modified) > 86400 {
+					continue
+				}
+				movNorm := db.NormalizePath(mov.RemotePath)
+				pairedMovPaths[movNorm] = true
+				pairedVideoByImg[normPath] = mov
 			}
 		}
 
@@ -573,11 +588,20 @@ func (s *Server) registerPhotosHub() {
 			}
 			ext := fileExtLower(f.Name)
 			isVid := photosVideoExtSet[ext]
-			pairedVid := pairedVideoByImg[norm]
-			isLive := pairedVid != ""
+			pairedMov, isLive := pairedVideoByImg[norm]
+			pairedVidPath := ""
+			pairedVidName := ""
+			pairedVidSign := ""
+			var pairedVidSize int64
+			if isLive {
+				pairedVidPath = db.NormalizePath(pairedMov.RemotePath)
+				pairedVidName = pairedMov.Name
+				pairedVidSign = pairedMov.Sign
+				pairedVidSize = pairedMov.Size
+			}
 			takenUnix := parsePhotoTakenUnix(f.Name, f.Modified)
 			lt := time.Unix(takenUnix, 0).Local()
-			dirNorm := db.NormalizePath(f.DirPath)
+			dirNorm := db.NormalizePath(path.Dir(norm))
 
 			aspect := 1.33
 			if isVid {
@@ -599,7 +623,10 @@ func (s *Server) registerPhotosHub() {
 				Weekday:         weekdays[lt.Weekday()],
 				IsVideo:         isVid,
 				IsLivePhoto:     isLive,
-				PairedVideoPath: pairedVid,
+				PairedVideoPath: pairedVidPath,
+				PairedVideoName: pairedVidName,
+				PairedVideoSign: pairedVidSign,
+				PairedVideoSize: pairedVidSize,
 				IsFavorite:      favSet[norm],
 				Sign:            f.Sign,
 				Aspect:          aspect,
@@ -822,8 +849,9 @@ func (s *Server) registerPhotosHub() {
 		}
 		sigHint := q.Get("m")
 
+		// v3 key invalidates any legacy raw-HEIC bytes accidentally cached by v2 on Windows/Android!
 		cacheDir := filepath.Join(s.Store.DataDir(), "photos-thumb-cache")
-		cacheKey := fmt.Sprintf("v2|%s|%s|%s|%d", siteID, remotePath, sigHint, width)
+		cacheKey := fmt.Sprintf("v3|%s|%s|%s|%d", siteID, remotePath, sigHint, width)
 		sum := sha256.Sum256([]byte(cacheKey))
 		hexKey := hex.EncodeToString(sum[:])
 		cacheFile := filepath.Join(cacheDir, hexKey+".jpg")
@@ -885,7 +913,7 @@ func (s *Server) registerPhotosHub() {
 		var outBytes []byte
 
 		if isVid {
-			// Video: try bundled ffmpeg keyframe first (1.5s then 0s fallback for short Live/iPhone clips!), fallback to OpenList server thumb
+			// Video: try bundled ffmpeg keyframe first (1.5s then 0s fallback, with yuvj420p for 10-bit HDR iPhone MOV!).
 			if ff := findBundledFFmpeg(); ff != "" {
 				streamSrc := rawURL
 				if streamSrc == "" {
@@ -901,12 +929,23 @@ func (s *Server) registerPhotosHub() {
 						outBytes = extractFrameViaFFmpeg(r.Context(), ff, proxyURL, olURL, olTok, width, false)
 					}
 				}
+				// Crypt/short-video fallback: download compact video (<= 24 MiB) to a seekable local temp file!
+				if len(outBytes) < 128 && r.Context().Err() == nil {
+					for _, u := range uniqueNonEmpty(rawURL, proxyURL, buildOpenListDirectURL(olURL, remotePath, sign)) {
+						if raw, ok := downloadPhotoBytes(r.Context(), u, olURL, olTok, 24<<20); ok && len(raw) > 256 {
+							if jpg, _ := transcodeBytesViaFFmpeg(r.Context(), ff, raw, ext, width); len(jpg) > 128 {
+								outBytes = jpg
+								break
+							}
+						}
+					}
+				}
 			}
 			if len(outBytes) < 128 && freshThumb != "" {
 				if raw, ok := downloadPhotoBytes(r.Context(), freshThumb, olURL, olTok, 8<<20); ok {
 					if resized, _, _, ok2 := buildResizedJpegThumbnail(raw, width); ok2 {
 						outBytes = resized
-					} else {
+					} else if isLikelyBrowserImage(raw) {
 						outBytes = raw
 					}
 				}
@@ -925,16 +964,14 @@ func (s *Server) registerPhotosHub() {
 			}
 
 			// Tier 2: Direct raw_url or /p/ OpenList proxy (works on Crypt encrypted drives, WebDAV, NAS!)
+			// For Apple HEIC/HEIF/DNG: download ONCE to a seekable local temp file and decode with FFmpeg 8.1
+			// (`format=yuvj420p` fixes 10-bit Apple HDR HEIC!) instead of unseekable pipe:0 or flaky HTTP 206 seeks!
 			if len(outBytes) < 128 {
+				ff := findBundledFFmpeg()
 				candidates := uniqueNonEmpty(rawURL, proxyURL, buildOpenListDirectURL(olURL, remotePath, sign))
 				for _, u := range candidates {
-					if isHeif {
-						if ff := findBundledFFmpeg(); ff != "" {
-							if jpg := extractFrameViaFFmpeg(r.Context(), ff, u, olURL, olTok, width, false); len(jpg) > 128 {
-								outBytes = jpg
-								break
-							}
-						}
+					if r.Context().Err() != nil {
+						break
 					}
 					raw, ok := downloadPhotoBytes(r.Context(), u, olURL, olTok, 36<<20)
 					if !ok || len(raw) < 64 {
@@ -944,10 +981,17 @@ func (s *Server) registerPhotosHub() {
 						outBytes = resized
 						break
 					}
-					// If WebP/AVIF/HEIC couldn't decode in stdlib, try ffmpeg stdin transcode on desktop, else pass-through
-					if ff := findBundledFFmpeg(); ff != "" {
-						if jpg := transcodeBytesViaFFmpeg(r.Context(), ff, raw, width); len(jpg) > 128 {
+					if ff != "" {
+						if jpg, ffErr := transcodeBytesViaFFmpeg(r.Context(), ff, raw, ext, width); len(jpg) > 128 {
 							outBytes = jpg
+							break
+						} else if ffErr != "" {
+							s.logDiag("WARN", "PhotosThumb", fmt.Sprintf("ffmpeg transcode err path=%s ext=%s: %s", remotePath, ext, ffErr))
+						}
+					}
+					if isHeif {
+						if emb, ok2 := extractEmbeddedExifJpeg(raw, width); ok2 && len(emb) > 128 {
+							outBytes = emb
 							break
 						}
 					}
@@ -1012,7 +1056,7 @@ func (s *Server) registerPhotosHub() {
 		// HEIC/HEIF/DNG full-res transcode cache for Windows WebView2 / Android Chromium compatibility
 		if needJpeg && photosHeifExtSet[ext] {
 			cacheDir := filepath.Join(s.Store.DataDir(), "photos-full-cache")
-			sum := sha256.Sum256([]byte("heif2jpg|" + siteID + "|" + remotePath))
+			sum := sha256.Sum256([]byte("heif2jpg-v2|" + siteID + "|" + remotePath))
 			cacheFile := filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".jpg")
 			if data, err := os.ReadFile(cacheFile); err == nil && len(data) > 128 {
 				w.Header().Set("Content-Type", "image/jpeg")
@@ -1027,18 +1071,18 @@ func (s *Server) registerPhotosHub() {
 					return
 				}
 				var jpg []byte
-				if ff != "" {
-					jpg = extractFrameViaFFmpeg(r.Context(), ff, u, olURL, olTok, 2400, false)
-				}
-				if len(jpg) <= 128 {
-					if raw, ok := downloadPhotoBytes(r.Context(), u, olURL, olTok, 48<<20); ok {
-						if ff != "" {
-							jpg = transcodeBytesViaFFmpeg(r.Context(), ff, raw, 2400)
+				if raw, ok := downloadPhotoBytes(r.Context(), u, olURL, olTok, 48<<20); ok && len(raw) > 64 {
+					if ff != "" {
+						jpg, _ = transcodeBytesViaFFmpeg(r.Context(), ff, raw, ext, 2400)
+					}
+					if len(jpg) <= 128 {
+						if resized, _, _, ok2 := buildResizedJpegThumbnail(raw, 2400); ok2 {
+							jpg = resized
 						}
-						if len(jpg) <= 128 {
-							if resized, _, _, ok2 := buildResizedJpegThumbnail(raw, 2400); ok2 {
-								jpg = resized
-							}
+					}
+					if len(jpg) <= 128 {
+						if emb, ok2 := extractEmbeddedExifJpeg(raw, 2400); ok2 {
+							jpg = emb
 						}
 					}
 				}
@@ -1054,6 +1098,11 @@ func (s *Server) registerPhotosHub() {
 					return
 				}
 			}
+			if r.Context().Err() == nil {
+				s.logDiag("WARN", "PhotosFull", fmt.Sprintf("heif2jpg transcode failed path=%s ext=%s has_ffmpeg=%v", remotePath, ext, ff != ""))
+				http.Error(w, "HEIC image decode unavailable", http.StatusBadGateway)
+			}
+			return
 		}
 
 		// Stream directly without buffering 64MB in RAM (using timeout-free streaming HTTP client!)
@@ -1312,8 +1361,11 @@ func extractFrameViaFFmpeg(ctx context.Context, ffmpegPath, mediaURL, olURL, olT
 	}
 	args = append(args,
 		"-i", mediaURL,
+		"-map", "0:v:0",
 		"-frames:v", "1",
-		"-vf", fmt.Sprintf("scale=%d:-2:force_original_aspect_ratio=decrease", maxWidth),
+		"-vf", fmt.Sprintf("scale=%d:-2:force_original_aspect_ratio=decrease,format=yuvj420p", maxWidth),
+		"-pix_fmt", "yuvj420p",
+		"-strict", "-1",
 		"-q:v", "4",
 		"-f", "image2pipe",
 		"-vcodec", "mjpeg",
@@ -1329,44 +1381,109 @@ func extractFrameViaFFmpeg(ctx context.Context, ffmpegPath, mediaURL, olURL, olT
 	return nil
 }
 
-func transcodeBytesViaFFmpeg(ctx context.Context, ffmpegPath string, raw []byte, maxWidth int) []byte {
+// transcodeBytesViaFFmpeg writes media bytes to a seekable local temp file (critical for ISO BMFF HEIC/HEIF
+// tiled grids & MP4/MOV moov/meta boxes which CANNOT be decoded from unseekable pipe:0!) and converts to
+// full-range 8-bit JPEG (`format=yuvj420p` fixes 10-bit Apple HDR HEIC & Dolby Vision MOV!).
+func transcodeBytesViaFFmpeg(ctx context.Context, ffmpegPath string, raw []byte, ext string, maxWidth int) ([]byte, string) {
 	select {
 	case photosFfmpegSem <- struct{}{}:
 		defer func() { <-photosFfmpegSem }()
 	case <-ctx.Done():
+		return nil, "context canceled"
+	}
+
+	safeExt := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+	if safeExt == "" || len(safeExt) > 8 {
+		safeExt = "bin"
+	}
+	tmpFile, err := os.CreateTemp("", "glass-media-*."+safeExt)
+	if err != nil {
+		return nil, err.Error()
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmpFile.Write(raw); err != nil {
+		_ = tmpFile.Close()
+		return nil, err.Error()
+	}
+	if err := tmpFile.Close(); err != nil {
+		return nil, err.Error()
+	}
+
+	qVal := "4"
+	if maxWidth >= 1600 {
+		qVal = "2"
+	}
+	vf := fmt.Sprintf("scale=%d:-2:force_original_aspect_ratio=decrease,format=yuvj420p", maxWidth)
+	var lastErr string
+
+	runPass := func(mapArg []string) []byte {
+		tctx, cancel := context.WithTimeout(ctx, 16*time.Second)
+		defer cancel()
+		args := []string{"-hide_banner", "-loglevel", "error", "-i", tmpPath}
+		args = append(args, mapArg...)
+		args = append(args,
+			"-frames:v", "1",
+			"-vf", vf,
+			"-pix_fmt", "yuvj420p",
+			"-strict", "-1",
+			"-q:v", qVal,
+			"-f", "image2pipe",
+			"-vcodec", "mjpeg",
+			"pipe:1",
+		)
+		cmd := exec.CommandContext(tctx, ffmpegPath, args...)
+		hideCmdWindow(cmd)
+		var out, errBuf bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &errBuf
+		if err := cmd.Run(); err == nil && out.Len() > 128 {
+			return out.Bytes()
+		}
+		if s := strings.TrimSpace(errBuf.String()); s != "" {
+			if len(s) > 220 {
+				s = s[:220]
+			}
+			lastErr = s
+		}
 		return nil
 	}
-	tctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
 
-	cmd := exec.CommandContext(tctx, ffmpegPath,
-		"-hide_banner", "-loglevel", "error",
-		"-i", "pipe:0",
-		"-frames:v", "1",
-		"-vf", fmt.Sprintf("scale=%d:-2:force_original_aspect_ratio=decrease", maxWidth),
-		"-q:v", "4",
-		"-f", "image2pipe",
-		"-vcodec", "mjpeg",
-		"pipe:1",
-	)
-	hideCmdWindow(cmd)
-	cmd.Stdin = bytes.NewReader(raw)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err == nil && out.Len() > 128 {
-		return out.Bytes()
+	// IMPORTANT for FFmpeg 7+/8+ Apple HEIC tiled grids: default stream selection (NO `-map`)
+	// automatically uses the stitched HEIF tile-grid primary stream group instead of a single 512x512 sub-tile!
+	if photosHeifExtSet[safeExt] {
+		if jpg := runPass(nil); len(jpg) > 128 {
+			return jpg, ""
+		}
+		if jpg := runPass([]string{"-map", "0:v:0"}); len(jpg) > 128 {
+			return jpg, ""
+		}
+		return nil, lastErr
 	}
-	return nil
+
+	if jpg := runPass([]string{"-map", "0:v:0"}); len(jpg) > 128 {
+		return jpg, ""
+	}
+	if jpg := runPass(nil); len(jpg) > 128 {
+		return jpg, ""
+	}
+	return nil, lastErr
 }
 
+// isLikelyBrowserImage ONLY returns true for formats natively renderable by Chromium WebView2 / Android WebView / WKWebView
+// (JPEG, PNG, WebP, GIF, BMP, AVIF). Raw HEIC/HEIF (`ftypheic`/`ftypmif1`) returns FALSE so it is NEVER cached
+// raw into photos-thumb-cache where Windows/Android Chromium would render a broken image!
 func isLikelyBrowserImage(data []byte) bool {
 	ct := http.DetectContentType(data)
 	if strings.HasPrefix(ct, "image/") {
 		return true
 	}
-	// ISO BMFF (HEIC/HEIF/AVIF) starts with ....ftyp
-	if len(data) > 12 && string(data[4:8]) == "ftyp" {
-		return true
+	// Only AVIF (not HEIC/HEIF!) is universally supported in modern Chromium & Safari <img>
+	if len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		brand := string(data[8:12])
+		if brand == "avif" || brand == "avis" {
+			return true
+		}
 	}
 	return false
 }

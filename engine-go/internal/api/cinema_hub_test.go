@@ -357,6 +357,28 @@ func TestCinemaAutoRenameFullWritebackAndCrossDeviceHydration(t *testing.T) {
 			}
 			fsMu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200})
+		case r.URL.Path == "/api/fs/rename":
+			var req struct {
+				Path string `json:"path"`
+				Name string `json:"name"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			oldDir := path.Clean("/" + req.Path)
+			newDir := path.Join(path.Dir(oldDir), req.Name)
+			fsMu.Lock()
+			updated := map[string][]byte{}
+			for fp, data := range files {
+				if fp == oldDir {
+					updated[newDir] = data
+				} else if strings.HasPrefix(fp, oldDir+"/") {
+					updated[newDir+strings.TrimPrefix(fp, oldDir)] = data
+				} else {
+					updated[fp] = data
+				}
+			}
+			files = updated
+			fsMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200})
 		case r.URL.Path == "/api/fs/put":
 			target := r.URL.Query().Get("path")
 			body, _ := io.ReadAll(r.Body)
@@ -469,16 +491,17 @@ func TestCinemaAutoRenameFullWritebackAndCrossDeviceHydration(t *testing.T) {
 	})
 
 	// Add new TV scope (auto_rename omitted -> defaults to TRUE for TV!)
+	// Verifies files (2) + season folder (`S01` -> `Season 01`) + source folder (`无耻之徒11季全` -> `无耻之徒 (2011)`) all rename cleanly!
 	syncA := call(hA, http.MethodPost, "/v1/cinema/sync-scope", keyA, map[string]any{
 		"site_id":   "s1",
 		"root_path": "/夸克/我的视频/无耻之徒11季全",
 		"kind":      "tv",
 	})
-	if syncA.Code != 200 || !strings.Contains(syncA.Body.String(), `"renamed_count":2`) {
-		t.Fatalf("expected auto-rename of 2 episodes on add-scope, got %d %s", syncA.Code, syncA.Body.String())
+	if syncA.Code != 200 || !strings.Contains(syncA.Body.String(), `"renamed_count":4`) {
+		t.Fatalf("expected auto-rename of 2 episodes + Season 01 + source folder (4 total) on add-scope, got %d %s", syncA.Code, syncA.Body.String())
 	}
 
-	// Scrape -> writes back tvshow.nfo, poster.jpg, fanart.jpg, and per-episode .nfo + -poster.jpg!
+	// Scrape -> writes back tvshow.nfo, poster.jpg, fanart.jpg, and per-episode .nfo + -poster.jpg into the renamed source folder!
 	scrapeA := call(hA, http.MethodPost, "/v1/cinema/scrape-rich", keyA, map[string]any{"site_id": "s1"})
 	if scrapeA.Code != 200 || !strings.Contains(scrapeA.Body.String(), `"scraped_series":1`) {
 		t.Fatalf("scrapeA failed: %d %s", scrapeA.Code, scrapeA.Body.String())
@@ -486,25 +509,25 @@ func TestCinemaAutoRenameFullWritebackAndCrossDeviceHydration(t *testing.T) {
 
 	fsMu.Lock()
 	expectedCloudFiles := []string{
-		"/夸克/我的视频/无耻之徒11季全/tvshow.nfo",
-		"/夸克/我的视频/无耻之徒11季全/poster.jpg",
-		"/夸克/我的视频/无耻之徒11季全/fanart.jpg",
-		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01.mp4",
-		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01.nfo",
-		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01-poster.jpg",
-		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E02.mp4",
-		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E02.nfo",
-		"/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E02-poster.jpg",
+		"/夸克/我的视频/无耻之徒 (2011)/tvshow.nfo",
+		"/夸克/我的视频/无耻之徒 (2011)/poster.jpg",
+		"/夸克/我的视频/无耻之徒 (2011)/fanart.jpg",
+		"/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E01.mp4",
+		"/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E01.nfo",
+		"/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E01-poster.jpg",
+		"/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E02.mp4",
+		"/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E02.nfo",
+		"/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E02-poster.jpg",
 	}
 	for _, ef := range expectedCloudFiles {
 		if len(files[ef]) == 0 {
 			fsMu.Unlock()
-			t.Fatalf("expected cloud writeback/renamed file missing: %s", ef)
+			t.Fatalf("expected cloud writeback/renamed file missing: %s (have: %v)", ef, files)
 		}
 	}
 	fsMu.Unlock()
 
-	// === DEVICE B: Brand-new empty SQLite DB, NO TMDB key -> syncs SAME cloud folder -> hydrates 100% from cloud NFO! ===
+	// === DEVICE B: Brand-new empty SQLite DB, NO TMDB key -> syncs SAME standardized cloud folder -> hydrates 100% from cloud NFO! ===
 	storeB, err := db.Open(filepath.Join(t.TempDir(), "devB.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -519,9 +542,10 @@ func TestCinemaAutoRenameFullWritebackAndCrossDeviceHydration(t *testing.T) {
 		"openlist_url": mockOL.URL,
 	})
 	syncB := call(hB, http.MethodPost, "/v1/cinema/sync-scope", keyB, map[string]any{
-		"site_id":   "s1",
-		"root_path": "/夸克/我的视频/无耻之徒11季全",
-		"kind":      "tv",
+		"site_id":     "s1",
+		"root_path":   "/夸克/我的视频/无耻之徒 (2011)",
+		"kind":        "tv",
+		"auto_rename": false,
 	})
 	if syncB.Code != 200 || !strings.Contains(syncB.Body.String(), `"renamed_count":0`) {
 		t.Fatalf("expected 0 renames on already-standardized folder on Device B, got %d %s", syncB.Code, syncB.Body.String())
@@ -536,7 +560,7 @@ func TestCinemaAutoRenameFullWritebackAndCrossDeviceHydration(t *testing.T) {
 	if err := json.NewDecoder(detB.Body).Decode(&outB); err != nil {
 		t.Fatal(err)
 	}
-	if outB.Detail.Title != "无耻之徒" || outB.Detail.SidecarPoster != "/夸克/我的视频/无耻之徒11季全/poster.jpg" || len(outB.Detail.Seasons) != 1 || outB.Detail.Seasons[0].Episodes[0].Title != "试播集" || outB.Detail.Seasons[0].Episodes[0].SidecarImgPath != "/夸克/我的视频/无耻之徒11季全/S01/无耻之徒 - S01E01-poster.jpg" {
+	if outB.Detail.Title != "无耻之徒" || outB.Detail.SidecarPoster != "/夸克/我的视频/无耻之徒 (2011)/poster.jpg" || len(outB.Detail.Seasons) != 1 || outB.Detail.Seasons[0].Episodes[0].Title != "试播集" || outB.Detail.Seasons[0].Episodes[0].SidecarImgPath != "/夸克/我的视频/无耻之徒 (2011)/Season 01/无耻之徒 - S01E01-poster.jpg" {
 		t.Fatalf("Device B cloud hydration mismatch: %+v", outB.Detail)
 	}
 }

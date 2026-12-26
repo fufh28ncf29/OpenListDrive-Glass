@@ -727,6 +727,71 @@ func (s *Store) MigrateRenamedPath(ctx context.Context, siteID, oldPath, newPath
 	return tx.Commit()
 }
 
+// MigrateRenamedDirPrefix atomically updates all indexed paths, metadata, watch progress, favorites,
+// and matching library_scopes after a cloud source-folder or season-folder rename (e.g. `超人(2025)` -> `超人 (2025)`).
+func (s *Store) MigrateRenamedDirPrefix(ctx context.Context, siteID, oldDir, newDir string) error {
+	oldNorm := NormalizePath(oldDir)
+	newNorm := NormalizePath(newDir)
+	if strings.TrimSpace(siteID) == "" || oldNorm == "/" || newNorm == "/" || oldNorm == newNorm {
+		return nil
+	}
+	oldPrefix := oldNorm + "/"
+	oldLen := len(oldNorm)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Update dir_index_entries rows under oldNorm
+	_, _ = tx.ExecContext(ctx, `
+		UPDATE OR REPLACE dir_index_entries
+		SET dir_path = CASE
+		      WHEN dir_path = ? THEN ?
+		      WHEN SUBSTR(dir_path, 1, ?) = ? THEN ? || SUBSTR(dir_path, ?)
+		      ELSE dir_path
+		    END,
+		    remote_path = CASE
+		      WHEN remote_path = ? THEN ?
+		      WHEN SUBSTR(remote_path, 1, ?) = ? THEN ? || SUBSTR(remote_path, ?)
+		      ELSE remote_path
+		    END
+		WHERE site_id = ? AND (dir_path = ? OR SUBSTR(dir_path, 1, ?) = ? OR remote_path = ? OR SUBSTR(remote_path, 1, ?) = ?)`,
+		oldNorm, newNorm, len(oldPrefix), oldPrefix, newNorm, oldLen+1,
+		oldNorm, newNorm, len(oldPrefix), oldPrefix, newNorm, oldLen+1,
+		siteID, oldNorm, len(oldPrefix), oldPrefix, oldNorm, len(oldPrefix), oldPrefix,
+	)
+
+	for _, tbl := range []string{"media_enrichment", "playback_progress", "cinema_watched", "favorites"} {
+		q := fmt.Sprintf(`
+			UPDATE OR REPLACE %s
+			SET remote_path = ? || SUBSTR(remote_path, ?)
+			WHERE site_id = ? AND (remote_path = ? OR SUBSTR(remote_path, 1, ?) = ?)`, tbl)
+		_, _ = tx.ExecContext(ctx, q, newNorm, oldLen+1, siteID, oldNorm, len(oldPrefix), oldPrefix)
+	}
+
+	// Keep library_scopes pointing at the renamed folder if the user directly added that folder as a scope!
+	newLabel := path.Base(newNorm)
+	_, _ = tx.ExecContext(ctx, `
+		UPDATE library_scopes
+		SET root_path = CASE
+		      WHEN root_path = ? THEN ?
+		      WHEN SUBSTR(root_path, 1, ?) = ? THEN ? || SUBSTR(root_path, ?)
+		      ELSE root_path
+		    END,
+		    label = CASE WHEN root_path = ? THEN ? ELSE label END
+		WHERE site_id = ? AND (root_path = ? OR SUBSTR(root_path, 1, ?) = ?)`,
+		oldNorm, newNorm, len(oldPrefix), oldPrefix, newNorm, oldLen+1,
+		oldNorm, newLabel,
+		siteID, oldNorm, len(oldPrefix), oldPrefix,
+	)
+
+	return tx.Commit()
+}
+
 // ReplaceDirIndexedFiles refreshes a single scanned directory cleanly, removing deleted/renamed ghost rows
 // while keeping files in child subdirectories untouched.
 func (s *Store) ReplaceDirIndexedFiles(ctx context.Context, siteID, dirPath string, files []IndexedFile) error {

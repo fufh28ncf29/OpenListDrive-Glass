@@ -255,6 +255,14 @@ public sealed partial class PhotosPage : Page
                 var size = root.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var lsz) ? lsz : 0L;
                 if (string.IsNullOrWhiteSpace(remotePath)) return;
 
+                var pathFileName = remotePath.Replace('\\', '/').Split('/').LastOrDefault() ?? "";
+                if (string.IsNullOrWhiteSpace(name) ||
+                    (!string.IsNullOrWhiteSpace(pathFileName) &&
+                     !string.Equals(Path.GetExtension(name), Path.GetExtension(pathFileName), StringComparison.OrdinalIgnoreCase)))
+                {
+                    name = pathFileName;
+                }
+                DiagnosticLogger.Shared.Info("Photos", $"play_video remote_path='{remotePath}' name='{name}' size={size}");
                 var item = MakeRemoteItem(remotePath, name, size, sign, fileType: 2);
                 LaunchNativeVideoPlayer(item);
             }

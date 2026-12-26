@@ -1353,7 +1353,7 @@
             inflightMap.delete(img);
             const objUrl = URL.createObjectURL(blob);
             touchCache(url, objUrl);
-            if (img.isConnected) {
+            if (img.isConnected && img.dataset.src === url) {
               img.onload = () => markLoaded(img);
               img.src = objUrl;
               if (img.complete && img.naturalWidth > 0) markLoaded(img);
@@ -1933,6 +1933,10 @@
     state.lb.open = false;
     $('lightboxModal').classList.add('hidden');
     ThumbScheduler.resumeFromLightbox();
+    if (pendingRefreshAfterLightbox) {
+      pendingRefreshAfterLightbox = false;
+      loadFeed();
+    }
   }
 
   function applyLbTransform() {
@@ -2464,8 +2468,11 @@
         syncSelectionBarOnly();
         return;
       }
-      const idx = state.items.findIndex(x => x.id === btn.dataset.id);
-      openLightbox(state.items, idx >= 0 ? idx : 0);
+      const targetItem = itemById.get(btn.dataset.id);
+      if (!targetItem) return;
+      const idx = state.items.indexOf(targetItem);
+      if (idx >= 0) openLightbox(state.items, idx);
+      else openLightbox([targetItem], 0);
     } else if (action === 'open-memory') {
       const mem = state.memories[parseInt(btn.dataset.midx, 10) || 0];
       if (mem) {
@@ -2505,8 +2512,21 @@
     } else if (action === 'lb-play-video') {
       const it = state.lb.items[state.lb.index];
       if (it) {
-        const targetPath = it.is_live && it.paired_video_path ? it.paired_video_path : it.remote_path;
-        const ok = postBridge({ type: 'play_video', remote_path: targetPath, name: it.name, sign: it.sign || '', size: it.size || 0 });
+        const useLiveMov = !!(it.is_live && it.paired_video_path);
+        const targetPath = useLiveMov ? it.paired_video_path : it.remote_path;
+        const targetName = useLiveMov
+          ? (it.paired_video_name || targetPath.split('/').pop() || it.name)
+          : it.name;
+        const targetSign = useLiveMov ? (it.paired_video_sign || '') : (it.sign || '');
+        const targetSize = useLiveMov ? (it.paired_video_size || 0) : (it.size || 0);
+        const ok = postBridge({
+          type: 'play_video',
+          remote_path: targetPath,
+          name: targetName,
+          sign: targetSign,
+          size: targetSize,
+          is_live: useLiveMov
+        });
         if (!ok) showToast('正在调用原生播放器播放视频…');
       }
     } else if (action === 'lb-download') {
@@ -2555,7 +2575,14 @@
     });
   });
 
-  window.__glassPhotosRefresh = () => { loadFeed(); };
+  let pendingRefreshAfterLightbox = false;
+  window.__glassPhotosRefresh = () => {
+    if (state.lb.open) {
+      pendingRefreshAfterLightbox = true;
+      return;
+    }
+    loadFeed();
+  };
   window.__glassPhotosSetSafeArea = (top, bottom) => {
     if (typeof top === 'number' && top >= 0) document.documentElement.style.setProperty('--safe-top', top + 'px');
     if (typeof bottom === 'number' && bottom >= 0) document.documentElement.style.setProperty('--safe-bottom', bottom + 'px');

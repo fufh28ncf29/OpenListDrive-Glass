@@ -31,10 +31,19 @@ type PhotoExifInfo struct {
 }
 
 // parseJpegExifHeader extracts EXIF, orientation, camera, exposure & GPS from JPEG APP1 bytes
-// using pure Go (zero CGO, safe across Windows/macOS/iOS/Android).
+// OR ISO BMFF (Apple HEIC/HEIF) Exif payload using pure Go (zero CGO, safe across all 4 platforms).
 func parseJpegExifHeader(data []byte) PhotoExifInfo {
 	var info PhotoExifInfo
-	if len(data) < 12 || data[0] != 0xFF || data[1] != 0xD8 {
+	if len(data) < 12 {
+		return info
+	}
+
+	// Support ISO BMFF (Apple HEIC / HEIF) where TIFF block appears right after "Exif\x00\x00"
+	if data[0] != 0xFF || data[1] != 0xD8 {
+		if idx := bytes.Index(data, []byte("Exif\x00\x00")); idx >= 0 && idx+14 < len(data) {
+			parseTiffBlock(data[idx+6:], &info)
+			finalizeExifInfo(&info)
+		}
 		return info
 	}
 
@@ -80,6 +89,11 @@ func parseJpegExifHeader(data []byte) PhotoExifInfo {
 		}
 	}
 
+	finalizeExifInfo(&info)
+	return info
+}
+
+func finalizeExifInfo(info *PhotoExifInfo) {
 	// Swap dimensions if rotated 90/270 degrees
 	if (info.Orientation == 5 || info.Orientation == 6 || info.Orientation == 7 || info.Orientation == 8) &&
 		info.Width > 0 && info.Height > 0 && info.Width > info.Height {
@@ -97,8 +111,55 @@ func parseJpegExifHeader(data []byte) PhotoExifInfo {
 	} else if makeStr != "" {
 		info.CameraSummary = makeStr
 	}
+}
 
-	return info
+// extractEmbeddedExifJpeg locates the largest valid embedded JPEG preview (>= 120px) inside
+// a HEIC / HEIF / DNG binary container as a zero-FFmpeg pure-Go fallback.
+func extractEmbeddedExifJpeg(raw []byte, maxWidth int) ([]byte, bool) {
+	if len(raw) < 256 {
+		return nil, false
+	}
+	var bestBytes []byte
+	bestPixels := 0
+	searchFrom := 0
+	soi := []byte{0xFF, 0xD8, 0xFF}
+	eoi := []byte{0xFF, 0xD9}
+
+	for attempts := 0; attempts < 12 && searchFrom < len(raw)-64; attempts++ {
+		rel := bytes.Index(raw[searchFrom:], soi)
+		if rel < 0 {
+			break
+		}
+		start := searchFrom + rel
+		searchFrom = start + 3
+		// Limit candidate slice to 4 MiB to keep pure-Go scan fast
+		limitEnd := start + 4<<20
+		if limitEnd > len(raw) {
+			limitEnd = len(raw)
+		}
+		endRel := bytes.Index(raw[start+3:limitEnd], eoi)
+		if endRel < 0 {
+			continue
+		}
+		cand := raw[start : start+3+endRel+2]
+		if len(cand) < 1024 {
+			continue
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(cand))
+		if err != nil || cfg.Width < 120 || cfg.Height < 120 {
+			continue
+		}
+		if px := cfg.Width * cfg.Height; px > bestPixels {
+			if resized, _, _, ok := buildResizedJpegThumbnail(cand, maxWidth); ok && len(resized) > 128 {
+				bestPixels = px
+				bestBytes = resized
+			}
+		}
+	}
+	if len(bestBytes) > 128 {
+		return bestBytes, true
+	}
+	return nil, false
 }
 
 func parseTiffBlock(tiff []byte, info *PhotoExifInfo) {

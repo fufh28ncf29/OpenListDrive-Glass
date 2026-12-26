@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"image"
@@ -298,5 +299,89 @@ func TestPhotosHubEndToEndThumbExifAndHygiene(t *testing.T) {
 	favFeed2 := doReq(http.MethodGet, "/v1/photos/feed?site_id=s1&kind=favorites", nil, pKey)
 	if favFeed2.Code != http.StatusOK || !strings.Contains(favFeed2.Body.String(), `"total_count":0`) {
 		t.Fatalf("expected 0 favorited photos after unfavorite, got %d %s", favFeed2.Code, favFeed2.Body.String())
+	}
+}
+
+func TestPhotosHEICGuardEmbeddedThumbAndLivePhotoStrictPairing(t *testing.T) {
+	// 1. Raw HEIC (`ftypheic`/`ftypmif1`) MUST NOT pass isLikelyBrowserImage (prevents Windows/Android broken tiles!)
+	rawHeic := append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0}, make([]byte, 64)...)
+	if isLikelyBrowserImage(rawHeic) {
+		t.Fatalf("isLikelyBrowserImage must reject raw HEIC bytes so they are never cached raw for Chromium WebViews")
+	}
+	rawAvif := append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0}, make([]byte, 64)...)
+	if !isLikelyBrowserImage(rawAvif) {
+		t.Fatalf("isLikelyBrowserImage should still allow AVIF")
+	}
+
+	// 2. Pure-Go embedded EXIF JPEG extraction inside ISO BMFF HEIC container (zero-FFmpeg fallback!)
+	embedded := makeTestJpegWithExif(t, 400, 300, 1, "Apple", "iPhone 16 Pro")
+	syntheticHeic := append(append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'}, make([]byte, 32)...), embedded...)
+	thumb, ok := extractEmbeddedExifJpeg(syntheticHeic, 300)
+	if !ok || len(thumb) < 128 {
+		t.Fatalf("expected extractEmbeddedExifJpeg to recover embedded preview from HEIC container")
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(thumb)); err != nil {
+		t.Fatalf("extracted embedded HEIC thumb must be valid JPEG: %v", err)
+	}
+	ex := parseJpegExifHeader(syntheticHeic)
+	if ex.CameraSummary != "Apple iPhone 16 Pro" {
+		t.Fatalf("expected HEIC EXIF parser to read Apple iPhone 16 Pro, got %+v", ex)
+	}
+
+	// 3. Strict Live Photo pairing: exact paired_video_name/sign/size, NO cross-day or >20MiB false video pairing!
+	store, err := db.Open(filepath.Join(t.TempDir(), "glass-lp.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	_ = store.UpsertScope(ctx, db.LibraryScope{
+		ScopeID: "ph1", SiteID: "s1", RootPath: "/Album", Kind: "photos", Label: "Album",
+	})
+	_ = store.UpsertIndexedFiles(ctx, []db.IndexedFile{
+		// True Live Photo pair (same dir, same stem, <=20MiB, same timestamp)
+		{SiteID: "s1", DirPath: "/", RemotePath: "/Album/2025/IMG_1001.HEIC", Name: "IMG_1001.HEIC", Size: 2_000_000, Modified: 1735000000, Sign: "sig_heic"},
+		{SiteID: "s1", DirPath: "/", RemotePath: "/Album/2025/IMG_1001.MOV", Name: "IMG_1001.MOV", Size: 3_500_000, Modified: 1735000002, Sign: "sig_mov"},
+		// Same stem IMG_1001 in a DIFFERENT folder -> must NOT cross-pair even though stale DirPath="/"!
+		{SiteID: "s1", DirPath: "/", RemotePath: "/Album/2024/IMG_1001.JPG", Name: "IMG_1001.JPG", Size: 1_500_000, Modified: 1735000000, Sign: "sig_other"},
+		// Unrelated standalone 35 MiB video sharing a stem -> must stay a separate video!
+		{SiteID: "s1", DirPath: "/Album/2025", RemotePath: "/Album/2025/IMG_2002.JPG", Name: "IMG_2002.JPG", Size: 1_000_000, Modified: 1735000000, Sign: "sig_j2"},
+		{SiteID: "s1", DirPath: "/Album/2025", RemotePath: "/Album/2025/IMG_2002.MOV", Name: "IMG_2002.MOV", Size: 35_000_000, Modified: 1735000000, Sign: "sig_bigvid"},
+	})
+
+	srv := New(store, "tok")
+	handler := srv.authMiddleware(srv.mux)
+	req := httptest.NewRequest(http.MethodGet, "/v1/photos/feed?site_id=s1", nil)
+	req.Header.Set("Authorization", "Bearer "+srv.photosKey())
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("feed failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var feed struct {
+		Items []PhotoFeedItem `json:"items"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &feed); err != nil {
+		t.Fatalf("decode feed: %v", err)
+	}
+	if len(feed.Items) != 4 {
+		t.Fatalf("expected 4 items (1 paired Live Photo + 1 other-dir JPG + 1 JPG + 1 standalone 35MB MOV), got %d: %+v", len(feed.Items), feed.Items)
+	}
+	for _, it := range feed.Items {
+		switch it.RemotePath {
+		case "/Album/2025/IMG_1001.HEIC":
+			if !it.IsLivePhoto || it.PairedVideoPath != "/Album/2025/IMG_1001.MOV" || it.PairedVideoName != "IMG_1001.MOV" || it.PairedVideoSign != "sig_mov" || it.PairedVideoSize != 3_500_000 {
+				t.Fatalf("Live Photo missing exact paired video metadata: %+v", it)
+			}
+		case "/Album/2024/IMG_1001.JPG":
+			if it.IsLivePhoto {
+				t.Fatalf("other-directory JPG must NOT cross-pair with 2025 MOV even when stale DirPath='/': %+v", it)
+			}
+		case "/Album/2025/IMG_2002.JPG":
+			if it.IsLivePhoto {
+				t.Fatalf("35 MiB standalone MOV must NOT be mis-paired as Live Photo: %+v", it)
+			}
+		}
 	}
 }

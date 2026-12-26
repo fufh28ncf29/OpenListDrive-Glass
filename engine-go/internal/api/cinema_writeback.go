@@ -40,6 +40,9 @@ func (s *Server) downloadCinemaImageCached(ctx context.Context, rawURL string) (
 		return nil, err
 	}
 	req.Header.Set("User-Agent", photosBrowserUA)
+	if strings.Contains(strings.ToLower(u), "doubanio.com") {
+		req.Header.Set("Referer", "https://movie.douban.com/")
+	}
 	resp, err := cinemaImgHTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -349,6 +352,8 @@ func (s *Server) hydrateCloudNFOs(ctx context.Context, siteID string, scope db.L
 			seriesKey = fmt.Sprintf("tmdb:tv:%d", *details.TmdbID)
 		} else if details.BangumiID != nil && *details.BangumiID > 0 {
 			seriesKey = fmt.Sprintf("bgm:%d", *details.BangumiID)
+		} else if details.DoubanID != nil && *details.DoubanID > 0 {
+			seriesKey = fmt.Sprintf("douban:%d", *details.DoubanID)
 		}
 		seriesKeyByRoot[strings.ToLower(rootDir)] = seriesKey
 

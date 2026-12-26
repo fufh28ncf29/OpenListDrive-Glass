@@ -213,6 +213,8 @@ type CinemaCard struct {
 	Versions         []CinemaEpisodeItem   `json:"versions,omitempty"`
 	AllRemotePaths   []string              `json:"all_remote_paths,omitempty"`
 	SearchQueryHint  string                `json:"search_query_hint,omitempty"`
+	AltTitleHint     string                `json:"alt_title_hint,omitempty"`
+	ExplicitIDs      scraper.ExplicitIDs   `json:"explicit_ids,omitempty"`
 	PrimaryVideoPath string                `json:"primary_video_path,omitempty"`
 }
 
@@ -666,7 +668,8 @@ func (s *Server) buildCinemaLibrary(ctx context.Context, siteID string) (*cinema
 			baseName = stem
 		}
 
-		// Compute deterministic SeriesKey: TMDB/Bangumi ID unites ALL seasons & versions across directories!
+		// Compute deterministic SeriesKey: explicit path IDs (`tmdb-1061474`) or persisted TMDB/Bangumi/Douban IDs
+		// unite ALL seasons & versions across directories cleanly!
 		var seriesKey string
 		if hasEnr && enr.TmdbID != nil && *enr.TmdbID > 0 {
 			mediaBucket := "tv"
@@ -676,6 +679,16 @@ func (s *Server) buildCinemaLibrary(ctx context.Context, siteID string) (*cinema
 			seriesKey = fmt.Sprintf("tmdb:%s:%d", mediaBucket, *enr.TmdbID)
 		} else if hasEnr && enr.BangumiID != nil && *enr.BangumiID > 0 {
 			seriesKey = fmt.Sprintf("bgm:%d", *enr.BangumiID)
+		} else if parsed.ExplicitIDs.TmdbID > 0 {
+			mediaBucket := "tv"
+			if cardKind == "movie" {
+				mediaBucket = "movie"
+			}
+			seriesKey = fmt.Sprintf("tmdb:%s:%d", mediaBucket, parsed.ExplicitIDs.TmdbID)
+		} else if parsed.ExplicitIDs.BangumiID > 0 {
+			seriesKey = fmt.Sprintf("bgm:%d", parsed.ExplicitIDs.BangumiID)
+		} else if parsed.ExplicitIDs.DoubanID > 0 {
+			seriesKey = fmt.Sprintf("douban:%d", parsed.ExplicitIDs.DoubanID)
 		} else if cardKind == "movie" {
 			seriesKey = fmt.Sprintf("movie:%s:%s", normalizeSeriesKeyToken(baseName), parsed.Year)
 		} else {
@@ -684,15 +697,26 @@ func (s *Server) buildCinemaLibrary(ctx context.Context, siteID string) (*cinema
 
 		acc, exists := accMap[seriesKey]
 		if !exists {
-			// Pick series root dir (if inside a Season folder, lift up to parent!)
+			// Pick series/movie root dir (lift out of metadata-only `tmdb-1061474`, quality-only, or Season folders!)
 			seriesRootDir := f.DirPath
-			if _, isSeasonDir := renamer.ParseSeasonToken(path.Base(f.DirPath)); isSeasonDir && parentDir != "/" {
-				seriesRootDir = parentDir
-			} else if _, _, hasSH := renamer.ExtractDirHints(f.DirPath); hasSH && cardKind != "movie" {
-				// If folder is glued e.g. `好想做一次S01`, parent may be `[好想做一次][全1-4季]`
-				if parentDir != "/" && parentDir != sc.RootPath && strings.Contains(strings.ToLower(path.Base(parentDir)), strings.ToLower(baseName)) {
-					seriesRootDir = parentDir
+			for up := 0; up < 3 && seriesRootDir != "/" && seriesRootDir != sc.RootPath; up++ {
+				curBase := path.Base(seriesRootDir)
+				upDir := db.NormalizePath(path.Dir(seriesRootDir))
+				if upDir == "/" || renamer.IsGenericBucketDir(path.Base(upDir)) {
+					break
 				}
+				_, isSeasonDir := renamer.ParseSeasonToken(curBase)
+				if isSeasonDir || renamer.IsMetadataOnlyDir(curBase) || renamer.CleanTitleFragment(curBase) == "" {
+					seriesRootDir = upDir
+					continue
+				}
+				if _, _, hasSH := renamer.ExtractDirHints(seriesRootDir); hasSH && cardKind != "movie" {
+					if strings.Contains(strings.ToLower(path.Base(upDir)), strings.ToLower(baseName)) {
+						seriesRootDir = upDir
+						continue
+					}
+				}
+				break
 			}
 
 			var yrPtr *int
@@ -712,6 +736,8 @@ func (s *Server) buildCinemaLibrary(ctx context.Context, siteID string) (*cinema
 				SidecarBackdrop:  dirFan,
 				ThumbURL:         f.Thumb,
 				SearchQueryHint:  baseName,
+				AltTitleHint:     parsed.AltTitle,
+				ExplicitIDs:      parsed.ExplicitIDs,
 				PrimaryVideoPath: f.RemotePath,
 			}
 			if card.SidecarPoster == "" {
@@ -1197,7 +1223,10 @@ func (s *Server) registerCinemaHub() {
 			return
 		}
 		host := strings.ToLower(parsed.Hostname())
-		allowed := host == "image.tmdb.org" || host == "lain.bgm.tv" || host == "bgm.tv" || strings.HasSuffix(host, ".tmdb.org") || strings.HasSuffix(host, ".bgm.tv")
+		allowed := host == "image.tmdb.org" || host == "lain.bgm.tv" || host == "bgm.tv" ||
+			strings.HasSuffix(host, ".tmdb.org") || strings.HasSuffix(host, ".bgm.tv") ||
+			host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com") ||
+			host == "m.media-amazon.com" || strings.HasSuffix(host, ".media-amazon.com")
 		if !allowed {
 			if cfg, err := s.Store.GetCinemaSettings(r.Context()); err == nil {
 				if customImg, err := url.Parse(cfg.TmdbImageBase); err == nil && strings.EqualFold(customImg.Hostname(), host) {
@@ -1225,7 +1254,10 @@ func (s *Server) registerCinemaHub() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		req.Header.Set("User-Agent", "OpenListDrive-Glass/1.0")
+		req.Header.Set("User-Agent", photosBrowserUA)
+		if host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com") {
+			req.Header.Set("Referer", "https://movie.douban.com/")
+		}
 		resp, err := cinemaImgHTTP.Do(req)
 		if err != nil || resp.StatusCode != http.StatusOK {
 			if resp != nil {
@@ -1611,29 +1643,40 @@ func (s *Server) registerCinemaHub() {
 		}
 
 		var autoRenamerScraper *scraper.Scraper
-		autoResolveOnline := false
 		if shouldAutoRename {
 			cfg := s.effectiveScraperConfig(ctx, "", "", "", "")
 			autoRenamerScraper = scraper.New(cfg)
-			autoResolveOnline = strings.TrimSpace(cfg.TmdbAPIKey) != ""
 		}
 
 		for _, sc := range targets {
-			// Step A: Smart auto-standardize rename BEFORE indexing (MoviePilot + openlist_scraper rules)
-			// Only for Movie/TV/Anime — self-shot (`video_personal`) is NEVER touched!
+			// Step A: Smart auto-standardize rename (files + source/season folders!) BEFORE indexing
+			// Works with TMDB (when key set) + free Douban / IMDb / Bangumi (zero API key needed!)
+			// Self-shot (`video_personal`) is NEVER touched!
 			if shouldAutoRename && sc.Kind != "video_personal" {
-				resolveOnline := autoResolveOnline || sc.Kind == "anime"
-				if plan, pErr := renamer.PlanDirectoryRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, resolveOnline); pErr == nil && len(plan) > 0 {
+				if plan, pErr := renamer.PlanDirectoryRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, true); pErr == nil && len(plan) > 0 {
 					res := renamer.ApplyPlan(ctx, ol, plan)
 					totalRenamed += res.Renamed
 					if res.Renamed > 0 {
 						for _, it := range plan {
-							if it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
+							if !it.IsDir && it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
 								_ = s.Store.MigrateRenamedPath(ctx, req.SiteID, it.OldPath, it.NewPath, it.NewName)
 								affectedDirSet[db.NormalizePath(it.DirPath)] = true
 							}
 						}
-						s.logDiag("INFO", "CinemaAutoRename", fmt.Sprintf("scope=%s renamed=%d failed=%d", sc.RootPath, res.Renamed, res.Failed))
+						for _, dirPair := range res.RenamedDirs {
+							oldD := db.NormalizePath(dirPair[0])
+							newD := db.NormalizePath(dirPair[1])
+							_ = s.Store.MigrateRenamedDirPrefix(ctx, req.SiteID, oldD, newD)
+							affectedDirSet[db.NormalizePath(path.Dir(oldD))] = true
+							affectedDirSet[newD] = true
+							if strings.EqualFold(sc.RootPath, oldD) {
+								sc.RootPath = newD
+								sc.Label = path.Base(newD)
+							} else if strings.HasPrefix(strings.ToLower(sc.RootPath), strings.ToLower(oldD)+"/") {
+								sc.RootPath = newD + sc.RootPath[len(oldD):]
+							}
+						}
+						s.logDiag("INFO", "CinemaAutoRename", fmt.Sprintf("scope=%s renamed=%d dirs=%d failed=%d", sc.RootPath, res.Renamed, len(res.RenamedDirs), res.Failed))
 					}
 				}
 			}
@@ -1900,32 +1943,53 @@ func (s *Server) registerCinemaHub() {
 			var details *scraper.RichSeriesDetails
 			var richEps []scraper.RichEpisodeDetails
 
-			// Resolve external ID if not already matched (supports dual Chinese/English query fallback!)
+			// Resolve external ID using MoviePilot/Filmly-grade SmartMatch:
+			//   1. Explicit IDs (`tmdb-1061474`, `tt...`, `douban-...`, `bgm-...`) win immediately (100% accuracy!)
+			//   2. Wildcard/censored query expansion (`x球大战` -> `星球大战`, `R 瑞克和莫D` -> `瑞克和莫蒂`)
+			//   3. Multi-source scoring across TMDB + free Douban + free IMDb + free Bangumi (rejects low-confidence garbage!)
 			tmdbID := 0
 			bgmID := 0
+			doubanID := 0
+			var imdbFallback *scraper.MatchCandidate
+
 			if card.TmdbID != nil && *card.TmdbID > 0 {
 				tmdbID = *card.TmdbID
+			} else if card.ExplicitIDs.TmdbID > 0 {
+				tmdbID = card.ExplicitIDs.TmdbID
 			}
 			if card.BangumiID != nil && *card.BangumiID > 0 {
 				bgmID = *card.BangumiID
+			} else if card.ExplicitIDs.BangumiID > 0 {
+				bgmID = card.ExplicitIDs.BangumiID
 			}
-			if tmdbID == 0 && bgmID == 0 {
+			if card.ExplicitIDs.DoubanID > 0 {
+				doubanID = card.ExplicitIDs.DoubanID
+			}
+
+			if tmdbID == 0 && bgmID == 0 && doubanID == 0 {
 				q := strings.TrimSpace(card.SearchQueryHint)
 				if q == "" {
 					q = card.Title
 				}
-				cands := sc.SearchCandidates(ctx, card.Kind, q, card.Year)
-				if len(cands) == 0 && card.RootDir != "" {
+				altQ := strings.TrimSpace(card.AltTitleHint)
+				if altQ == "" && card.RootDir != "" {
 					dirTitle := renamer.CleanTitleFragment(path.Base(card.RootDir))
 					if dirTitle != "" && !strings.EqualFold(dirTitle, q) {
-						cands = sc.SearchCandidates(ctx, card.Kind, dirTitle, card.Year)
+						altQ = dirTitle
 					}
 				}
-				if len(cands) > 0 {
-					if cands[0].Source == "tmdb" {
-						tmdbID = cands[0].ExternalID
-					} else if cands[0].Source == "bangumi" {
-						bgmID = cands[0].ExternalID
+				best, _ := sc.SmartMatch(ctx, card.Kind, q, altQ, card.Year, card.ExplicitIDs)
+				if best != nil {
+					switch best.Source {
+					case "tmdb":
+						tmdbID = best.ExternalID
+					case "bangumi":
+						bgmID = best.ExternalID
+					case "douban":
+						doubanID = best.ExternalID
+					case "imdb":
+						cp := *best
+						imdbFallback = &cp
 					}
 				}
 			}
@@ -1948,6 +2012,25 @@ func (s *Server) registerCinemaHub() {
 				details, richEps, dErr = sc.FetchRichBangumiDetails(ctx, bgmID)
 				if dErr != nil && firstErr == "" {
 					firstErr = dErr.Error()
+				}
+			} else if doubanID > 0 {
+				var dErr error
+				details, dErr = sc.FetchRichDoubanDetails(ctx, card.Kind, doubanID)
+				if dErr != nil && firstErr == "" {
+					firstErr = dErr.Error()
+				}
+			} else if imdbFallback != nil {
+				details = &scraper.RichSeriesDetails{
+					Kind:          card.Kind,
+					Title:         imdbFallback.Title,
+					OriginalTitle: imdbFallback.OriginalTitle,
+					Year:          imdbFallback.Year,
+					Overview:      imdbFallback.Overview,
+					Rating:        imdbFallback.Rating,
+					ImdbID:        imdbFallback.ImdbID,
+					PosterURL:     imdbFallback.PosterURL,
+					BackdropURL:   imdbFallback.BackdropURL,
+					Source:        "imdb",
 				}
 			}
 
@@ -1980,12 +2063,10 @@ func (s *Server) registerCinemaHub() {
 			}
 		} else if len(targets) == 0 {
 			diag = "所有电影/剧集均已就绪（已复用云盘 NFO 与海报，如需强制重刮请点「强制刷新」）"
-		} else if strings.TrimSpace(cfg.TmdbAPIKey) == "" {
-			diag = "未配置 TMDB API Key（电影/电视剧需要 TMDB Key；请在右上角「设置」中填入 v3 Key 或 v4 Token 并测试连接）"
 		} else if firstErr != "" {
-			diag = "TMDB 请求异常：" + firstErr + "（请检查代理或 TMDB 反代地址）"
+			diag = "刮削源请求异常：" + firstErr + "（免 Key 豆瓣/IMDb/Bangumi 与 TMDB 均已尝试，请检查网络或代理设置）"
 		} else {
-			diag = "未能在 TMDB/Bangumi 检索到匹配条目，请先使用「规范重命名」或进入详情页「修正匹配」"
+			diag = "已过滤低置信度错误匹配（防止误刮）；可在详情页点击「🎯 修正匹配」搜索 TMDB / 豆瓣 / Bangumi 手动绑定"
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2014,6 +2095,8 @@ func (s *Server) registerCinemaHub() {
 			Source    string `json:"source"`
 			TmdbID    int    `json:"tmdb_id"`
 			BangumiID int    `json:"bangumi_id"`
+			DoubanID  int    `json:"douban_id"`
+			ImdbID    string `json:"imdb_id"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -2061,8 +2144,41 @@ func (s *Server) registerCinemaHub() {
 				http.Error(w, "Bangumi 拉取详情失败："+err.Error(), http.StatusBadGateway)
 				return
 			}
+		} else if req.DoubanID > 0 {
+			details, err = sc.FetchRichDoubanDetails(ctx, kind, req.DoubanID)
+			if err != nil {
+				http.Error(w, "豆瓣拉取详情失败："+err.Error(), http.StatusBadGateway)
+				return
+			}
+		} else if strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.ImdbID)), "tt") {
+			if cfg.TmdbAPIKey != "" {
+				if c := sc.FindTMDBByIMDbID(ctx, kind, req.ImdbID); c != nil && c.ExternalID > 0 {
+					details, err = sc.FetchRichTMDBDetails(ctx, kind, c.ExternalID)
+					if err == nil && kind != "movie" {
+						for _, sg := range card.Seasons {
+							if eps, sErr := sc.FetchTMDBSeasonEpisodes(ctx, c.ExternalID, sg.SeasonNum); sErr == nil {
+								richEps = append(richEps, eps...)
+							}
+						}
+					}
+				}
+			}
+			if details == nil {
+				if cands := sc.SearchCandidates(ctx, kind, req.ImdbID, nil); len(cands) > 0 {
+					c := cands[0]
+					details = &scraper.RichSeriesDetails{
+						Kind: kind, Title: c.Title, OriginalTitle: c.OriginalTitle, Year: c.Year,
+						Overview: c.Overview, Rating: c.Rating, ImdbID: req.ImdbID,
+						PosterURL: c.PosterURL, BackdropURL: c.BackdropURL, Source: c.Source,
+					}
+				}
+			}
+			if details == nil {
+				http.Error(w, "IMDb 绑定失败，请检查 ID 或改选豆瓣/TMDB 候选", http.StatusBadGateway)
+				return
+			}
 		} else {
-			http.Error(w, "请提供有效的 TMDB ID 或 Bangumi ID", http.StatusBadRequest)
+			http.Error(w, "请提供有效的 TMDB ID、豆瓣 ID、IMDb ID 或 Bangumi ID", http.StatusBadRequest)
 			return
 		}
 
@@ -2179,6 +2295,8 @@ func (s *Server) persistRichSeries(
 		newKey = fmt.Sprintf("tmdb:%s:%d", bucket, *details.TmdbID)
 	} else if details.BangumiID != nil && *details.BangumiID > 0 {
 		newKey = fmt.Sprintf("bgm:%d", *details.BangumiID)
+	} else if details.DoubanID != nil && *details.DoubanID > 0 {
+		newKey = fmt.Sprintf("douban:%d", *details.DoubanID)
 	}
 
 	castJSON := "[]"

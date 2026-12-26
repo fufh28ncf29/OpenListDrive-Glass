@@ -1269,7 +1269,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         ${logo ? `<img class="hero-logo" src="${esc(logo)}" alt="${esc(d.title)}">` : `<h1 class="hero-title">${esc(d.title)}</h1>`}
         ${epSubtitle ? `<div class="detail-ep-line">${esc(epSubtitle)}</div>` : ''}
         <div class="meta-row">
-          ${d.rating ? `<span class="badge b-tmdb">TMDB ${Number(d.rating).toFixed(1)}</span>` : ''}
+          ${d.rating ? `<span class="badge b-tmdb">${d.source === 'douban' ? '豆瓣' : (d.source === 'bangumi' ? 'BGM' : (d.source === 'imdb' ? 'IMDb' : 'TMDB'))} ${Number(d.rating).toFixed(1)}</span>` : ''}
           ${metaBits.map(m => `<span>${esc(m)}</span>`).join('<span>·</span>')}
           ${renderBadgesFull((activeEp && activeEp.badges) || d.badges)}
         </div>
@@ -1439,10 +1439,13 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         <button class="btn-gold" data-act="add-scope-confirm" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '正在扫描入库…' : '+ 添加当前目录并扫描'}</button>`;
     } else if (m.type === 'settings') {
       const c = m.cfg || {};
-      title = '⚙ TMDB / Bangumi 统一刮削配置（四端共享）';
+      title = '⚙ 多源刮削配置（TMDB + 免 Key 豆瓣 / IMDb / Bangumi）';
       body = `
+        <div style="font-size:12.5px;color:#34D399;background:rgba(52,211,153,0.10);border:1px solid rgba(52,211,153,0.28);border-radius:12px;padding:10px 12px;margin-bottom:14px;">
+          ✨ 已内置 <strong>豆瓣 + IMDb + Bangumi 免 API Key 刮削</strong>与防和谐模糊匹配（如 <code>x球大战</code>、<code>瑞克和莫D</code>、<code>tmdb-1061474</code>）；填入 TMDB Key 可额外解锁 4K ClearLogo 与分集剧照。
+        </div>
         <div class="field">
-          <label>TMDB API Key (v3) 或 Read Access Token (v4 JWT)</label>
+          <label>TMDB API Key (v3) 或 Read Access Token (v4 JWT)（可选）</label>
           <input id="cfgTmdbKey" type="text" value="${esc(c.tmdb_api_key || '')}" placeholder="支持 32 位 v3 Key 或 eyJhbGci... 长 Token">
         </div>
         <div class="field">
@@ -1483,9 +1486,9 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
           </label>
           <div style="max-height:260px;overflow-y:auto;">
             ${(state.renamePlan || []).length === 0
-              ? `<div style="font-size:13px;color:var(--text-dim);padding:12px 0;">点击「生成预览」查看规范重命名方案（同时联动字幕、NFO、海报副文件）。</div>`
+              ? `<div style="font-size:13px;color:var(--text-dim);padding:12px 0;">点击「生成预览」查看源文件夹、季目录及视频/字幕/NFO 联动重命名方案。</div>`
               : state.renamePlan.map(it => `<div class="list-row" style="flex-direction:column;align-items:flex-start;gap:3px;">
-                  <div style="font-size:12px;color:var(--text-dim);">${esc(it.src_name)}</div>
+                  <div style="font-size:12px;color:var(--text-dim);">${it.is_dir ? '<span class="badge b-4k" style="margin-right:6px;">📁 源文件夹</span>' : ''}${esc(it.src_name)}</div>
                   <div style="font-size:13px;font-weight:700;color:var(--gold);">→ ${esc(it.new_name)}</div>
                 </div>`).join('')}
           </div>`;
@@ -1497,7 +1500,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       title = '🎯 手动修正匹配：' + (d.title || '');
       body = `
         <div style="display:grid;grid-template-columns:1fr auto auto;gap:8px;margin-bottom:12px;">
-          <input id="fmQuery" type="text" class="glass-input" value="${esc(m.query || d.title || '')}" placeholder="输入片名搜索 TMDB / Bangumi">
+          <input id="fmQuery" type="text" class="glass-input" value="${esc(m.query || d.title || '')}" placeholder="输入片名搜索 TMDB / 豆瓣 / Bangumi / IMDb（支持模糊搜索）">
           <select id="fmKind" class="glass-select">
             <option value="tv" ${(m.kind||d.kind)==='tv'?'selected':''}>电视剧</option>
             <option value="movie" ${(m.kind||d.kind)==='movie'?'selected':''}>电影</option>
@@ -1505,17 +1508,18 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
           </select>
           <button class="btn-gold" style="padding:8px 14px;" data-act="fm-search">搜索</button>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;">
-          <input id="fmDirectId" type="number" class="glass-input" style="flex:1;" placeholder="或者直接输入精确 TMDB ID / Bangumi ID">
-          <button class="btn-glass" style="padding:8px 12px;font-size:12.5px;" data-act="fm-bind-id" data-src="tmdb">按 TMDB ID 绑定</button>
-          <button class="btn-glass" style="padding:8px 12px;font-size:12.5px;" data-act="fm-bind-id" data-src="bangumi">按 Bangumi ID</button>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;">
+          <input id="fmDirectId" type="text" class="glass-input" style="flex:1;min-width:160px;" placeholder="或者直接输入 TMDB / 豆瓣 / Bangumi / IMDb(tt...) ID">
+          <button class="btn-glass" style="padding:8px 11px;font-size:12px;" data-act="fm-bind-id" data-src="tmdb">TMDB ID</button>
+          <button class="btn-glass" style="padding:8px 11px;font-size:12px;" data-act="fm-bind-id" data-src="douban">豆瓣 ID</button>
+          <button class="btn-glass" style="padding:8px 11px;font-size:12px;" data-act="fm-bind-id" data-src="bangumi">BGM ID</button>
         </div>
         <div style="max-height:280px;overflow-y:auto;">
-          ${(m.results || []).length === 0 ? `<div style="font-size:13px;color:var(--text-dim);padding:8px;">点击「搜索」查看候选结果，绑定后将自动同步整部剧集的高清海报、分集剧照与演职员表。</div>` :
+          ${(m.results || []).length === 0 ? `<div style="font-size:13px;color:var(--text-dim);padding:8px;">点击「搜索」查看 TMDB + 免 Key 豆瓣/IMDb/Bangumi 候选结果，绑定后自动同步整部剧集的高清海报、剧照与演职员表。</div>` :
             m.results.map((c, idx) => `<div class="cand-row" data-act="fm-pick" data-idx="${idx}">
               ${c.poster_url ? `<img class="cand-poster" src="${esc(imgProxy(c.poster_url))}">` : `<div class="cand-poster"></div>`}
               <div style="min-width:0;flex:1;">
-                <div style="font-size:14px;font-weight:700;">${esc(c.title)} ${c.year ? '(' + c.year + ')' : ''} <span class="badge">${esc(c.source.toUpperCase())} #${c.external_id}</span></div>
+                <div style="font-size:14px;font-weight:700;">${esc(c.title)} ${c.year ? '(' + c.year + ')' : ''} <span class="badge">${c.source === 'douban' ? '豆瓣' : esc(c.source.toUpperCase())} ${c.imdb_id ? c.imdb_id : ('#' + c.external_id)}</span></div>
                 <div style="font-size:12px;color:var(--text-dim);margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">${esc(c.overview || c.original_title || '')}</div>
               </div>
             </div>`).join('')}
@@ -1910,12 +1914,22 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         const c = (state.modal.results || [])[Number(el.getAttribute('data-idx') || 0)];
         if (!c) return;
         if (c.source === 'tmdb') body.tmdb_id = c.external_id;
+        else if (c.source === 'douban') body.douban_id = c.external_id;
+        else if (c.source === 'imdb') body.imdb_id = c.imdb_id;
         else body.bangumi_id = c.external_id;
       } else {
-        const idVal = Number((document.getElementById('fmDirectId') || {}).value || 0);
-        if (!idVal) { toast('请输入数字 ID'); return; }
-        if (el.getAttribute('data-src') === 'tmdb') body.tmdb_id = idVal;
-        else body.bangumi_id = idVal;
+        const rawVal = ((document.getElementById('fmDirectId') || {}).value || '').trim();
+        if (!rawVal) { toast('请输入有效 ID'); return; }
+        if (/^tt\d{6,9}$/i.test(rawVal)) {
+          body.imdb_id = rawVal.toLowerCase();
+        } else {
+          const idVal = Number(rawVal);
+          if (!idVal) { toast('请输入数字 ID 或 tt 开头的 IMDb ID'); return; }
+          const src = el.getAttribute('data-src');
+          if (src === 'tmdb') body.tmdb_id = idVal;
+          else if (src === 'douban') body.douban_id = idVal;
+          else body.bangumi_id = idVal;
+        }
       }
       toast('正在绑定整部剧集并拉取高清剧照与演职员表…', 5000);
       try {

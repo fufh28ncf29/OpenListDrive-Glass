@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/fufh28ncf29/OpenListDrive-Glass/engine-go/internal/scraper"
 )
 
 func TestParseMediaItemAndStandardFormat(t *testing.T) {
@@ -159,5 +161,114 @@ func TestPlanAndApplyWithMockOpenList(t *testing.T) {
 	res := ApplyPlan(context.Background(), client, plan)
 	if res.Renamed != 3 || res.Failed != 0 || receivedBatches != 1 || len(renamedPairs) != 3 {
 		t.Fatalf("unexpected apply result: %+v batches=%d pairs=%+v", res, receivedBatches, renamedPairs)
+	}
+}
+
+func TestRealWorldFoldersSourceDirRenameAndExplicitIDs(t *testing.T) {
+	// 1. Real bug report: `/yidong/我的视频/超人（2025）/tmdb-1061474/Superman.2025.2160p.mkv`
+	sup := ParseMediaItem("/yidong/我的视频/超人（2025）/tmdb-1061474", "Superman.2025.2160p.REMUX.mkv", "movie")
+	if sup.Skip || sup.SeriesName != "超人" || sup.Year != "2025" || sup.ExplicitIDs.TmdbID != 1061474 {
+		t.Fatalf("unexpected Superman tmdb-1061474 parse: %+v", sup)
+	}
+
+	// 2. Real log bug: deeply nested quality-only folder under `R 瑞克和莫D 1-8季+日漫版.../第一季（2013）全11集.../4K 内封简英字幕...`
+	rick := ParseMediaItem(
+		"/夸克/来自：分享/R 瑞克和莫D 1-8季+日漫版 内封+内嵌字幕 4K+1080P/第一季（2013）全11集 内封+内嵌字幕 4K+1080P/4K 内封简英字幕 杜比环绕声-无损（BluRay.x265.10bit.TrueHD.5.1-LookLook）",
+		"S01E10.mkv", "tv",
+	)
+	if rick.Skip || rick.SeriesName != "瑞克和莫D" || rick.Season != 1 || rick.Episode != 10 || rick.Year != "2013" {
+		t.Fatalf("unexpected Rick & Morty nested quality-folder parse: %+v", rick)
+	}
+
+	// 3. Real log bug: `/yidong/我的视频/美剧.V世代.1-2季，第2季更新`
+	genv := ParseMediaItem("/yidong/我的视频/美剧.V世代.1-2季，第2季更新/第1季", "01.mkv", "tv")
+	if genv.Skip || genv.SeriesName != "V世代" || genv.Season != 1 || genv.Episode != 1 {
+		t.Fatalf("unexpected Gen V parse: %+v", genv)
+	}
+
+	// 4. Real log bug: `/夸克/我的视频/唐顿庄园+六季合集+cXcY@FRDS/唐顿庄园S06.Downton.Abbey.2015...`
+	da := ParseMediaItem(
+		"/夸克/我的视频/唐顿庄园+六季合集+cXcY@FRDS/唐顿庄园S06.Downton.Abbey.2015.1080p.Blu-ray.x265.10bit.AC3￡cXcY@FRDS",
+		"S06E09.mkv", "tv",
+	)
+	if da.Skip || da.SeriesName != "唐顿庄园" || da.Season != 6 || da.Episode != 9 {
+		t.Fatalf("unexpected Downton Abbey parse: %+v", da)
+	}
+
+	// 5. Collection wrapper (`x球大战合集`) must NOT overwrite distinct movie filenames!
+	sw := ParseMediaItem("/yidong/我的视频/x球大战合集", "Star.Wars.Episode.IV.1977.1080p.mkv", "movie")
+	if sw.Skip || sw.SeriesName != "Star Wars Episode IV" || sw.Year != "1977" {
+		t.Fatalf("collection wrapper must keep child movie title, got: %+v", sw)
+	}
+
+	// 6. End-to-end Plan + Apply with source-folder renaming (`超人（2025）` -> `超人 (2025)`) + explicit TMDB ID 1061474!
+	var renamedFiles [][2]string
+	var renamedDirs [][2]string
+	olMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/movie/1061474":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 1061474, "title": "超人", "original_title": "Superman", "release_date": "2025-07-09",
+			})
+		case "/api/fs/list":
+			var req struct{ Path string `json:"path"` }
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			switch req.Path {
+			case "/yidong/我的视频/超人（2025）":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 200, "data": map[string]any{"content": []OpenListEntry{{Name: "tmdb-1061474", IsDir: true}}},
+				})
+			case "/yidong/我的视频/超人（2025）/tmdb-1061474":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 200, "data": map[string]any{"content": []OpenListEntry{{Name: "Superman.2025.2160p.mkv", Size: 9999, IsDir: false}}},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"content": []OpenListEntry{}}})
+			}
+		case "/api/fs/batch_rename":
+			var body struct {
+				RenameObjects []map[string]string `json:"rename_objects"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, o := range body.RenameObjects {
+				renamedFiles = append(renamedFiles, [2]string{o["src_name"], o["new_name"]})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200})
+		case "/api/fs/rename":
+			var body struct {
+				Path string `json:"path"`
+				Name string `json:"name"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			renamedDirs = append(renamedDirs, [2]string{body.Path, body.Name})
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer olMock.Close()
+
+	sc := scraper.New(scraper.Config{TmdbAPIKey: "test-key", TmdbAPIBase: olMock.URL, DoubanBase: olMock.URL, ImdbBase: olMock.URL})
+	client := NewOpenListClient(olMock.URL, "tok")
+	plan, err := PlanDirectoryRenames(context.Background(), client, sc, "/yidong/我的视频/超人（2025）", "movie", true)
+	if err != nil {
+		t.Fatalf("plan failed: %v", err)
+	}
+	foundFile, foundDir := false, false
+	for _, it := range plan {
+		if !it.IsDir && it.NewName == "超人 (2025).mkv" {
+			foundFile = true
+		}
+		if it.IsDir && it.OldPath == "/yidong/我的视频/超人（2025）" && it.NewName == "超人 (2025)" {
+			foundDir = true
+		}
+	}
+	if !foundFile || !foundDir {
+		t.Fatalf("expected both file '超人 (2025).mkv' and source folder '超人 (2025)' in plan, got: %+v", plan)
+	}
+	res := ApplyPlan(context.Background(), client, plan)
+	if res.Failed != 0 || len(renamedFiles) != 1 || len(renamedDirs) != 1 || len(res.RenamedDirs) != 1 {
+		t.Fatalf("unexpected apply result: %+v files=%v dirs=%v", res, renamedFiles, renamedDirs)
 	}
 }

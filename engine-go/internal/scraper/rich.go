@@ -31,6 +31,8 @@ type RichSeriesDetails struct {
 	RuntimeMin    int          `json:"runtime_min"`
 	TmdbID        *int         `json:"tmdb_id,omitempty"`
 	BangumiID     *int         `json:"bangumi_id,omitempty"`
+	DoubanID      *int         `json:"douban_id,omitempty"`
+	ImdbID        string       `json:"imdb_id,omitempty"`
 	PosterURL     string       `json:"poster_url"`
 	BackdropURL   string       `json:"backdrop_url"`
 	LogoURL       string       `json:"logo_url"`

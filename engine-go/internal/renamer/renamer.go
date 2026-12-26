@@ -41,16 +41,17 @@ type OpenListEntry struct {
 }
 
 type ParsedMedia struct {
-	Skip       bool   `json:"skip"`
-	MediaType  string `json:"media_type"` // movie | tv | anime
-	SeriesName string `json:"series_name"`
-	AltTitle   string `json:"alt_title,omitempty"` // Secondary bilingual title (e.g. English original when folder is Chinese)
-	Season     int    `json:"season"`
-	Episode    int    `json:"episode"`
-	EndEpisode int    `json:"end_episode,omitempty"` // Multi-episode range e.g. S01E01-E02
-	Year       string `json:"year,omitempty"`
-	QualityTag string `json:"quality_tag,omitempty"`
-	RuleID     string `json:"rule_id"`
+	Skip        bool                `json:"skip"`
+	MediaType   string              `json:"media_type"` // movie | tv | anime
+	SeriesName  string              `json:"series_name"`
+	AltTitle    string              `json:"alt_title,omitempty"` // Secondary bilingual title (e.g. English original when folder is Chinese)
+	Season      int                 `json:"season"`
+	Episode     int                 `json:"episode"`
+	EndEpisode  int                 `json:"end_episode,omitempty"` // Multi-episode range e.g. S01E01-E02
+	Year        string              `json:"year,omitempty"`
+	QualityTag  string              `json:"quality_tag,omitempty"`
+	RuleID      string              `json:"rule_id"`
+	ExplicitIDs scraper.ExplicitIDs `json:"explicit_ids,omitempty"`
 }
 
 type RenamePlanItem struct {
@@ -59,6 +60,7 @@ type RenamePlanItem struct {
 	NewPath        string `json:"new_path"`
 	SrcName        string `json:"src_name"`
 	NewName        string `json:"new_name"`
+	IsDir          bool   `json:"is_dir,omitempty"`
 	IsSidecar      bool   `json:"is_sidecar"`
 	MediaType      string `json:"media_type"`
 	CanonicalTitle string `json:"canonical_title"`
@@ -68,9 +70,10 @@ type RenamePlanItem struct {
 }
 
 type ApplyResult struct {
-	Renamed int      `json:"renamed"`
-	Failed  int      `json:"failed"`
-	Errors  []string `json:"errors,omitempty"`
+	Renamed     int         `json:"renamed"`
+	Failed      int         `json:"failed"`
+	RenamedDirs [][2]string `json:"renamed_dirs,omitempty"`
+	Errors      []string    `json:"errors,omitempty"`
 }
 
 var (
@@ -87,11 +90,25 @@ var (
 	}
 
 	// Ported from MoviePilot metavideo.py + metaanime.py + openlist_scraper ScannerService.ts
-	seasonFolderRx1    = regexp.MustCompile(`(?i)^s(?:eason)?[\s._-]*0*(\d{1,2})(?:\s*\(\d{4}\))?$`)
-	seasonFolderRx2    = regexp.MustCompile(`^第?\s*0*(\d{1,2})\s*季$`)
-	seasonFolderCnRx   = regexp.MustCompile(`^第\s*([一二三四五六七八九十两]{1,3})\s*季$`)
-	gluedSeasonDirRx   = regexp.MustCompile(`(?i)^(.+?)(?:[\s._-]*)(?:S(?:eason)?[\s._-]*0*(\d{1,2})|第\s*0*(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*季)$`)
+	seasonFolderRx1    = regexp.MustCompile(`(?i)^s(?:eason)?[\s._-]*0*(\d{1,2})(?:$|[\s._\-(（【\[])`)
+	seasonFolderRx2    = regexp.MustCompile(`^第?\s*0*(\d{1,2})\s*季(?:$|[\s._\-(（【\[全更完])`)
+	seasonFolderCnRx   = regexp.MustCompile(`^第\s*([一二三四五六七八九十两]{1,3})\s*季(?:$|[\s._\-(（【\[全更完])`)
+	gluedSeasonDirRx   = regexp.MustCompile(`(?i)^(.+?)(?:[\s._+-]*)(?:S(?:eason)?[\s._-]*0*(\d{1,2})|第\s*0*(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*季)(?:$|[\s._+\-(（【\[])`)
 	specialFolderRx    = regexp.MustCompile(`(?i)^(specials?|sp|ova|oad|oav|extras?|bonus|特别篇|番外篇?|特典|花絮)$`)
+
+	// Explicit metadata-only folder (e.g. `tmdb-1061474`, `{tmdbid=1061474}`, `tt5950044`, `douban-123456`)
+	metadataOnlyDirRx = regexp.MustCompile(`(?i)^[\s._\-\[\({]*(?:tmdb(?:id)?[\s._:=\-]*\d+|douban(?:id)?[\s._:=\-]*\d+|(?:bgm|bangumi)(?:id)?[\s._:=\-]*\d+|tt\d{6,9})[\s._\-\]\)}]*$`)
+	// Collection wrapper folders (e.g. `x球大战合集`, `哈利波特系列`, `漫威电影全集`, `Star Wars Collection`)
+	collectionWrapRx = regexp.MustCompile(`(?i)(?:电影)?(?:大?合集|全集|系列|三部曲|四部曲|五部曲|部曲|套装|collections?|anthology|trilogy|complete\s+collection)$`)
+	// Generic non-title library bucket folders (NEVER treated as movie/show title and NEVER auto-renamed!)
+	genericBucketSet = map[string]bool{
+		"我的视频": true, "视频": true, "电影": true, "电视剧": true, "剧集": true, "美剧": true, "英剧": true, "日剧": true, "韩剧": true, "国产剧": true,
+		"动漫": true, "番剧": true, "动画": true, "纪录片": true, "影视": true, "影视库": true, "片库": true, "媒体库": true,
+		"来自：分享": true, "来自:分享": true, "分享": true, "转存": true, "收藏": true, "下载": true, "新建文件夹": true,
+		"movies": true, "movie": true, "tv": true, "tv shows": true, "tvshows": true, "shows": true, "series": true,
+		"anime": true, "videos": true, "video": true, "media": true, "cinema": true, "downloads": true, "download": true,
+		"share": true, "shares": true, "incoming": true, "bt": true, "pt": true, "bdmv": true, "stream": true,
+	}
 
 	// Skip non-episode extras/samples/trailers (ported from MoviePilot)
 	skipExtraRx = regexp.MustCompile(`(?i)(?:^|[.\s_\-\[\(])(sample|trailer|teaser|ncop\d*|nced\d*|menu\d*|pv\d*|cm\d*|预告片?|花絮|片花|特典映像)(?:$|[.\s_\]\)])`)
@@ -106,20 +123,26 @@ var (
 	animeBracketEpRx  = regexp.MustCompile(`^(?:[\[【][^\]】]+[\]】][\s._-]*)[\[【](?P<title>[^\]】]+)[\]】][\s._-]*[\[【](?P<episode>\d{2,4})(?:v\d)?[\]】]`)
 	simpleDashEpRx    = regexp.MustCompile(`^(?P<title>.+?)[\s._]+-[\s._]+(?P<episode>\d{1,4})(?:v\d)?(?:\s|\[|【|\(|$)`)
 	bareNumberEpRx    = regexp.MustCompile(`^(?:E|EP)?0*(\d{1,4})(?:v\d)?$`)
-	stdMovieParenRx   = regexp.MustCompile(`^(?P<title>.+?)[.\s_]+\((?P<year>(?:19|20)\d{2})\)`)
-	stdMovieYearRx    = regexp.MustCompile(`^(?P<title>.+?)[.\s_]+(?P<year>(?:19|20)\d{2})(?:[.\s_\[\(]|$)`)
+	stdMovieParenRx   = regexp.MustCompile(`^(?P<title>.+?)[.\s_]*[\(（](?P<year>(?:19|20)\d{2})[\)）]`)
+	anyParenYearRx    = regexp.MustCompile(`[\(（]((?:19|20)\d{2})[\)）]`)
+	stdMovieYearRx    = regexp.MustCompile(`^(?P<title>.+?)[.\s_+]+(?P<year>(?:19|20)\d{2})(?:[.\s_+\[\(（]|$)`)
 	yearRangeRx       = regexp.MustCompile(`((?:19|20)\d{2})\s*[-~]\s*(?:19|20)\d{2}`)
 	crc32BracketRx    = regexp.MustCompile(`(?:\[[0-9A-Fa-f]{8}\]|\([0-9A-Fa-f]{8}\)|【[0-9A-Fa-f]{8}】)`)
-	fileSizeNoiseRx   = regexp.MustCompile(`(?i)(?:^|[\s._\[\(【])\d+(?:\.\d+)?\s*[MGT]i?B?(?:$|[\s._\]\)】])`)
+	fileSizeNoiseRx   = regexp.MustCompile(`(?i)(?:^|[\s._+\[\(【])\d+(?:\.\d+)?\s*[MGT]i?B?(?:$|[\s._+\]\)】])`)
 	websitePrefixRx   = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.)?[a-z0-9-]+\.(?:com|cn|net|org|tv|cc|me|top|xyz|la)\b[\s._-]*`)
 	qualityTagRx      = regexp.MustCompile(`(?i)\b(2160p|4K|1080p|720p|REMUX|BluRay|WEB-DL|HDR10\+?|DV|DoVi)\b`)
-	// MoviePilot _name_nostring_re adapted for Go RE2: strips Chinese pack/season/episode counts, codecs, sources, PT groups
-	cnPackNoiseRx     = regexp.MustCompile(`(?i)(?:第?\s*\d{1,2}\s*[-~到至]\s*\d{1,2}\s*季|全\s*\d{1,3}\s*季|\d{1,2}\s*季全|全\s*\d{1,4}\s*[集话話]|\d{1,4}\s*[集话話]全|全集|合集|最终季|完结|连载中?|未删减版?|导演剪辑版|加长版|重制版|修复版|蓝光原盘|原盘|超高清|高清|无水印|国粤双语|国语中字|英语中字|中英双字|中英字幕|双语字幕|特效字幕|内封字幕|外挂字幕|简繁字幕|简体中字|繁体中字|中字|高码率?|★?\d*月?新番|日剧|美剧|韩剧|英剧|港剧|台剧|国产剧|电视剧|动画片|动漫)`)
-	releaseGroupRx    = regexp.MustCompile(`(?i)-(?:FRDS|CHD|CMCT|WiKi|HDSky|HDChina|MTeam|OurBits|PTer|NTb|FLUX|SPARKS|SYNCOPY|ADE|HDS|TTG|HDHome|PuTao|BeAst|Bilibili|NF|AMZN|DSNP|ATVP|HMAX|CR|YYeTs|MZABI|PLAYWEB|EVO|RARBG|YTS|FGT|KOGi)\b`)
+	// Release group signatures with @ or ￡ (e.g. `cXcY@FRDS`, `￡cXcY@FRDS`, `-LookLook`, `CMCT@CHD`)
+	atReleaseSigRx    = regexp.MustCompile(`(?i)(?:[￡@][\w.\-]+|[\w.\-]+@[A-Za-z0-9.\-]+)`)
+	explicitIDTagRx   = regexp.MustCompile(`(?i)(?:[\[\({]\s*)?(?:tmdb(?:id)?|douban(?:id)?|bgm(?:id)?|bangumi(?:id)?)\s*[:=_\-]?\s*\d+(?:\s*[\]\)}])?`)
+	leadingCatalogRx  = regexp.MustCompile(`^[A-Za-z][\s._-]+([\p{Han}])`)
+	// MoviePilot _name_nostring_re adapted for Go RE2: strips Chinese pack/season/episode counts, codecs, sources, PT groups,
+	// update notices (`第2季更新`, `更新至...`), audio/subtitle specs (`内封简英字幕`, `杜比环绕声`, `无损`), and extra edition tags!
+	cnPackNoiseRx     = regexp.MustCompile(`(?i)(?:第?\s*\d{1,2}\s*[-~到至]\s*\d{1,2}\s*季|全\s*\d{1,3}\s*季|\d{1,2}\s*季全|[一二三四五六七八九十两]{1,2}\s*季合?集|全\s*\d{1,4}\s*[集话話]|\d{1,4}\s*[集话話]全|第?\s*\d{1,2}\s*季更新中?|更新至[^\s/]*|更至[^\s/]*|连载中?|完结|最终季|全集|合集|日漫版|剧场版|未删减版?|导演剪辑版|加长版|重制版|修复版|蓝光原盘|蓝光版|原盘|超高清|高清|无水印|无损|杜比视界|杜比全景声|杜比环绕声|环绕声|全景声|国粤双语|国英双语|国语中字|英语中字|中英双字|中英字幕|简英字幕|双语字幕|特效字幕|内封简英字幕|内封简繁字幕|内封字幕|内嵌字幕|内封|内嵌|外挂字幕|简繁字幕|简体中字|繁体中字|中字|高码率?|★?\d*月?新番|日剧|美剧|韩剧|英剧|港剧|台剧|国产剧|电视剧|动画片|动漫)`)
+	releaseGroupRx    = regexp.MustCompile(`(?i)-(?:FRDS|CHD|CMCT|WiKi|HDSky|HDChina|MTeam|OurBits|PTer|NTb|FLUX|SPARKS|SYNCOPY|ADE|HDS|TTG|HDHome|PuTao|BeAst|Bilibili|NF|AMZN|DSNP|ATVP|HMAX|CR|YYeTs|MZABI|PLAYWEB|EVO|RARBG|YTS|FGT|KOGi|LookLook)\b`)
 	trailingCountryRx = regexp.MustCompile(`(?i)[\s._-]+(?:US|UK|AU|CA|CN|JP|KR|HK|TW)$`)
-	releaseNoiseRx    = regexp.MustCompile(`(?i)(\[[^\]]*\]|【[^】]*】|\([^)]*\)|\b(2160p|4k|8k|1080p|1080i|720p|480p|uhd|remux|bluray|blu-ray|bdrip|web-dl|webdl|webrip|hdrip|hdtv|dvdrip|hevc|avc|x265|x264|h\.?265|h\.?264|av1|10bit|8bit|hdr10\+?|hdrvivid|hdr|sdr|dv|dovi|hlg|atmos|ddp5\.?1|ddp2\.?0|ddp|eac3|ac3|dts-?hd|dts|truehd|lpcm|aac|flac|opus|chs|cht|gb|big5|subbed|repack|proper|uncut|extended|complete|internal|nf|amzn|dsnp|atvp|hmax|mp4|mkv|avi|ts|m2ts)\b)`)
+	releaseNoiseRx    = regexp.MustCompile(`(?i)(\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）|\b(2160p|4k|8k|1080p|1080i|720p|480p|uhd|remux|bluray|blu-ray|bdrip|web-dl|webdl|webrip|hdrip|hdtv|dvdrip|hevc|avc|x265|x264|h\.?265|h\.?264|av1|10bit|8bit|hdr10\+?|hdrvivid|hdr|sdr|dv|dovi|hlg|atmos|ddp5\.?1|ddp2\.?0|ddp|eac3|ac3|dts-?hd|dts|truehd|5\.1|7\.1|2\.0|lpcm|aac|flac|opus|chs|cht|gb|big5|subbed|repack|proper|uncut|extended|complete|internal|nf|amzn|dsnp|atvp|hmax|mp4|mkv|avi|ts|m2ts)\b)`)
 	bracketGroupRx    = regexp.MustCompile(`(?:\[([^\]]+)\]|【([^】]+)】)`)
-	bracketTagNoiseRx = regexp.MustCompile(`(?i)^(全\d|第?\d+[-~]\d+季|\d+季全|全集|合集|中字|中英|双语|国语|粤语|英语|日语|韩语|蓝光|高码|内封|特效|字幕|1080p|2160p|4k|720p|\d+(\.\d+)?[gm]b?$|hdr|sdr|dv|remux|web-dl|webrip|bdrip|nf版|hevc|10bit|aac|flac|x265|x264|.*字幕[组社]|.*压制|.*搬运|lolihouse|nekomoe|anix|subsplease|erai-raws|vcb-studio|sweet\s*sub|lilith-raws|桜都|漫猫|悠哈|澄空|华盟|诸神|极影|千夏|北宇治|喵萌|幻樱|天月)`)
+	bracketTagNoiseRx = regexp.MustCompile(`(?i)^(全\d|第?\d+[-~]\d+季|\d+季全|全集|合集|中字|中英|双语|国语|粤语|英语|日语|韩语|蓝光|高码|内封|内嵌|特效|字幕|1080p|2160p|4k|720p|\d+(\.\d+)?[gm]b?$|hdr|sdr|dv|remux|web-dl|webrip|bdrip|nf版|hevc|10bit|aac|flac|x265|x264|.*字幕[组社]|.*压制|.*搬运|lolihouse|nekomoe|anix|subsplease|erai-raws|vcb-studio|sweet\s*sub|lilith-raws|桜都|漫猫|悠哈|澄空|华盟|诸神|极影|千夏|北宇治|喵萌|幻樱|天月)`)
 	illegalFileCharRx = regexp.MustCompile(`[\\/:*?"<>|]+`)
 )
 
@@ -187,53 +210,130 @@ func ParseSeasonToken(name string) (int, bool) {
 	return 0, false
 }
 
-// ExtractDirHints adapts openlist_scraper ScannerService.buildDirectoryResolveHints,
-// plus handles Chinese folders like `第三季` and glued `<SeriesName>S01` (e.g. `好想做一次S01`).
+func IsGenericBucketDir(name string) bool {
+	return genericBucketSet[strings.ToLower(strings.TrimSpace(name))]
+}
+
+func IsMetadataOnlyDir(name string) bool {
+	return metadataOnlyDirRx.MatchString(strings.TrimSpace(name))
+}
+
+func IsCollectionWrapperDir(name string) bool {
+	n := strings.TrimSpace(name)
+	return n != "" && collectionWrapRx.MatchString(n)
+}
+
+func isQualityOnlyDir(name string) bool {
+	cleaned := CleanTitleFragment(name)
+	if cleaned == "" {
+		return true
+	}
+	// If cleaning stripped everything down to tiny numeric/punctuation junk (e.g. "5 1", "4k", "1080p")
+	letters := 0
+	for _, r := range cleaned {
+		if unicode.In(r, unicode.Han) || unicode.IsLetter(r) {
+			letters++
+		}
+	}
+	return letters == 0
+}
+
+// ExtractDirHints walks UP to 4 ancestor levels from dirPath (stopping at mount root / generic library bucket)
+// so deeply nested Chinese cloud-drive folders like:
+//   - `/yidong/我的视频/超人(2025)/tmdb-1061474` -> seriesHint="超人" (skips ID-only folder `tmdb-1061474`!)
+//   - `/夸克/来自：分享/R 瑞克和莫D 1-8季.../第一季（2013）全11集.../4K 内封简英字幕 杜比环绕声-无损...`
+//     -> skips quality-only leaf, captures Season 1 from `第一季（2013）...`, captures `瑞克和莫D` from grandparent!
+//   - `/夸克/我的视频/唐顿庄园+六季合集+cXcY@FRDS/唐顿庄园S06.Downton.Abbey.2015...`
+//     -> captures Season 6 + `唐顿庄园`!
 func ExtractDirHints(dirPath string) (seriesHint string, seasonHint int, hasSeasonHint bool) {
 	cleanDir := path.Clean("/" + strings.TrimSpace(dirPath))
 	if cleanDir == "/" {
 		return "", 0, false
 	}
-	cur := strings.TrimSpace(path.Base(cleanDir))
-	parentPath := path.Dir(cleanDir)
-	parent := ""
-	if parentPath != "/" && parentPath != "." {
-		parent = strings.TrimSpace(path.Base(parentPath))
+	parts := strings.Split(strings.Trim(cleanDir, "/"), "/")
+	// Never treat mount root (parts[0], e.g. "yidong", "夸克") as a media title when there are deeper segments
+	minIdx := 0
+	if len(parts) > 1 {
+		minIdx = 1
 	}
-	if s, ok := ParseSeasonToken(cur); ok {
-		hasSeasonHint = true
-		seasonHint = s
-		if parent != "" {
-			if _, parentIsSeason := ParseSeasonToken(parent); !parentIsSeason {
-				seriesHint = CleanTitleFragment(parent)
+
+	steps := 0
+	for i := len(parts) - 1; i >= minIdx && steps < 4; i-- {
+		seg := strings.TrimSpace(parts[i])
+		if seg == "" {
+			continue
+		}
+		steps++
+		if IsGenericBucketDir(seg) {
+			break
+		}
+		// Skip metadata-only ID folder (`tmdb-1061474`, `{tmdbid=1061474}`, `tt5950044`) — ID is extracted separately!
+		if IsMetadataOnlyDir(seg) {
+			continue
+		}
+		// Pure season folder (`S01`, `Season 02`, `第一季（2013）全11集 内封+内嵌字幕 4K+1080P`)
+		if s, ok := ParseSeasonToken(seg); ok {
+			if !hasSeasonHint {
+				hasSeasonHint = true
+				seasonHint = s
+			}
+			continue
+		}
+		// Glued `<SeriesName>S06.Downton.Abbey...` / `好想做一次S01`
+		if m := gluedSeasonDirRx.FindStringSubmatch(seg); len(m) == 4 {
+			sNum := 0
+			if m[2] != "" {
+				sNum, _ = strconv.Atoi(m[2])
+			} else if m[3] != "" {
+				sNum = parseChineseNumber(m[3])
+			}
+			if sNum > 0 && !hasSeasonHint {
+				hasSeasonHint = true
+				seasonHint = sNum
+			}
+			if candTitle := CleanTitleFragment(m[1]); candTitle != "" && seriesHint == "" {
+				seriesHint = candTitle
+			}
+			continue
+		}
+		// Quality/subtitle/codec-only folder (`4K 内封简英字幕 杜比环绕声-无损（BluRay.x265...）`)
+		if isQualityOnlyDir(seg) {
+			continue
+		}
+		if seriesHint == "" {
+			if cleaned := CleanTitleFragment(seg); cleaned != "" {
+				seriesHint = cleaned
 			}
 		}
-		return seriesHint, seasonHint, hasSeasonHint
-	}
-	// Handle glued `<SeriesName>S01` / `<SeriesName> 第一季` folder names like `好想做一次S01`
-	if m := gluedSeasonDirRx.FindStringSubmatch(cur); len(m) == 4 {
-		candTitle := CleanTitleFragment(m[1])
-		sNum := 0
-		if m[2] != "" {
-			sNum, _ = strconv.Atoi(m[2])
-		} else if m[3] != "" {
-			sNum = parseChineseNumber(m[3])
-		}
-		if sNum > 0 {
-			if candTitle == "" && parent != "" {
-				candTitle = CleanTitleFragment(parent)
-			}
-			return candTitle, sNum, true
-		}
-	}
-	seriesHint = CleanTitleFragment(cur)
-	if parent != "" {
-		if s, ok := ParseSeasonToken(parent); ok {
-			hasSeasonHint = true
-			seasonHint = s
+		if seriesHint != "" && (hasSeasonHint || steps >= 2) {
+			break
 		}
 	}
 	return seriesHint, seasonHint, hasSeasonHint
+}
+
+// ExtractDirYear walks up from dirPath to find the closest release year in ancestor folders
+// (supports both half-width `(2025)` and full-width `（2025）`).
+func ExtractDirYear(dirPath string) string {
+	cleanDir := path.Clean("/" + strings.TrimSpace(dirPath))
+	if cleanDir == "/" {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(cleanDir, "/"), "/")
+	minIdx := 0
+	if len(parts) > 1 {
+		minIdx = 1
+	}
+	for i := len(parts) - 1; i >= minIdx && len(parts)-1-i < 4; i-- {
+		seg := strings.TrimSpace(parts[i])
+		if IsGenericBucketDir(seg) {
+			break
+		}
+		if y := extractYear(seg); y != "" {
+			return y
+		}
+	}
+	return ""
 }
 
 func splitBilingualTitle(raw string) (primary, secondary string) {
@@ -263,26 +363,30 @@ func splitBilingualTitle(raw string) (primary, secondary string) {
 
 func CleanTitleFragment(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" {
+	if s == "" || IsMetadataOnlyDir(s) || IsGenericBucketDir(s) {
 		return ""
 	}
-	// Strip CRC32, website ads, file sizes, year ranges (keep start year out of title)
+	// Strip CRC32, website ads, explicit ID tags, @release signatures, file sizes, year ranges
 	s = crc32BracketRx.ReplaceAllString(s, " ")
 	s = websitePrefixRx.ReplaceAllString(s, " ")
+	s = explicitIDTagRx.ReplaceAllString(s, " ")
+	s = atReleaseSigRx.ReplaceAllString(s, " ")
 	s = yearRangeRx.ReplaceAllString(s, " ")
 	s = fileSizeNoiseRx.ReplaceAllString(s, " ")
-	// Keep year out of title cleanup if appended in parentheses
+	// Keep year out of title cleanup if appended in parentheses (half-width or full-width!)
 	s = stdMovieParenRx.ReplaceAllString(s, "$1")
+	s = anyParenYearRx.ReplaceAllString(s, " ")
 	s = releaseGroupRx.ReplaceAllString(s, " ")
 	s = releaseNoiseRx.ReplaceAllString(s, " ")
 	s = cnPackNoiseRx.ReplaceAllString(s, " ")
-	s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
+	s = strings.NewReplacer(".", " ", "_", " ", "+", " ", "，", " ", ",", " ").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
-	s = strings.Trim(s, " -—·_.~|/")
+	s = leadingCatalogRx.ReplaceAllString(s, "$1")
+	s = strings.Trim(s, " -—·_.~|/+,，。：:")
 	// Strip trailing region codes like `shameless us` -> `shameless` (only when multi-word ASCII)
 	if !containsCJK(s) {
 		s = trailingCountryRx.ReplaceAllString(s, "")
-		s = strings.Trim(strings.TrimSpace(s), " -—·_.~|/")
+		s = strings.Trim(strings.TrimSpace(s), " -—·_.~|/+")
 	}
 	if s == "" {
 		// Handle Chinese/Anime release folders & files where the show name itself is inside brackets:
@@ -302,14 +406,14 @@ func CleanTitleFragment(raw string) string {
 			p, _ := splitBilingualTitle(cand)
 			p = cnPackNoiseRx.ReplaceAllString(p, " ")
 			p = strings.Join(strings.Fields(p), " ")
-			p = strings.Trim(p, " -—·_.~|/")
+			p = strings.Trim(p, " -—·_.~|/+")
 			if p != "" {
 				return p
 			}
 		}
 	}
 	p, _ := splitBilingualTitle(s)
-	return strings.Trim(strings.TrimSpace(p), " -—·_.~|/")
+	return strings.Trim(strings.TrimSpace(p), " -—·_.~|/+,，")
 }
 
 func resolveTitleWithDirHint(fileRawTitle, seriesHint string) (primary, alt string) {
@@ -349,6 +453,9 @@ func extractYear(raw string) string {
 	if m := stdMovieParenRx.FindStringSubmatch(raw); len(m) >= 3 {
 		return m[2]
 	}
+	if m := anyParenYearRx.FindStringSubmatch(raw); len(m) >= 2 {
+		return m[1]
+	}
 	if m := stdMovieYearRx.FindStringSubmatch(raw); len(m) >= 3 {
 		return m[2]
 	}
@@ -377,14 +484,21 @@ func ParseMediaItem(dirPath, fileName, scopeKind string) ParsedMedia {
 		return ParsedMedia{Skip: true, RuleID: "skip_extra_sample"}
 	}
 	seriesHint, seasonHint, hasSeasonHint := ExtractDirHints(dirPath)
+	explicitIDs := scraper.ExtractExplicitIDs(dirPath + "/" + fileName)
 	quality := extractQuality(stem)
 	year := extractYear(stem)
 	if year == "" {
-		year = extractYear(path.Base(dirPath))
+		year = ExtractDirYear(dirPath)
 	}
-	if year == "" {
-		if parent := path.Dir(path.Clean("/" + strings.TrimSpace(dirPath))); parent != "/" && parent != "." {
-			year = extractYear(path.Base(parent))
+
+	// Collection wrapper protection (e.g. `/yidong/我的视频/x球大战合集/Star.Wars.1977.mkv`):
+	// When multiple distinct movies live directly inside a `*合集` / `*系列` folder, DO NOT override
+	// each movie's own filename with the collection folder's name!
+	leafBase := path.Base(path.Clean("/" + strings.TrimSpace(dirPath)))
+	movieDirHint := seriesHint
+	if scopeKind == "movie" && IsCollectionWrapperDir(leafBase) {
+		if fc := CleanTitleFragment(stem); fc != "" && len([]rune(fc)) >= 2 {
+			movieDirHint = ""
 		}
 	}
 
@@ -398,17 +512,18 @@ func ParseMediaItem(dirPath, fileName, scopeKind string) ParsedMedia {
 			rawTitle = m[1]
 			year = m[2]
 		}
-		title, alt := resolveTitleWithDirHint(rawTitle, seriesHint)
+		title, alt := resolveTitleWithDirHint(rawTitle, movieDirHint)
 		if title == "" {
 			title = stem
 		}
 		return ParsedMedia{
-			MediaType:  "movie",
-			SeriesName: title,
-			AltTitle:   alt,
-			Year:       year,
-			QualityTag: quality,
-			RuleID:     "standard_movie",
+			MediaType:   "movie",
+			SeriesName:  title,
+			AltTitle:    alt,
+			Year:        year,
+			QualityTag:  quality,
+			RuleID:      "standard_movie",
+			ExplicitIDs: explicitIDs,
 		}
 	}
 
@@ -436,52 +551,52 @@ func ParseMediaItem(dirPath, fileName, scopeKind string) ParsedMedia {
 			sPos = 0
 		}
 		title, alt := resolveTitleWithDirHint(stem[:sPos], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: s, Episode: ep, EndEpisode: endEp, Year: year, QualityTag: quality, RuleID: "standard_tv_s_e"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: s, Episode: ep, EndEpisode: endEp, Year: year, QualityTag: quality, RuleID: "standard_tv_s_e", ExplicitIDs: explicitIDs}
 	}
 	if m := stdTVXRx.FindStringSubmatch(stem); len(m) >= 4 {
 		s, _ := strconv.Atoi(m[2])
 		ep, _ := strconv.Atoi(m[3])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: s, Episode: ep, Year: year, QualityTag: quality, RuleID: "standard_tv_x"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: s, Episode: ep, Year: year, QualityTag: quality, RuleID: "standard_tv_x", ExplicitIDs: explicitIDs}
 	}
 	if m := specialEpRx.FindStringSubmatch(stem); len(m) >= 3 {
 		ep, _ := strconv.Atoi(m[2])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: 0, Episode: ep, Year: year, QualityTag: quality, RuleID: "special_ova_sp"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: 0, Episode: ep, Year: year, QualityTag: quality, RuleID: "special_ova_sp", ExplicitIDs: explicitIDs}
 	}
 	if m := cnEpisodeRx.FindStringSubmatch(stem); len(m) >= 3 {
 		ep := parseChineseNumber(m[2])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "cn_episode"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "cn_episode", ExplicitIDs: explicitIDs}
 	}
 	if m := animeBracketEpRx.FindStringSubmatch(stem); len(m) >= 3 {
 		ep, _ := strconv.Atoi(m[2])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "anime_double_brackets"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "anime_double_brackets", ExplicitIDs: explicitIDs}
 	}
 	if m := animeFansubRx.FindStringSubmatch(stem); len(m) >= 3 {
 		ep, _ := strconv.Atoi(m[2])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "anime_fansub_brackets"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "anime_fansub_brackets", ExplicitIDs: explicitIDs}
 	}
 	if m := simpleDashEpRx.FindStringSubmatch(stem); len(m) >= 3 {
 		ep, _ := strconv.Atoi(m[2])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "simple_dash_episode"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "simple_dash_episode", ExplicitIDs: explicitIDs}
 	}
 	if m := epOnlyRx.FindStringSubmatch(stem); len(m) >= 3 {
 		ep, _ := strconv.Atoi(m[2])
 		title, alt := resolveTitleWithDirHint(m[1], seriesHint)
-		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "ep_prefix"}
+		return ParsedMedia{MediaType: kind, SeriesName: title, AltTitle: alt, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "ep_prefix", ExplicitIDs: explicitIDs}
 	}
 	if m := bareNumberEpRx.FindStringSubmatch(strings.TrimSpace(stem)); len(m) == 2 && seriesHint != "" {
 		ep, _ := strconv.Atoi(m[1])
-		return ParsedMedia{MediaType: kind, SeriesName: seriesHint, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "bare_number_dir_hint"}
+		return ParsedMedia{MediaType: kind, SeriesName: seriesHint, Season: defaultSeason, Episode: ep, Year: year, QualityTag: quality, RuleID: "bare_number_dir_hint", ExplicitIDs: explicitIDs}
 	}
 
 	// Fallback: if dirPath is a movie-like folder and no episode number detected
-	title, alt := resolveTitleWithDirHint(stem, seriesHint)
-	return ParsedMedia{MediaType: "movie", SeriesName: title, AltTitle: alt, Year: year, QualityTag: quality, RuleID: "fallback_movie"}
+	title, alt := resolveTitleWithDirHint(stem, movieDirHint)
+	return ParsedMedia{MediaType: "movie", SeriesName: title, AltTitle: alt, Year: year, QualityTag: quality, RuleID: "fallback_movie", ExplicitIDs: explicitIDs}
 }
 
 // FormatStandardName generates Emby / Jellyfin / Infuse / Kodi standard filenames (adapted from MoviePilot & openlist_scraper).
@@ -783,13 +898,31 @@ func (c *OpenListClient) ReadFile(ctx context.Context, remotePath string, maxByt
 }
 
 type canonicalCacheEntry struct {
-	Title string
-	Year  string
+	Title  string
+	Year   string
+	TmdbID int
+}
+
+type dirConsensus struct {
+	titles    map[string]int
+	titleMeta map[string]canonicalCacheEntry
+	mediaType string
+	seasons   map[int]bool
+	videoCnt  int
+}
+
+func pathDepth(p string) int {
+	clean := strings.Trim(path.Clean("/"+strings.TrimSpace(p)), "/")
+	if clean == "" {
+		return 0
+	}
+	return len(strings.Split(clean, "/"))
 }
 
 // PlanDirectoryRenames walks up to 200 subdirectories (depth 5) under rootDir, parses every movie/TV/anime file
-// using MoviePilot + openlist_scraper rules, optionally resolves canonical bilingual titles via TMDB/Bangumi
-// (once per series), and pairs sibling subtitles/NFO/posters.
+// using MoviePilot + openlist_scraper rules, resolves canonical titles via explicit IDs (`tmdb-1061474`) +
+// fuzzy-scored TMDB/Douban/IMDb/Bangumi SmartMatch, pairs sibling subtitles/NFO/posters, AND plans standardized
+// source-folder & season-folder renames (bottom-up, never touching mount roots or multi-title library buckets!).
 func PlanDirectoryRenames(
 	ctx context.Context,
 	client *OpenListClient,
@@ -809,8 +942,52 @@ func PlanDirectoryRenames(
 	queue := []dirTask{{path: cleanRoot, depth: 0}}
 	visited := 0
 	canonicalCache := map[string]canonicalCacheEntry{}
+	dirStats := map[string]*dirConsensus{}
+	dirSiblings := map[string]map[string]bool{}
 	onlineTimeouts := 0
 	var plan []RenamePlanItem
+
+	recordDirConsensus := func(dir, title, year, mediaType string, tmdbID, season int) {
+		cur := path.Clean("/" + strings.TrimSpace(dir))
+		for cur != "/" && cur != "." {
+			if cur != cleanRoot && !strings.HasPrefix(cur, cleanRoot+"/") {
+				break
+			}
+			ds, ok := dirStats[cur]
+			if !ok {
+				ds = &dirConsensus{
+					titles:    map[string]int{},
+					titleMeta: map[string]canonicalCacheEntry{},
+					mediaType: mediaType,
+					seasons:   map[int]bool{},
+				}
+				dirStats[cur] = ds
+			}
+			key := strings.ToLower(strings.TrimSpace(title))
+			if key != "" {
+				ds.titles[key]++
+				prev := ds.titleMeta[key]
+				if prev.Title == "" {
+					prev.Title = title
+				}
+				if prev.Year == "" && year != "" {
+					prev.Year = year
+				}
+				if prev.TmdbID == 0 && tmdbID > 0 {
+					prev.TmdbID = tmdbID
+				}
+				ds.titleMeta[key] = prev
+			}
+			if season > 0 {
+				ds.seasons[season] = true
+			}
+			ds.videoCnt++
+			if cur == cleanRoot {
+				break
+			}
+			cur = path.Dir(cur)
+		}
+	}
 
 	for len(queue) > 0 && visited < 200 {
 		cur := queue[0]
@@ -825,9 +1002,11 @@ func PlanDirectoryRenames(
 			continue
 		}
 
+		sibSet := map[string]bool{}
 		var videos []OpenListEntry
 		fileSet := map[string]bool{}
 		for _, e := range entries {
+			sibSet[strings.ToLower(e.Name)] = true
 			if e.IsDir {
 				if cur.depth < 5 && !strings.HasPrefix(e.Name, ".") && !strings.HasPrefix(e.Name, "@") {
 					queue = append(queue, dirTask{path: path.Join(cur.path, e.Name), depth: cur.depth + 1})
@@ -839,6 +1018,7 @@ func PlanDirectoryRenames(
 				}
 			}
 		}
+		dirSiblings[cur.path] = sibSet
 		if len(videos) == 0 {
 			continue
 		}
@@ -867,35 +1047,39 @@ func PlanDirectoryRenames(
 
 			canonTitle := p.SeriesName
 			canonYear := p.Year
+			canonTmdbID := p.ExplicitIDs.TmdbID
 			if resolveOnline && sc != nil && onlineTimeouts < 2 {
-				cacheKey := strings.ToLower(p.MediaType + "|" + p.SeriesName + "|" + p.AltTitle + "|" + p.Year)
+				cacheKey := strings.ToLower(fmt.Sprintf("%s|%s|%s|%s|%d|%d|%d|%s",
+					p.MediaType, p.SeriesName, p.AltTitle, p.Year,
+					p.ExplicitIDs.TmdbID, p.ExplicitIDs.BangumiID, p.ExplicitIDs.DoubanID, p.ExplicitIDs.ImdbID))
 				if cached, ok := canonicalCache[cacheKey]; ok {
-					canonTitle, canonYear = cached.Title, cached.Year
+					canonTitle, canonYear, canonTmdbID = cached.Title, cached.Year, cached.TmdbID
 				} else {
 					var yrPtr *int
 					if y, err := strconv.Atoi(p.Year); err == nil && y > 1900 {
 						yrPtr = &y
 					}
-					// Dual-title lookup: try primary (Chinese) first, then AltTitle (English original) if needed
-					lookupCtx, cancelLookup := context.WithTimeout(ctx, 6*time.Second)
+					lookupCtx, cancelLookup := context.WithTimeout(ctx, 8*time.Second)
 					startLookup := time.Now()
-					cands := sc.SearchCandidates(lookupCtx, p.MediaType, p.SeriesName, yrPtr)
-					if len(cands) == 0 && strings.TrimSpace(p.AltTitle) != "" && lookupCtx.Err() == nil {
-						cands = sc.SearchCandidates(lookupCtx, p.MediaType, p.AltTitle, yrPtr)
-					}
+					best, _ := sc.SmartMatch(lookupCtx, p.MediaType, p.SeriesName, p.AltTitle, yrPtr, p.ExplicitIDs)
 					cancelLookup()
-					if len(cands) > 0 && strings.TrimSpace(cands[0].Title) != "" {
-						canonTitle = cands[0].Title
-						if cands[0].Year != nil && *cands[0].Year > 0 {
-							canonYear = strconv.Itoa(*cands[0].Year)
+					if best != nil && strings.TrimSpace(best.Title) != "" {
+						canonTitle = best.Title
+						if best.Year != nil && *best.Year > 0 {
+							canonYear = strconv.Itoa(*best.Year)
+						}
+						if best.Source == "tmdb" && best.ExternalID > 0 {
+							canonTmdbID = best.ExternalID
 						}
 						onlineTimeouts = 0
-					} else if time.Since(startLookup) >= 5*time.Second {
+					} else if time.Since(startLookup) >= 7*time.Second {
 						onlineTimeouts++
 					}
-					canonicalCache[cacheKey] = canonicalCacheEntry{Title: canonTitle, Year: canonYear}
+					canonicalCache[cacheKey] = canonicalCacheEntry{Title: canonTitle, Year: canonYear, TmdbID: canonTmdbID}
 				}
 			}
+
+			recordDirConsensus(cur.path, canonTitle, canonYear, p.MediaType, canonTmdbID, p.Season)
 
 			ext := path.Ext(v.Name)
 			targetName := FormatStandardName(p, canonTitle, canonYear, ext, maxEp)
@@ -923,6 +1107,7 @@ func PlanDirectoryRenames(
 				NewPath:        path.Join(cur.path, targetName),
 				SrcName:        v.Name,
 				NewName:        targetName,
+				IsDir:          false,
 				IsSidecar:      false,
 				MediaType:      p.MediaType,
 				CanonicalTitle: canonTitle,
@@ -966,6 +1151,7 @@ func PlanDirectoryRenames(
 					NewPath:        path.Join(cur.path, newSidecar),
 					SrcName:        e.Name,
 					NewName:        newSidecar,
+					IsDir:          false,
 					IsSidecar:      true,
 					MediaType:      p.MediaType,
 					CanonicalTitle: canonTitle,
@@ -976,14 +1162,136 @@ func PlanDirectoryRenames(
 			}
 		}
 	}
+
+	// Stage 2: Plan standardized source-folder & season-folder renames (deepest-first safe order!).
+	// Examples:
+	//   - `/yidong/我的视频/超人（2025）` -> `/yidong/我的视频/超人 (2025)`
+	//   - `/yidong/我的视频/美剧.V世代.1-2季，第2季更新` -> `/yidong/我的视频/V世代 (2023)`
+	//   - `/夸克/我的视频/唐顿庄园+六季合集+cXcY@FRDS/唐顿庄园S06.Downton.Abbey.2015...` -> `唐顿庄园 (2010)/Season 06`
+	//   - `/夸克/来自：分享/R 瑞克和莫D 1-8季.../第一季（2013）全11集...` -> `瑞克和莫蒂 (2013)/Season 01`
+	// NEVER renames mount roots (`/yidong`), generic buckets (`我的视频`), or multi-title folders (`x球大战合集`)!
+	var candidateDirs []string
+	for d := range dirStats {
+		candidateDirs = append(candidateDirs, d)
+	}
+	sort.Slice(candidateDirs, func(i, j int) bool {
+		di, dj := pathDepth(candidateDirs[i]), pathDepth(candidateDirs[j])
+		if di != dj {
+			return di > dj // deepest first!
+		}
+		return candidateDirs[i] < candidateDirs[j]
+	})
+
+	for _, dirPath := range candidateDirs {
+		if pathDepth(dirPath) < 2 {
+			continue // Never rename `/` or mount roots like `/yidong` or `/夸克`!
+		}
+		base := path.Base(dirPath)
+		parent := path.Dir(dirPath)
+		if IsGenericBucketDir(base) || isQualityOnlyDir(base) {
+			continue
+		}
+		ds := dirStats[dirPath]
+		// Only rename a folder when ALL videos inside it belong to ONE single canonical title!
+		if ds == nil || len(ds.titles) != 1 || ds.videoCnt == 0 {
+			continue
+		}
+		var meta canonicalCacheEntry
+		for _, m := range ds.titleMeta {
+			meta = m
+		}
+		if SanitizeFilename(meta.Title) == "" {
+			continue
+		}
+
+		var targetDirName string
+		// Case A: Explicit metadata-only subfolder like `超人(2025)/tmdb-1061474` -> keep clean ID tag `超人 (2025) {tmdb-1061474}`
+		// ONLY leave untouched if parent is already the movie folder, OR normalize parent to `超人 (2025)` and keep `tmdb-1061474` intact?
+		// Better: if it's a pure `tmdb-1061474` folder under `超人(2025)`, preserve the ID while cleaning its name!
+		if IsMetadataOnlyDir(base) {
+			continue // Preserve `tmdb-1061474` metadata folder intact; its parent `超人(2025)` gets cleanly renamed to `超人 (2025)`!
+		}
+
+		// Case B: Season folder inside a TV/Anime show (`S01`, `第一季（2013）全11集...`, `唐顿庄园S06.Downton.Abbey...`)
+		isSeasonFolder := false
+		seasonNum := 0
+		if s, ok := ParseSeasonToken(base); ok {
+			isSeasonFolder = true
+			seasonNum = s
+		} else if m := gluedSeasonDirRx.FindStringSubmatch(base); len(m) == 4 {
+			if m[2] != "" {
+				seasonNum, _ = strconv.Atoi(m[2])
+			} else if m[3] != "" {
+				seasonNum = parseChineseNumber(m[3])
+			}
+			if seasonNum > 0 {
+				isSeasonFolder = true
+			}
+		}
+
+		if isSeasonFolder && ds.mediaType != "movie" {
+			if seasonNum == 0 {
+				targetDirName = "Specials"
+			} else {
+				targetDirName = fmt.Sprintf("Season %02d", seasonNum)
+			}
+		} else {
+			// Case C: Movie or TV/Anime source folder (`超人（2025）`, `美剧.V世代.1-2季，第2季更新`, `R 瑞克和莫D 1-8季...`)
+			// Skip if parent folder ALSO represents the exact same single movie/show (avoid renaming nested subfolder redundantly)
+			if parentDS, ok := dirStats[parent]; ok && len(parentDS.titles) == 1 && pathDepth(parent) >= 2 && !IsGenericBucketDir(path.Base(parent)) {
+				if _, same := parentDS.titles[strings.ToLower(strings.TrimSpace(meta.Title))]; same {
+					continue
+				}
+			}
+			cleanTitle := SanitizeFilename(meta.Title)
+			if meta.Year != "" {
+				targetDirName = fmt.Sprintf("%s (%s)", cleanTitle, meta.Year)
+			} else {
+				targetDirName = cleanTitle
+			}
+		}
+
+		if targetDirName == "" || targetDirName == base {
+			continue
+		}
+		// Prevent collision with existing sibling in parent directory
+		if parentSibs, ok := dirSiblings[parent]; ok && parentSibs[strings.ToLower(targetDirName)] {
+			continue
+		}
+		if dirSiblings[parent] == nil {
+			dirSiblings[parent] = map[string]bool{}
+		}
+		dirSiblings[parent][strings.ToLower(targetDirName)] = true
+
+		plan = append(plan, RenamePlanItem{
+			DirPath:        parent,
+			OldPath:        dirPath,
+			NewPath:        path.Join(parent, targetDirName),
+			SrcName:        base,
+			NewName:        targetDirName,
+			IsDir:          true,
+			IsSidecar:      false,
+			MediaType:      ds.mediaType,
+			CanonicalTitle: meta.Title,
+			Year:           meta.Year,
+			Season:         seasonNum,
+		})
+	}
+
 	return plan, nil
 }
 
 func ApplyPlan(ctx context.Context, client *OpenListClient, items []RenamePlanItem) ApplyResult {
 	byDir := map[string][][2]string{}
 	var dirOrder []string
+	var folderItems []RenamePlanItem
+
 	for _, it := range items {
 		if it.SrcName == "" || it.NewName == "" || it.SrcName == it.NewName {
+			continue
+		}
+		if it.IsDir {
+			folderItems = append(folderItems, it)
 			continue
 		}
 		if _, ok := byDir[it.DirPath]; !ok {
@@ -991,6 +1299,8 @@ func ApplyPlan(ctx context.Context, client *OpenListClient, items []RenamePlanIt
 		}
 		byDir[it.DirPath] = append(byDir[it.DirPath], [2]string{it.SrcName, it.NewName})
 	}
+
+	// Step 1: Rename files FIRST while their current directory paths are still valid!
 	sort.Strings(dirOrder)
 	var out ApplyResult
 	for _, dir := range dirOrder {
@@ -999,6 +1309,24 @@ func ApplyPlan(ctx context.Context, client *OpenListClient, items []RenamePlanIt
 		out.Renamed += okCount
 		out.Failed += len(pairs) - okCount
 		out.Errors = append(out.Errors, errs...)
+	}
+
+	// Step 2: Rename folders BOTTOM-UP (deepest path first: Season folder BEFORE parent show folder!)
+	sort.Slice(folderItems, func(i, j int) bool {
+		di, dj := pathDepth(folderItems[i].OldPath), pathDepth(folderItems[j].OldPath)
+		if di != dj {
+			return di > dj
+		}
+		return folderItems[i].OldPath > folderItems[j].OldPath
+	})
+	for _, fi := range folderItems {
+		if err := client.RenameOne(ctx, fi.OldPath, fi.NewName); err == nil {
+			out.Renamed++
+			out.RenamedDirs = append(out.RenamedDirs, [2]string{fi.OldPath, fi.NewPath})
+		} else {
+			out.Failed++
+			out.Errors = append(out.Errors, fmt.Sprintf("[dir] %s -> %s: %v", fi.SrcName, fi.NewName, err))
+		}
 	}
 	return out
 }

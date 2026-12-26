@@ -1963,7 +1963,7 @@
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div>
             <div style="font-size:13.5px;font-weight:700;">无中心 .glass/ 云端元数据增量同步</div>
-            <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">各端保留独立 SQLite，自动通过云盘 /.glass/ 同步进度、收藏、歌单与批注</div>
+            <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px;">开启后每两分钟通过选定站点的 /.glass/ 同步进度、收藏、歌单与批注。切换到其他站点时暂停。${sc.enabled && sc.site_id !== SITE_ID ? '（已暂停）' : ''}</div>
           </div>
           <span class="pill ${sc.enabled ? 'pill-success' : 'pill-muted'}">${sc.enabled ? '自动同步已开启' : '未开启'}</span>
         </div>
@@ -2341,10 +2341,12 @@
     };
     const togSync = document.getElementById('toggleGlassSyncBtn');
     if (togSync) togSync.onclick = async () => {
-      const next = Object.assign({}, state.syncConfig, { enabled: !state.syncConfig.enabled });
-      await apiFetch('/v1/sync/config', { method: 'POST', body: JSON.stringify(next) });
-      await refreshAppState(true);
-      showToast(next.enabled ? '已开启 .glass/ 云端同步' : '已关闭云端同步');
+      const next = { ...state.syncConfig, site_id: SITE_ID, enabled: !state.syncConfig.enabled };
+      try {
+        await apiFetch('/v1/sync/config', { method: 'POST', body: JSON.stringify(next) });
+        await refreshAppState(true);
+        showToast(next.enabled ? '已开启当前站点的定时同步' : '已关闭云端同步');
+      } catch (e) { showToast('未能更改同步设置：' + e.message); }
     };
     const runSync = document.getElementById('runGlassSyncNowBtn');
     if (runSync) runSync.onclick = async () => {

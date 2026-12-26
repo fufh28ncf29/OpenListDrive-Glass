@@ -32,7 +32,7 @@ func main() {
 
 	srv := api.New(store, *token)
 	if *deviceID != "" {
-		srv.SyncCfg.DeviceID = *deviceID
+		srv.SetDeviceID(*deviceID)
 	}
 	boundPort, err := srv.Start(*port)
 	if err != nil {

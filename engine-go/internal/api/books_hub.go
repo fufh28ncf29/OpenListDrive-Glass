@@ -607,7 +607,7 @@ func (s *Server) registerBooksHub() {
 			PositionSec: req.Fraction,
 			DurationSec: 1.0,
 			CfiOrPage:   req.Cfi,
-			DeviceID:    s.SyncCfg.DeviceID,
+			DeviceID:    s.syncConfig().DeviceID,
 			UpdatedAt:   float64(time.Now().Unix()),
 		})
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})

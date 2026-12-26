@@ -207,7 +207,7 @@ func (s *Server) registerNeoPlayer() {
 			raw, _ := json.Marshal(fav)
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
 				EntityType: "favorite", EntityKey: fav.SiteID + "|" + db.NormalizePath(fav.RemotePath),
-				Payload: string(raw), Deleted: fav.Deleted, DeviceID: s.SyncCfg.DeviceID,
+				Payload: string(raw), Deleted: fav.Deleted, DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "favorite": fav})
 		case http.MethodDelete:
@@ -224,7 +224,7 @@ func (s *Server) registerNeoPlayer() {
 			raw, _ := json.Marshal(fav)
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
 				EntityType: "favorite", EntityKey: fav.SiteID + "|" + db.NormalizePath(fav.RemotePath),
-				Payload: string(raw), Deleted: true, DeviceID: s.SyncCfg.DeviceID,
+				Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		default:
@@ -255,7 +255,7 @@ func (s *Server) registerNeoPlayer() {
 			raw, _ := json.Marshal(pl)
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
 				EntityType: "playlist", EntityKey: pl.PlaylistID,
-				Payload: string(raw), Deleted: pl.Deleted, DeviceID: s.SyncCfg.DeviceID,
+				Payload: string(raw), Deleted: pl.Deleted, DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "playlist": pl})
 		case http.MethodDelete:
@@ -266,7 +266,7 @@ func (s *Server) registerNeoPlayer() {
 			}
 			raw, _ := json.Marshal(db.PlaylistRow{PlaylistID: id, Deleted: true})
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "playlist", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.SyncCfg.DeviceID,
+				EntityType: "playlist", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		default:

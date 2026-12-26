@@ -29,7 +29,7 @@ type Server struct {
 	Scraper        *scraper.Scraper
 	SyncRunner     *syncmeta.CloudRunner
 	Token          string
-	SyncCfg        syncmeta.SyncConfig
+	settings       syncSettings
 	mux            *http.ServeMux
 	ln             net.Listener
 	httpSrv        *http.Server
@@ -89,12 +89,12 @@ func New(store *db.Store, token string) *Server {
 		Scraper:        scraper.New(scraper.Config{}),
 		SyncRunner:     syncmeta.NewCloudRunner(),
 		Token:          token,
-		SyncCfg:        syncmeta.DefaultConfig("local-device"),
 		mux:            http.NewServeMux(),
 		cinemaSessions: make(map[string]cinemaOpenListSession),
 		app:            newAppRuntimeState(),
 		nas:            newNasSessionManager(),
 	}
+	s.loadSyncSettings()
 	s.registerRoutes()
 	return s
 }
@@ -111,6 +111,9 @@ func (s *Server) Start(port int) (int, error) {
 }
 
 func (s *Server) Close() error {
+	s.settings.mu.Lock()
+	s.settings.closed = true
+	s.settings.mu.Unlock()
 	if s.SyncRunner != nil {
 		s.SyncRunner.StopPeriodic()
 	}
@@ -330,7 +333,7 @@ func (s *Server) registerRoutes() {
 		raw, _ := json.Marshal(enr)
 		_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
 			EntityType: "enrichment", EntityKey: enr.SiteID + "|" + enr.RemotePath,
-			Payload: string(raw), DeviceID: s.SyncCfg.DeviceID,
+			Payload: string(raw), DeviceID: s.syncConfig().DeviceID,
 		})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"enrichment": enr,
@@ -451,7 +454,7 @@ func (s *Server) registerRoutes() {
 			}
 			raw, _ := json.Marshal(sc)
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "scope", EntityKey: sc.ScopeID, Payload: string(raw), DeviceID: s.SyncCfg.DeviceID,
+				EntityType: "scope", EntityKey: sc.ScopeID, Payload: string(raw), DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		case http.MethodDelete:
@@ -462,7 +465,7 @@ func (s *Server) registerRoutes() {
 			}
 			raw, _ := json.Marshal(db.LibraryScope{ScopeID: id})
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "scope", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.SyncCfg.DeviceID,
+				EntityType: "scope", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		}
@@ -484,7 +487,7 @@ func (s *Server) registerRoutes() {
 				return
 			}
 			if p.DeviceID == "" {
-				p.DeviceID = s.SyncCfg.DeviceID
+				p.DeviceID = s.syncConfig().DeviceID
 			}
 			if err := s.Store.UpsertProgress(r.Context(), p); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -519,7 +522,7 @@ func (s *Server) registerRoutes() {
 			}
 			raw, _ := json.Marshal(h)
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "highlight", EntityKey: h.ID, Payload: string(raw), DeviceID: s.SyncCfg.DeviceID,
+				EntityType: "highlight", EntityKey: h.ID, Payload: string(raw), DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		case http.MethodDelete:
@@ -530,7 +533,7 @@ func (s *Server) registerRoutes() {
 			}
 			raw, _ := json.Marshal(db.BookHighlight{ID: id, Deleted: true})
 			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "highlight", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.SyncCfg.DeviceID,
+				EntityType: "highlight", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		}
@@ -539,28 +542,31 @@ func (s *Server) registerRoutes() {
 	// Serverless `.glass/` cross-device incremental sync endpoints
 	s.mux.HandleFunc("/v1/sync/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost || r.Method == http.MethodPut {
-			var cfg syncmeta.SyncConfig
+			cfg := s.syncConfig()
 			if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			s.SyncCfg = cfg
+			if err := s.configureSync(r.Context(), cfg); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"config":   s.SyncCfg,
+			"config":   s.syncConfig(),
 			"manifest": syncmeta.BuildManifest(),
 		})
 	})
 
 	s.mux.HandleFunc("/v1/sync/export-delta", func(w http.ResponseWriter, r *http.Request) {
 		afterSeq, _ := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
-		jsonl, endSeq, count, err := syncmeta.ExportDeltaJSONL(r.Context(), s.Store, s.SyncCfg, afterSeq, 1000)
+		jsonl, endSeq, count, err := syncmeta.ExportDeltaJSONL(r.Context(), s.Store, s.syncConfig(), afterSeq, 1000)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"cloud_path": syncmeta.DeltaCloudPath(s.SyncCfg.CloudRoot, s.SyncCfg.DeviceID, endSeq),
+			"cloud_path": syncmeta.DeltaCloudPath(s.syncConfig().CloudRoot, s.syncConfig().DeviceID, endSeq),
 			"end_seq":    endSeq,
 			"count":      count,
 			"jsonl":      string(jsonl),
@@ -576,7 +582,7 @@ func (s *Server) registerRoutes() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		rep, err := syncmeta.ApplyPeerDeltaJSONL(r.Context(), s.Store, s.SyncCfg, req.PeerDeviceID, []byte(req.JSONL))
+		rep, err := syncmeta.ApplyPeerDeltaJSONL(r.Context(), s.Store, s.syncConfig(), req.PeerDeviceID, []byte(req.JSONL))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -591,13 +597,15 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		if req.Config.DeviceID == "" {
-			req.Config = s.SyncCfg
+			req.Config = s.syncConfig()
 		}
 		if strings.TrimSpace(req.OpenListBaseURL) == "" {
-			s.app.mu.RLock()
-			activeSite := s.app.host.ActiveSiteID
-			s.app.mu.RUnlock()
-			req.OpenListBaseURL, req.OpenListToken = s.resolveOpenListSession(activeSite, "", "")
+			target, ok := s.syncTarget(req.SiteID)
+			if !ok {
+				http.Error(w, "sync site unavailable", http.StatusConflict)
+				return
+			}
+			req.OpenListBaseURL, req.OpenListToken = target.OpenListBaseURL, target.OpenListToken
 		}
 		sum, err := s.SyncRunner.RunOnce(r.Context(), s.Store, req)
 		if err != nil {
@@ -617,20 +625,23 @@ func (s *Server) registerRoutes() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if !req.Enable {
-			s.SyncRunner.StopPeriodic()
-			_ = json.NewEncoder(w).Encode(map[string]any{"running": false})
+		cfg := s.syncConfig()
+		cfg.Enabled = req.Enable
+		if req.Enable {
+			target, ok := s.syncTarget(req.SyncRequest.SiteID)
+			if !ok || (req.SyncRequest.OpenListBaseURL != "" && strings.TrimRight(req.SyncRequest.OpenListBaseURL, "/") != target.OpenListBaseURL) {
+				http.Error(w, "connect the requested site before enabling sync", http.StatusConflict)
+				return
+			}
+			cfg.SiteID = target.SiteID
+			cfg.IntervalSeconds = req.IntervalSeconds
+			if req.SyncRequest.Config.CloudRoot != "" { cfg.CloudRoot = req.SyncRequest.Config.CloudRoot }
+		}
+		if err := s.configureSync(r.Context(), cfg); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if req.SyncRequest.Config.DeviceID == "" {
-			req.SyncRequest.Config = s.SyncCfg
-		}
-		interval := time.Duration(req.IntervalSeconds) * time.Second
-		if interval < 15*time.Second {
-			interval = 120 * time.Second
-		}
-		s.SyncRunner.StartPeriodic(s.Store, req.SyncRequest, interval)
-		_ = json.NewEncoder(w).Encode(map[string]any{"running": true, "interval_seconds": int(interval.Seconds())})
+		_ = json.NewEncoder(w).Encode(map[string]any{"running": req.Enable, "interval_seconds": s.syncConfig().IntervalSeconds})
 	})
 
 	s.mux.HandleFunc("/v1/sync/status", func(w http.ResponseWriter, r *http.Request) {
@@ -639,7 +650,7 @@ func (s *Server) registerRoutes() {
 			"running":    running,
 			"last_sync":  last,
 			"last_error": lastErr,
-			"config":     s.SyncCfg,
+			"config":     s.syncConfig(),
 		})
 	})
 }

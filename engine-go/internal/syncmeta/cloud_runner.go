@@ -19,6 +19,7 @@ import (
 
 // CloudSyncRequest defines one synchronization pass against an OpenList instance's `/.glass/` folder.
 type CloudSyncRequest struct {
+	SiteID string `json:"site_id,omitempty"`
 	OpenListBaseURL string     `json:"openlist_base_url"`
 	OpenListToken   string     `json:"openlist_token"`
 	Config          SyncConfig `json:"config"`

@@ -558,6 +558,7 @@ func (s *Server) registerAppHub() {
 		}
 		s.app.host.UpdatedAt = time.Now().Unix()
 		s.app.mu.Unlock()
+		s.reconcileSync()
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,
@@ -625,6 +626,7 @@ func (s *Server) registerAppHub() {
 		}
 		s.app.host.UpdatedAt = time.Now().Unix()
 		s.app.mu.Unlock()
+		s.reconcileSync()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	})
 
@@ -642,7 +644,7 @@ func (s *Server) registerAppHub() {
 		olURL, _ := s.resolveOpenListSession(hostCopy.ActiveSiteID, "", "")
 		prefs, _ := s.Store.GetAppPrefs(ctx)
 		scopes, _ := s.Store.ListScopes(ctx, hostCopy.ActiveSiteID, "")
-		syncCfg := s.SyncCfg
+		syncCfg := s.syncConfig()
 		nasDevs, _ := s.Store.ListNasDevices(ctx)
 
 		_ = json.NewEncoder(w).Encode(map[string]any{

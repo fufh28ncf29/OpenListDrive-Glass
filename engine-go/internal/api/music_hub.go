@@ -840,7 +840,7 @@ func (s *Server) registerMusicHub() {
 			Kind:        "music",
 			PositionSec: req.PositionSec,
 			DurationSec: req.DurationSec,
-			DeviceID:    s.SyncCfg.DeviceID,
+			DeviceID:    s.syncConfig().DeviceID,
 			UpdatedAt:   float64(time.Now().Unix()),
 		})
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})

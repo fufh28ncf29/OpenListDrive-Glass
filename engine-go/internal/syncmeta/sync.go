@@ -35,6 +35,8 @@ type ScopeToggles struct {
 }
 
 type SyncConfig struct {
+	IntervalSeconds int `json:"interval_seconds,omitempty"`
+	SiteID string `json:"site_id,omitempty"`
 	Enabled   bool         `json:"enabled"`
 	DeviceID  string       `json:"device_id"`
 	CloudRoot string       `json:"cloud_root"` // default "/.glass"
@@ -70,6 +72,7 @@ type PullReport struct {
 func DefaultConfig(deviceID string) SyncConfig {
 	return SyncConfig{
 		Enabled:   false,
+		IntervalSeconds: 120,
 		DeviceID:  deviceID,
 		CloudRoot: "/.glass",
 		Scopes: ScopeToggles{

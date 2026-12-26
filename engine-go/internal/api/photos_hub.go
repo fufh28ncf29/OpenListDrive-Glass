@@ -376,7 +376,7 @@ func (s *Server) registerPhotosHub() {
 		ctx := r.Context()
 
 		if req.Delete && strings.TrimSpace(req.ScopeID) != "" {
-			if err := s.Store.DeleteScope(ctx, req.ScopeID); err != nil {
+			if err := s.localLibrary().DeleteScope(ctx, req.ScopeID); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -399,7 +399,7 @@ func (s *Server) registerPhotosHub() {
 			}
 			label = base
 		}
-		if err := s.Store.UpsertScope(ctx, db.LibraryScope{
+		if err := s.localLibrary().UpsertScope(ctx, db.LibraryScope{
 			ScopeID:  scopeID,
 			SiteID:   req.SiteID,
 			RootPath: normRoot,
@@ -809,7 +809,7 @@ func (s *Server) registerPhotosHub() {
 			req.SiteID = "local-openlist"
 		}
 		norm := db.NormalizePath(req.RemotePath)
-		err := s.Store.SetFavorite(r.Context(), db.FavoriteRow{
+		err := s.localLibrary().SetFavorite(r.Context(), db.FavoriteRow{
 			SiteID:     req.SiteID,
 			RemotePath: norm,
 			Kind:       "photo",

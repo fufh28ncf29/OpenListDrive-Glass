@@ -1029,13 +1029,21 @@ func (s *Store) ListScopes(ctx context.Context, siteID, kind string) ([]LibraryS
 func (s *Store) DeleteScope(ctx context.Context, scopeID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM library_scopes WHERE scope_id = ?", scopeID)
+	return writeDeleteScope(ctx, s.db, scopeID)
+}
+
+func writeDeleteScope(ctx context.Context, dst sqlWriter, scopeID string) error {
+	_, err := dst.ExecContext(ctx, "DELETE FROM library_scopes WHERE scope_id = ?", scopeID)
 	return err
 }
 
 func (s *Store) UpsertEnrichment(ctx context.Context, row MediaEnrichment) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeUpsertEnrichment(ctx, s.db, row)
+}
+
+func writeUpsertEnrichment(ctx context.Context, dst sqlWriter, row MediaEnrichment) error {
 	if row.UpdatedAt == 0 {
 		row.UpdatedAt = float64(time.Now().Unix())
 	}
@@ -1046,7 +1054,7 @@ func (s *Store) UpsertEnrichment(ctx context.Context, row MediaEnrichment) error
 	if row.ManualLocked {
 		locked = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT OR REPLACE INTO media_enrichment
 		(site_id, remote_path, kind, title, original_title, year, overview, rating,
 		 tmdb_id, bangumi_id, season_num, episode_num, poster_url, backdrop_url, genres, cast_json, source, manual_locked, updated_at)
@@ -1126,13 +1134,17 @@ func (s *Store) ListAssetTags(ctx context.Context, siteID, kind string) (map[str
 func (s *Store) UpsertProgress(ctx context.Context, p PlaybackProgress) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeUpsertProgress(ctx, s.db, p)
+}
+
+func writeUpsertProgress(ctx context.Context, dst sqlWriter, p PlaybackProgress) error {
 	if p.UpdatedAt == 0 {
 		p.UpdatedAt = float64(time.Now().Unix())
 	}
 	if p.BookmarksJSON == "" {
 		p.BookmarksJSON = "[]"
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT OR REPLACE INTO playback_progress
 		(site_id, remote_path, kind, position_sec, duration_sec, cfi_or_page, bookmarks_json, subtitle_pref, audio_pref, device_id, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1185,6 +1197,10 @@ func (s *Store) ListRecentProgress(ctx context.Context, siteID, kind string, lim
 func (s *Store) UpsertHighlight(ctx context.Context, h BookHighlight) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeUpsertHighlight(ctx, s.db, h)
+}
+
+func writeUpsertHighlight(ctx context.Context, dst sqlWriter, h BookHighlight) error {
 	now := float64(time.Now().Unix())
 	if h.CreatedAt == 0 {
 		h.CreatedAt = now
@@ -1199,7 +1215,7 @@ func (s *Store) UpsertHighlight(ctx context.Context, h BookHighlight) error {
 	if h.Deleted {
 		del = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT INTO book_highlights
 		(id, site_id, remote_path, cfi, color, quote, note, chapter, deleted, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
@@ -1239,14 +1255,22 @@ func (s *Store) ListHighlights(ctx context.Context, siteID, remotePath string) (
 func (s *Store) DeleteHighlight(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeDeleteHighlight(ctx, s.db, id)
+}
+
+func writeDeleteHighlight(ctx context.Context, dst sqlWriter, id string) error {
 	// Tombstone soft-delete so cross-device .glass/ sync propagates deletions cleanly!
-	_, err := s.db.ExecContext(ctx, "UPDATE book_highlights SET deleted = 1, updated_at = ? WHERE id = ?", float64(time.Now().Unix()), id)
+	_, err := dst.ExecContext(ctx, "UPDATE book_highlights SET deleted = 1, updated_at = ? WHERE id = ?", float64(time.Now().Unix()), id)
 	return err
 }
 
 func (s *Store) AppendSyncOutbox(ctx context.Context, row SyncOutboxRow) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeAppendSyncOutbox(ctx, s.db, row)
+}
+
+func writeAppendSyncOutbox(ctx context.Context, dst sqlWriter, row SyncOutboxRow) (int64, error) {
 	if row.UpdatedAt == 0 {
 		row.UpdatedAt = float64(time.Now().Unix())
 	}
@@ -1254,7 +1278,7 @@ func (s *Store) AppendSyncOutbox(ctx context.Context, row SyncOutboxRow) (int64,
 	if row.Deleted {
 		del = 1
 	}
-	res, err := s.db.ExecContext(ctx, `
+	res, err := dst.ExecContext(ctx, `
 		INSERT INTO sync_outbox(entity_type, entity_key, payload, deleted, device_id, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		row.EntityType, row.EntityKey, row.Payload, del, row.DeviceID, row.UpdatedAt)
@@ -1385,6 +1409,10 @@ type FavoriteRow struct {
 func (s *Store) SetFavorite(ctx context.Context, fav FavoriteRow) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeSetFavorite(ctx, s.db, fav)
+}
+
+func writeSetFavorite(ctx context.Context, dst sqlWriter, fav FavoriteRow) error {
 	if fav.UpdatedAt == 0 {
 		fav.UpdatedAt = float64(time.Now().Unix())
 	}
@@ -1395,7 +1423,7 @@ func (s *Store) SetFavorite(ctx context.Context, fav FavoriteRow) error {
 	if fav.Deleted {
 		del = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT INTO favorites(site_id, remote_path, kind, deleted, updated_at)
 		VALUES (?, ?, ?, ?, ?) ON CONFLICT(site_id,remote_path) DO UPDATE SET
 		kind=excluded.kind, deleted=excluded.deleted, updated_at=excluded.updated_at
@@ -1449,6 +1477,10 @@ type PlaylistRow struct {
 func (s *Store) UpsertPlaylist(ctx context.Context, pl PlaylistRow) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeUpsertPlaylist(ctx, s.db, pl)
+}
+
+func writeUpsertPlaylist(ctx context.Context, dst sqlWriter, pl PlaylistRow) error {
 	if pl.UpdatedAt == 0 {
 		pl.UpdatedAt = float64(time.Now().Unix())
 	}
@@ -1462,7 +1494,7 @@ func (s *Store) UpsertPlaylist(ctx context.Context, pl PlaylistRow) error {
 	if pl.Deleted {
 		del = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := dst.ExecContext(ctx, `
 		INSERT INTO music_playlists(playlist_id, site_id, name, kind, tracks_json, deleted, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_id) DO UPDATE SET
 		site_id=CASE WHEN excluded.deleted=1 THEN music_playlists.site_id ELSE excluded.site_id END,
@@ -1508,7 +1540,11 @@ func (s *Store) ListPlaylists(ctx context.Context, siteID, kind string) ([]Playl
 func (s *Store) DeletePlaylist(ctx context.Context, playlistID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `UPDATE music_playlists SET deleted = 1, updated_at = ? WHERE playlist_id = ?`,
+	return writeDeletePlaylist(ctx, s.db, playlistID)
+}
+
+func writeDeletePlaylist(ctx context.Context, dst sqlWriter, playlistID string) error {
+	_, err := dst.ExecContext(ctx, `UPDATE music_playlists SET deleted = 1, updated_at = ? WHERE playlist_id = ?`,
 		float64(time.Now().Unix()), playlistID)
 	return err
 }

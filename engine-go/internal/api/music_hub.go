@@ -373,7 +373,7 @@ func (s *Server) registerMusicHub() {
 		ctx := r.Context()
 
 		if req.Delete && strings.TrimSpace(req.ScopeID) != "" {
-			if err := s.Store.DeleteScope(ctx, req.ScopeID); err != nil {
+			if err := s.localLibrary().DeleteScope(ctx, req.ScopeID); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -396,7 +396,7 @@ func (s *Server) registerMusicHub() {
 			}
 			label = base
 		}
-		if err := s.Store.UpsertScope(ctx, db.LibraryScope{
+		if err := s.localLibrary().UpsertScope(ctx, db.LibraryScope{
 			ScopeID:  scopeID,
 			SiteID:   req.SiteID,
 			RootPath: normRoot,
@@ -800,7 +800,7 @@ func (s *Server) registerMusicHub() {
 			req.SiteID = "local-openlist"
 		}
 		norm := db.NormalizePath(req.RemotePath)
-		err := s.Store.SetFavorite(r.Context(), db.FavoriteRow{
+		err := s.localLibrary().SetFavorite(r.Context(), db.FavoriteRow{
 			SiteID:     req.SiteID,
 			RemotePath: norm,
 			Kind:       "music",
@@ -834,7 +834,7 @@ func (s *Server) registerMusicHub() {
 			req.SiteID = "local-openlist"
 		}
 		norm := db.NormalizePath(req.RemotePath)
-		_ = s.Store.UpsertProgress(r.Context(), db.PlaybackProgress{
+		if err := s.localLibrary().UpsertProgress(r.Context(), db.PlaybackProgress{
 			SiteID:      req.SiteID,
 			RemotePath:  norm,
 			Kind:        "music",
@@ -842,7 +842,10 @@ func (s *Server) registerMusicHub() {
 			DurationSec: req.DurationSec,
 			DeviceID:    s.syncConfig().DeviceID,
 			UpdatedAt:   float64(time.Now().Unix()),
-		})
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	})
 
@@ -890,7 +893,7 @@ func (s *Server) registerMusicHub() {
 				}
 			}
 			rawJSON, _ := json.Marshal(clean)
-			if err := s.Store.UpsertPlaylist(ctx, db.PlaylistRow{
+			if err := s.localLibrary().UpsertPlaylist(ctx, db.PlaylistRow{
 				PlaylistID: id,
 				SiteID:     req.SiteID,
 				Name:       strings.TrimSpace(req.Name),
@@ -908,7 +911,7 @@ func (s *Server) registerMusicHub() {
 				http.Error(w, "invalid playlist_id", http.StatusBadRequest)
 				return
 			}
-			if err := s.Store.DeletePlaylist(ctx, id); err != nil {
+			if err := s.localLibrary().DeletePlaylist(ctx, id); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -1036,14 +1039,17 @@ func (s *Server) registerMusicHub() {
 
 		saveID := "netease_" + plID
 		rawJSON, _ := json.Marshal(matched)
-		_ = s.Store.UpsertPlaylist(ctx, db.PlaylistRow{
+		if err := s.localLibrary().UpsertPlaylist(ctx, db.PlaylistRow{
 			PlaylistID: saveID,
 			SiteID:     req.SiteID,
 			Name:       "网易云 · " + parsed.Playlist.Name,
 			Kind:       "music",
 			TracksJSON: string(rawJSON),
 			UpdatedAt:  float64(time.Now().Unix()),
-		})
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":            true,
 			"playlist_id":   saveID,

@@ -111,7 +111,7 @@ func (s *Server) registerRenamer() {
 				enr := sc.ScrapeOne(r.Context(), req.SiteID, it.NewPath, it.NewName, it.MediaType, "")
 				if enr != nil {
 					if req.SiteID != "" {
-						_ = s.Store.UpsertEnrichment(r.Context(), *enr)
+						_ = s.localLibrary().UpsertEnrichment(r.Context(), *enr)
 					}
 					scraped++
 					if req.WritebackNfo && enr.Title != "" {

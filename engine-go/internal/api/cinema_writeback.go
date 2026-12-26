@@ -413,7 +413,7 @@ func (s *Server) hydrateCloudNFOs(ctx context.Context, siteID string, scope db.L
 					ev := parsed.Episode
 					ePtr = &ev
 				}
-				_ = s.Store.UpsertEnrichment(ctx, db.MediaEnrichment{
+				_ = s.localLibrary().UpsertEnrichment(ctx, db.MediaEnrichment{
 					SiteID:        siteID,
 					RemotePath:    v.RemotePath,
 					Kind:          kind,
@@ -473,7 +473,7 @@ func (s *Server) hydrateCloudNFOs(ctx context.Context, siteID string, scope db.L
 						castJSON = string(b)
 					}
 				}
-				_ = s.Store.UpsertEnrichment(ctx, db.MediaEnrichment{
+				_ = s.localLibrary().UpsertEnrichment(ctx, db.MediaEnrichment{
 					SiteID:        siteID,
 					RemotePath:    v.RemotePath,
 					Kind:          scope.Kind,

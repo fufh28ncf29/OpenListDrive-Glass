@@ -200,15 +200,10 @@ func (s *Server) registerNeoPlayer() {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if err := s.Store.SetFavorite(r.Context(), fav); err != nil {
+			if err := s.localLibrary().SetFavorite(r.Context(), fav); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(fav)
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "favorite", EntityKey: fav.SiteID + "|" + db.NormalizePath(fav.RemotePath),
-				Payload: string(raw), Deleted: fav.Deleted, DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "favorite": fav})
 		case http.MethodDelete:
 			fav := db.FavoriteRow{
@@ -217,15 +212,10 @@ func (s *Server) registerNeoPlayer() {
 				Kind:       r.URL.Query().Get("kind"),
 				Deleted:    true,
 			}
-			if err := s.Store.SetFavorite(r.Context(), fav); err != nil {
+			if err := s.localLibrary().SetFavorite(r.Context(), fav); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(fav)
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "favorite", EntityKey: fav.SiteID + "|" + db.NormalizePath(fav.RemotePath),
-				Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -248,26 +238,17 @@ func (s *Server) registerNeoPlayer() {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if err := s.Store.UpsertPlaylist(r.Context(), pl); err != nil {
+			if err := s.localLibrary().UpsertPlaylist(r.Context(), pl); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(pl)
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "playlist", EntityKey: pl.PlaylistID,
-				Payload: string(raw), Deleted: pl.Deleted, DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "playlist": pl})
 		case http.MethodDelete:
 			id := strings.TrimSpace(r.URL.Query().Get("playlist_id"))
-			if err := s.Store.DeletePlaylist(r.Context(), id); err != nil {
+			if err := s.localLibrary().DeletePlaylist(r.Context(), id); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(db.PlaylistRow{PlaylistID: id, Deleted: true})
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "playlist", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)

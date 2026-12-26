@@ -326,15 +326,10 @@ func (s *Server) registerRoutes() {
 			http.Error(w, "no matching metadata found", http.StatusNotFound)
 			return
 		}
-		if err := s.Store.UpsertEnrichment(r.Context(), *enr); err != nil {
+		if err := s.localLibrary().UpsertEnrichment(r.Context(), *enr); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		raw, _ := json.Marshal(enr)
-		_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-			EntityType: "enrichment", EntityKey: enr.SiteID + "|" + enr.RemotePath,
-			Payload: string(raw), DeviceID: s.syncConfig().DeviceID,
-		})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"enrichment": enr,
 			"nfo_xml":    scraper.BuildKodiNFO(*enr),
@@ -356,7 +351,7 @@ func (s *Server) registerRoutes() {
 		}
 		effCfg := s.effectiveScraperConfig(r.Context(), req.Config.TmdbAPIKey, req.Config.TmdbAPIBase, req.Config.TmdbImageBase, req.Config.BangumiBase)
 		enr := scraper.New(effCfg).ScrapeOne(r.Context(), req.SiteID, req.RemotePath, req.FileName, req.Kind, req.ExistingNfo)
-		if err := s.Store.UpsertEnrichment(r.Context(), *enr); err != nil {
+		if err := s.localLibrary().UpsertEnrichment(r.Context(), *enr); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -448,25 +443,17 @@ func (s *Server) registerRoutes() {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if err := s.Store.UpsertScope(r.Context(), sc); err != nil {
+			if err := s.localLibrary().UpsertScope(r.Context(), sc); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(sc)
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "scope", EntityKey: sc.ScopeID, Payload: string(raw), DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		case http.MethodDelete:
 			id := r.URL.Query().Get("scope_id")
-			if err := s.Store.DeleteScope(r.Context(), id); err != nil {
+			if err := s.localLibrary().DeleteScope(r.Context(), id); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(db.LibraryScope{ScopeID: id})
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "scope", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		}
 	})
@@ -489,14 +476,10 @@ func (s *Server) registerRoutes() {
 			if p.DeviceID == "" {
 				p.DeviceID = s.syncConfig().DeviceID
 			}
-			if err := s.Store.UpsertProgress(r.Context(), p); err != nil {
+			if err := s.localLibrary().UpsertProgress(r.Context(), p); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(p)
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "progress", EntityKey: p.SiteID + "|" + p.RemotePath, Payload: string(raw), DeviceID: p.DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		}
 	})
@@ -516,25 +499,17 @@ func (s *Server) registerRoutes() {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if err := s.Store.UpsertHighlight(r.Context(), h); err != nil {
+			if err := s.localLibrary().UpsertHighlight(r.Context(), h); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(h)
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "highlight", EntityKey: h.ID, Payload: string(raw), DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		case http.MethodDelete:
 			id := r.URL.Query().Get("id")
-			if err := s.Store.DeleteHighlight(r.Context(), id); err != nil {
+			if err := s.localLibrary().DeleteHighlight(r.Context(), id); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			raw, _ := json.Marshal(db.BookHighlight{ID: id, Deleted: true})
-			_, _ = s.Store.AppendSyncOutbox(r.Context(), db.SyncOutboxRow{
-				EntityType: "highlight", EntityKey: id, Payload: string(raw), Deleted: true, DeviceID: s.syncConfig().DeviceID,
-			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		}
 	})
@@ -653,4 +628,8 @@ func (s *Server) registerRoutes() {
 			"config":     s.syncConfig(),
 		})
 	})
+}
+
+func (s *Server) localLibrary() db.LocalWriter {
+	return s.Store.Local(s.syncConfig().DeviceID)
 }

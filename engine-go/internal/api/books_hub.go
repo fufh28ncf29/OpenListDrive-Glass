@@ -284,7 +284,7 @@ func (s *Server) registerBooksHub() {
 		ctx := r.Context()
 
 		if req.Delete && strings.TrimSpace(req.ScopeID) != "" {
-			if err := s.Store.DeleteScope(ctx, req.ScopeID); err != nil {
+			if err := s.localLibrary().DeleteScope(ctx, req.ScopeID); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -306,7 +306,7 @@ func (s *Server) registerBooksHub() {
 			}
 			label = base
 		}
-		if err := s.Store.UpsertScope(ctx, db.LibraryScope{
+		if err := s.localLibrary().UpsertScope(ctx, db.LibraryScope{
 			ScopeID:  scopeID,
 			SiteID:   req.SiteID,
 			RootPath: normRoot,
@@ -561,7 +561,7 @@ func (s *Server) registerBooksHub() {
 			req.SiteID = "local-openlist"
 		}
 		norm := db.NormalizePath(req.RemotePath)
-		err := s.Store.SetFavorite(r.Context(), db.FavoriteRow{
+		err := s.localLibrary().SetFavorite(r.Context(), db.FavoriteRow{
 			SiteID:     req.SiteID,
 			RemotePath: norm,
 			Kind:       "book",
@@ -600,7 +600,7 @@ func (s *Server) registerBooksHub() {
 		if req.Fraction > 1 {
 			req.Fraction = 1
 		}
-		_ = s.Store.UpsertProgress(r.Context(), db.PlaybackProgress{
+		if err := s.localLibrary().UpsertProgress(r.Context(), db.PlaybackProgress{
 			SiteID:      req.SiteID,
 			RemotePath:  db.NormalizePath(req.RemotePath),
 			Kind:        "book",
@@ -609,7 +609,10 @@ func (s *Server) registerBooksHub() {
 			CfiOrPage:   req.Cfi,
 			DeviceID:    s.syncConfig().DeviceID,
 			UpdatedAt:   float64(time.Now().Unix()),
-		})
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	})
 

@@ -1559,7 +1559,7 @@ func (s *Server) registerCinemaHub() {
 		}
 		ctx := r.Context()
 		if req.Delete && strings.TrimSpace(req.ScopeID) != "" {
-			if err := s.Store.DeleteScope(ctx, req.ScopeID); err != nil {
+			if err := s.localLibrary().DeleteScope(ctx, req.ScopeID); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -1601,7 +1601,7 @@ func (s *Server) registerCinemaHub() {
 			if strings.TrimSpace(sc.ScopeID) == "" {
 				sc.ScopeID = deterministicScopeID(req.SiteID, sc.Kind, rp)
 			}
-			if err := s.Store.UpsertScope(ctx, sc); err != nil {
+			if err := s.localLibrary().UpsertScope(ctx, sc); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -2425,7 +2425,7 @@ func (s *Server) persistRichSeries(
 			Source:        details.Source,
 			ManualLocked:  manualLocked,
 		}
-		_ = s.Store.UpsertEnrichment(ctx, enr)
+		_ = s.localLibrary().UpsertEnrichment(ctx, enr)
 	}
 	for _, sg := range card.Seasons {
 		for _, ep := range sg.Episodes {

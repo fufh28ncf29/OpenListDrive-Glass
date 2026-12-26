@@ -1401,7 +1401,7 @@ func (s *Server) registerAppHub() {
 			Label:          lbl,
 			CreatedAt:      float64(time.Now().Unix()),
 		}
-		if err := s.Store.UpsertScope(r.Context(), sc); err != nil {
+		if err := s.localLibrary().UpsertScope(r.Context(), sc); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

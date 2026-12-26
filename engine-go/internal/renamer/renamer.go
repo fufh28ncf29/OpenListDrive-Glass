@@ -277,12 +277,13 @@ func CleanTitleFragment(raw string) string {
 	s = releaseNoiseRx.ReplaceAllString(s, " ")
 	s = cnPackNoiseRx.ReplaceAllString(s, " ")
 	s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(s, " -—·_.~|/")
 	// Strip trailing region codes like `shameless us` -> `shameless` (only when multi-word ASCII)
 	if !containsCJK(s) {
 		s = trailingCountryRx.ReplaceAllString(s, "")
+		s = strings.Trim(strings.TrimSpace(s), " -—·_.~|/")
 	}
-	s = strings.Join(strings.Fields(s), " ")
-	s = strings.Trim(s, " -—·_.~|/")
 	if s == "" {
 		// Handle Chinese/Anime release folders & files where the show name itself is inside brackets:
 		// e.g. `[好想做一次][全1-4季][英语中字][1080P蓝光][47G]` -> `好想做一次`

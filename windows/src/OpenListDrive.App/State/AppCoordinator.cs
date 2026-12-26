@@ -667,7 +667,7 @@ public sealed class AppCoordinator
         foreach (var raw in dirs)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
-            var norm = RemotePath.Normalize(raw);
+            var norm = OpenListPath.Normalize(raw);
             _memDirCache.TryRemove($"{siteId:D}::{norm}", out _);
             _ = Task.Run(() => Database.InvalidateDirectoryCacheAsync(siteId, norm));
             if (SelectedSiteId == siteId && string.Equals(CurrentPath, norm, StringComparison.OrdinalIgnoreCase))

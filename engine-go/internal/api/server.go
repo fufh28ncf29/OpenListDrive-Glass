@@ -137,7 +137,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			}
 			s.logDiag(lvl, "HTTP", r.Method+" "+r.URL.Path+" status="+strconv.Itoa(cw.status)+" ms="+strconv.FormatInt(time.Since(start).Milliseconds(), 10))
 		}()
-		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/app-ui" || r.URL.Path == "/v1/app/fs/thumb" || r.URL.Path == "/v1/app/fs/stream" || r.URL.Path == "/v1/app/nas/files/stream" || r.URL.Path == "/v1/app/nas/photos/thumb" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/books-ui" || r.URL.Path == "/v1/books/cover" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" || r.URL.Path == "/v1/music-ui" || r.URL.Path == "/v1/music/cover" {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/favicon.ico" || r.URL.Path == "/v1/app-ui" || r.URL.Path == "/v1/app/fs/thumb" || r.URL.Path == "/v1/app/fs/stream" || r.URL.Path == "/v1/app/nas/files/stream" || r.URL.Path == "/v1/app/nas/photos/thumb" || r.URL.Path == "/v1/book-ui" || r.URL.Path == "/v1/books-ui" || r.URL.Path == "/v1/books/cover" || r.URL.Path == "/v1/cinema-ui" || r.URL.Path == "/v1/cinema/img" || r.URL.Path == "/v1/cinema/openlist-img" || r.URL.Path == "/v1/photos-ui" || r.URL.Path == "/v1/photos/thumb" || r.URL.Path == "/v1/photos/full" || r.URL.Path == "/v1/music-ui" || r.URL.Path == "/v1/music/cover" {
 			next.ServeHTTP(cw, r)
 			return
 		}
@@ -178,6 +178,9 @@ func (s *Server) registerRoutes() {
 	s.registerNeoPlayer()
 	s.registerCinemaHub()
 	s.registerConfigBundle()
+	s.mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	s.mux.HandleFunc("/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		ver, _ := s.Store.SchemaVersion()
 		_ = json.NewEncoder(w).Encode(map[string]any{

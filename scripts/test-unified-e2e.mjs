@@ -440,7 +440,7 @@ async function run() {
     page.on('pageerror', (err) => pageErrors.push(err.message));
     page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
     page.on('response', (resp) => {
-      if (resp.status() >= 500 && !resp.url().includes('/api/fs/move')) badResponses.push(`${resp.status()} ${resp.url()}`);
+      if (resp.status() >= 400 && !resp.url().includes('/api/fs/move')) badResponses.push(`${resp.status()} ${resp.url()}`);
     });
 
     await page.addInitScript(() => {

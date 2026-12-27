@@ -458,11 +458,13 @@ func (s *Server) buildCinemaLibrary(ctx context.Context, siteID string) (*cinema
 	dirSubtitles := map[string][]string{}
 
 	var videos []scopedFile
+	videosPerDir := map[string]int{}
 	for _, sf := range dedup {
 		f := sf.file
 		ext := strings.ToLower(path.Ext(f.Name))
 		if renamer.IsVideoFile(f.Name) {
 			videos = append(videos, sf)
+			videosPerDir[f.DirPath]++
 			continue
 		}
 		lowerName := strings.ToLower(f.Name)
@@ -532,7 +534,14 @@ func (s *Server) buildCinemaLibrary(ctx context.Context, siteID string) (*cinema
 		sidecarImg := stemPoster[f.DirPath+"/"+lowerStem]
 		dirImg := dirPoster[f.DirPath]
 		parentDir := db.NormalizePath(path.Dir(f.DirPath))
-		if dirImg == "" && parentDir != "/" {
+		if sc.Kind == "movie" {
+			if videosPerDir[f.DirPath] > 1 {
+				dirImg = ""
+			}
+			if sidecarImg != "" {
+				dirImg = sidecarImg
+			}
+		} else if dirImg == "" && parentDir != "/" {
 			dirImg = dirPoster[parentDir]
 		}
 		dirFan := dirBackdrop[f.DirPath]
@@ -1664,7 +1673,7 @@ func (s *Server) registerCinemaHub() {
 			// Works with TMDB (when key set) + free Douban / IMDb / Bangumi (zero API key needed!)
 			// Self-shot (`video_personal`) is NEVER touched!
 			if shouldAutoRename && sc.Kind != "video_personal" {
-				plan, pErr := renamer.PlanAutoRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, protected)
+				plan, pErr := renamer.PlanAutoRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, protected, isExplicitNewScope)
 				if pErr != nil {
 					renameFailed++
 				} else if len(plan) > 0 {
@@ -1676,6 +1685,19 @@ func (s *Server) registerCinemaHub() {
 							if !it.IsDir && it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
 								_ = s.Store.MigrateRenamedPath(ctx, req.SiteID, it.OldPath, it.NewPath, it.NewName)
 								affectedDirSet[db.NormalizePath(it.DirPath)] = true
+							}
+						}
+						for _, dirPair := range res.RenamedDirs {
+							oldD := db.NormalizePath(dirPair[0])
+							newD := db.NormalizePath(dirPair[1])
+							_ = s.Store.MigrateRenamedDirPrefix(ctx, req.SiteID, oldD, newD)
+							affectedDirSet[db.NormalizePath(path.Dir(oldD))] = true
+							affectedDirSet[newD] = true
+							if strings.EqualFold(sc.RootPath, oldD) {
+								sc.RootPath = newD
+								sc.Label = path.Base(newD)
+							} else if strings.HasPrefix(strings.ToLower(sc.RootPath), strings.ToLower(oldD)+"/") {
+								sc.RootPath = newD + sc.RootPath[len(oldD):]
 							}
 						}
 						s.logDiag("INFO", "CinemaAutoRename", fmt.Sprintf("scope=%s renamed=%d dirs=%d failed=%d", sc.RootPath, res.Renamed, len(res.RenamedDirs), res.Failed))

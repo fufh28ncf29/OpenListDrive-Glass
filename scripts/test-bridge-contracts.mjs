@@ -187,3 +187,32 @@ test('Windows keeps one active playback surface and reserves native player heigh
     assert.equal(protocol('ios').nativeEnvelope({type:'host_action',action},'app'),null);
   }
 });
+
+test('Cinema bulk rename precedes scraping, partial failures stop and background paths never rename', async () => {
+  const start = cinemaHtml.indexOf('async function runRichScrape(');
+  const end = cinemaHtml.indexOf('\n  }', start);
+  assert.ok(start > 0 && end > start);
+  const calls = [], messages = [];
+  let failed = 0;
+  const state = { scraping: false };
+  const run = runInNewContext('(' + cinemaHtml.slice(start, end + 4) + ')', {
+    state, SITE_ID: 'fixture', renderTopbar() {}, toast() {}, loadHome() {},
+    emitHost: event => messages.push(event.type),
+    api: async (path, opts) => {
+      calls.push([path, opts.body.auto_rename]);
+      return path.endsWith('sync-scope') ? { rename_failed: failed, affected_dirs: ['/Movies'] } : {};
+    }
+  });
+  const scrape = ['/v1/cinema/scrape-rich', undefined];
+  const sync = ['/v1/cinema/sync-scope', true];
+  await run('', false, true);
+  assert.deepEqual(calls.splice(0), [sync, scrape]);
+  assert.deepEqual(messages, ['cloud_files_updated']);
+  failed = 1;
+  await run('', false, true);
+  assert.deepEqual(calls.splice(0), [sync]);
+  assert.equal(state.scraping, false);
+  await run('', false);
+  await run('one', true, true);
+  assert.deepEqual(calls, [scrape, scrape]);
+});

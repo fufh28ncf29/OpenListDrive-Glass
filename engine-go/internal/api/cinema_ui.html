@@ -344,8 +344,18 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   padding: 16px; text-align: center;
   background: radial-gradient(circle at 30% 20%, rgba(99,102,241,0.32), rgba(15,23,42,0.96));
 }
-.poster-fallback-icon { font-size: 32px; opacity: 0.72; margin-bottom: 10px; }
-.poster-fallback-title { font-size: 14px; font-weight: 700; line-height: 1.35; color: var(--text); }
+.poster-box > img + .poster-fallback { display:none; }
+.poster-fallback small { color:#d5def1; margin-bottom:9px; font-size:12px; letter-spacing:.05em; }
+.poster-fallback button { margin-top:14px; min-height:40px; padding:0 12px; color:var(--gold,#f5c451); background:#171d2b; border:1px solid #ffffff35; border-radius:20px; font:inherit; font-size:13px; cursor:pointer; }
+.poster-fallback button:hover { background:#2a3142; }
+.poster-fallback button:focus-visible, .modal button:focus-visible { outline:2px solid #f5c451; outline-offset:3px; }
+.modal.scrape-choice { max-width:490px; }
+.scrape-choice .modal-body { font-size:14px; line-height:1.7; color:var(--text-sec); }
+.scrape-choice .modal-body strong { color:var(--text); }
+.scrape-choice .modal-body p { margin:8px 0 0; }
+.scrape-choice button:not(.modal-close) { min-height:44px; }
+@media(max-width:520px) { .scrape-choice .modal-foot { flex-direction:column-reverse; align-items:stretch; } .poster-fallback button { min-height:44px; } }
+.poster-fallback-title { overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; font-size: 14px; font-weight: 700; line-height: 1.35; color: var(--text); }
 
 /* Infuse Signature Orange Unwatched Corner Triangle (Screenshot 4!) */
 .unwatched-tri {
@@ -536,7 +546,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 }
 .modal-close:hover { background: rgba(255,255,255,0.18); }
 .modal-body { padding: 18px 22px; overflow-y: auto; flex: 1; }
-.modal-foot {
+.modal-foot { flex-wrap: wrap;
   padding: 14px 22px; border-top: 1px solid rgba(255,255,255,0.09);
   display: flex; align-items: center; justify-content: flex-end; gap: 10px;
 }
@@ -827,17 +837,32 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     }, 9000);
   }
 
-  async function runRichScrape(seriesKey, force) {
+  async function runRichScrape(seriesKey, force, prepare = false) {
     if (state.scraping) return;
     state.scraping = true;
     renderTopbar();
-    toast(seriesKey ? '正在拉取高清剧照、ClearLogo 与演职员表…' : '正在按剧集去重刮削 TMDB / Bangumi（已保护自摄视频）…', 6000);
+    let summary = '';
     try {
+      if (prepare && !seriesKey) {
+        toast('正在核对片名、重命名并刷新目录…', 6000);
+        const sync = await api('/v1/cinema/sync-scope', {
+          method: 'POST', body: { site_id: SITE_ID, auto_rename: true }
+        });
+        if (sync.warning || sync.ok === false) throw new Error(sync.warning || '未能刷新目录');
+        if (sync.affected_dirs?.length) emitHost({ type: 'cloud_files_updated', dirs: sync.affected_dirs });
+        if (sync.rename_failed) {
+          await loadHome(true);
+          toast('已改名 ' + (sync.renamed_count || 0) + ' 项，另有 ' + sync.rename_failed + ' 项失败。已暂停刮削，请检查目录后重试。', 7500);
+          return;
+        }
+        summary = '已改名 ' + (sync.renamed_count || 0) + ' 项 · ';
+      }
+      toast(summary + '正在匹配豆瓣、IMDb、Bangumi 和已配置的 TMDB…', 6000);
       const res = await api('/v1/cinema/scrape-rich', {
         method: 'POST',
         body: { site_id: SITE_ID, series_key: seriesKey || '', force: !!force }
       });
-      toast(res.diagnostic || '刮削完成', 5200);
+      toast(summary + (res.diagnostic || '刮削完成'), 6200);
       if (Array.isArray(res.affected_dirs) && res.affected_dirs.length > 0) {
         emitHost({ type: 'cloud_files_updated', dirs: res.affected_dirs });
       }
@@ -912,8 +937,8 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       <button class="util-btn" data-act="open-search" title="搜索影片"><span class="ico">🔍</span></button>
       <button class="util-btn" data-act="open-scopes" title="管理影视目录"><span class="ico">📁</span><span class="lbl">目录</span></button>
       <button class="util-btn" data-act="open-rename" title="自动规范重命名"><span class="ico">✨</span><span class="lbl">重命名</span></button>
-      <button class="util-btn accent ${state.scraping ? 'spinning' : ''}" data-act="scrape-all" title="智能刮削元数据与剧照"><span class="ico">🔄</span><span class="lbl">${state.scraping ? '刮削中' : '刮削'}</span></button>
-      <button class="util-btn" data-act="open-settings" title="TMDB / Bangumi 设置"><span class="ico">⚙</span></button>
+      <button class="util-btn accent ${state.scraping ? 'spinning' : ''}" data-act="scrape-all" aria-label="刮削" aria-haspopup="dialog" ${state.scraping || state.syncing ? 'disabled' : ''} title="规范命名并刮削，或仅补充资料"><span class="ico">🔄</span><span class="lbl">${state.scraping ? '刮削中' : '刮削'}</span></button>
+      <button class="util-btn" data-act="open-settings" title="刮削来源与回写设置"><span class="ico">⚙</span></button>
     </div>`;
 
     tb.innerHTML = leftHTML + centerHTML + rightHTML;
@@ -990,7 +1015,8 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   }
 
   function renderPosterCard(c, rankNum) {
-    const img = imgProxy(c.poster_url || c.backdrop_url, c.sidecar_poster, c.thumb_url);
+    const remote = imgProxy(c.poster_url || c.backdrop_url);
+    const img = imgProxy('', c.sidecar_poster) || remote || (c.kind === 'video_personal' ? imgProxy('', '', c.thumb_url) : '');
     const kindBadge = c.kind === 'movie'
       ? (c.versions_count > 1 ? `<span class="count-pill">${c.versions_count} 版本</span>` : renderBadges(c.badges, 2))
       : `<span class="count-pill">${c.seasons_count > 1 ? c.seasons_count + '季·' : ''}${c.episodes_count}集</span>`;
@@ -1001,8 +1027,11 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 
     return `<div class="card-poster" data-act="open-detail" data-key="${esc(c.series_key)}">
       <div class="poster-box">
-        ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(c.title)}">` :
-          `<div class="poster-fallback"><div class="poster-fallback-icon">${c.kind === 'movie' ? '🎬' : (c.kind === 'anime' ? '🌸' : '📺')}</div><div class="poster-fallback-title">${esc(c.title)}</div></div>`}
+        ${img ? `<img loading="lazy" src="${esc(img)}" data-alt-poster="${esc(img !== remote ? remote : '')}" alt="${esc(c.title)}">` : ''}
+        <div class="poster-fallback"><small>${esc(subParts.join(' · '))}</small>
+          <div class="poster-fallback-title">${esc(c.title)}</div>
+          ${c.kind !== 'video_personal' ? '<button data-act="repair-art">修正匹配</button>' : ''}
+        </div>
         <div class="card-top-left">
           ${rankNum ? `<span class="score-pill">#${rankNum}</span>` : ''}
           ${c.rating ? `<span class="score-pill">★ ${Number(c.rating).toFixed(1)}</span>` : ''}
@@ -1309,7 +1338,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         <div class="detail-circle-row">
           <button class="btn-circle ${d.watched ? 'watched-on' : ''}" data-act="detail-watched" title="${d.watched ? '标记为未看' : '标记全部已看'}">👁</button>
           <button class="btn-circle ${d.favorite ? 'active' : ''}" data-act="toggle-fav" data-key="${esc(d.series_key)}" title="收藏">${d.favorite ? '♥' : '♡'}</button>
-          ${d.kind !== 'video_personal' ? `<button class="btn-circle" data-act="open-fix-match" title="手动修正匹配 (TMDB/Bangumi)">🎯</button>` : ''}
+          ${d.kind !== 'video_personal' ? `<button class="btn-circle" data-act="open-fix-match" title="修正匹配（豆瓣、IMDb、TMDB、Bangumi）">🎯</button>` : ''}
           <button class="btn-circle" data-act="open-subtitles" title="Wyzie 在线字幕搜索">💬</button>
           <button class="btn-circle" data-act="open-danmaku" title="弹弹play 弹幕查询">📺</button>
           <button class="btn-circle" data-act="open-skip" title="跳过片头/片尾设置 (${state.detailSkip.intro_sec||0}s / ${state.detailSkip.outro_sec||0}s)">⏩</button>
@@ -1417,7 +1446,14 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     const m = state.modal;
     let title = '', body = '', foot = '';
 
-    if (m.type === 'scopes') {
+    if (m.type === 'scrape-choice') {
+      title = '整理影视库';
+      body = `<strong>先规范命名，再补齐海报与影片资料</strong>
+        <p>将在云盘中重命名匹配度高的影片和同名字幕、NFO、海报，再刷新索引。保留文件夹名称，跳过自摄目录。</p>
+        <p>选择“仅刮削”会保留原文件名。两种方式都沿用当前的元数据回写设置。</p>`;
+      foot = `<button class="btn-glass" data-act="scrape-only">仅刮削</button>
+        <button class="btn-gold" data-act="prepare-scrape">先重命名再刮削</button>`;
+    } else if (m.type === 'scopes') {
       title = '📁 影视目录管理与 OpenList 选择器';
       const scopes = (state.home && state.home.scopes) || [];
       const kindMap = { movie: '🎬 电影', tv: '📺 电视剧', anime: '🌸 番剧', video_personal: '🎥 自摄/个人' };
@@ -1626,8 +1662,8 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     }
 
     root.innerHTML = `<div class="modal-backdrop" data-act="backdrop-close">
-      <div class="modal">
-        <div class="modal-head"><h3>${title}</h3><button class="modal-close" data-act="close-modal">✕</button></div>
+      <div class="modal ${m.type === 'scrape-choice' ? 'scrape-choice' : ''}" role="dialog" aria-modal="true" aria-labelledby="cinemaModalTitle">
+        <div class="modal-head"><h3 id="cinemaModalTitle">${title}</h3><button class="modal-close" aria-label="关闭" data-act="close-modal">✕</button></div>
         <div class="modal-body">${body}</div>
         <div class="modal-foot">${foot}</div>
       </div>
@@ -1665,6 +1701,16 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
     if (state.detail && state.detail.series_key === key) return state.detail;
     return null;
   }
+
+  document.addEventListener('error', e => {
+    const img = e.target;
+    if (!img.matches?.('.poster-box img[data-alt-poster]')) return;
+    const next = img.dataset.altPoster;
+    if (next) {
+      img.dataset.altPoster = '';
+      img.src = next;
+    } else img.remove();
+  }, true);
 
   // Unified Event Delegation
   document.addEventListener('click', async e => {
@@ -1766,7 +1812,18 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       if (sg && sg.episodes) await toggleWatched(sg.episodes.map(x => x.remote_path), el.getAttribute('data-watched') === '1');
       return;
     }
-    if (act === 'scrape-all') { await runRichScrape('', false); return; }
+    if (act === 'scrape-all') {
+      if (state.scraping || state.syncing) return;
+      state.modal = { type: 'scrape-choice' };
+      renderModal();
+      document.querySelector('.scrape-choice .modal-close')?.focus();
+      return;
+    }
+    if (act === 'prepare-scrape' || act === 'scrape-only') {
+      closeModal();
+      await runRichScrape('', false, act === 'prepare-scrape');
+      return;
+    }
     if (act === 'scrape-this') { if (state.detail) await runRichScrape(state.detail.series_key, true); return; }
     if (act === 'open-search') { state.modal = { type: 'search', query: '' }; renderModal(); return; }
 
@@ -1794,7 +1851,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       const autoRenameVal = kindVal !== 'video_personal' && !!(document.getElementById('pickerAutoRenameChk') || { checked: true }).checked;
       state.pickerKind = kindVal;
       state.pickerAutoRename = autoRenameVal;
-      state.syncing = true; renderModal();
+      state.syncing = true; renderTopbar(); renderModal();
       if (autoRenameVal) {
         toast('正在智能规范重命名并扫描入库，请稍候…', 6000);
       }
@@ -1813,12 +1870,15 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         }
         await loadHome(true);
         state.syncing = false;
+        renderTopbar();
         closeModal();
-        if (kindVal !== 'video_personal' && (res.indexed_files || 0) > 0) {
+        if (res.rename_failed) {
+          toast('改名失败 ' + res.rename_failed + ' 项，已暂停刮削。请检查目录后重试。', 6500);
+        } else if (kindVal !== 'video_personal' && (res.indexed_files || 0) > 0) {
           runRichScrape('', false);
         }
       } catch(err) {
-        state.syncing = false; renderModal();
+        state.syncing = false; renderTopbar(); renderModal();
         toast('添加目录失败：' + err.message, 4500);
       }
       return;
@@ -1920,13 +1980,19 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
         closeModal();
         await api('/v1/cinema/sync-scope', { method: 'POST', body: { site_id: SITE_ID, auto_rename: false } });
         await loadHome(true);
-        await runRichScrape('', false);
+        if (res.failed) toast('部分改名失败，已暂停刮削。请检查目录后重试。', 6000);
+        else await runRichScrape('', false);
       } catch(err) { toast('执行重命名失败：' + err.message, 4500); }
       return;
     }
 
     // Manual Fix Match
-    if (act === 'open-fix-match') {
+    if (act === 'repair-art' || act === 'open-fix-match') {
+      if (act === 'repair-art') {
+        const key = el.closest('[data-key]')?.dataset.key;
+        await openDetail(key);
+        if (state.tab !== 'detail' || !key || state.detail?.series_key !== key) return;
+      }
       const d = state.detail || {};
       state.modal = { type: 'fixmatch', query: d.title || '', kind: d.kind || 'tv', results: [] };
       renderModal(); return;
@@ -1938,7 +2004,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
       try {
         const res = await api('/v1/cinema/candidates', { method: 'POST', body: { kind: k, query: q } });
         state.modal.results = res.candidates || [];
-        if (state.modal.results.length === 0) toast('未找到候选影片，可尝试英文原名或直接填入 TMDB ID');
+        if (state.modal.results.length === 0) toast('未找到候选影片，可尝试原名、豆瓣编号或 IMDb tt 编号');
         renderModal();
       } catch(err) { toast('搜索失败：' + err.message); }
       return;

@@ -334,7 +334,7 @@ func TestUnverifiedAndPersonalFilesStayUnchanged(t *testing.T) {
 		}})
 	}))
 	defer srv.Close()
-	items, err := PlanAutoRenames(context.Background(), NewOpenListClient(srv.URL, ""), nil, "/Movies", "movie", []string{"/Movies/Camera"})
+	items, err := PlanAutoRenames(context.Background(), NewOpenListClient(srv.URL, ""), nil, "/Movies", "movie", []string{"/Movies/Camera"}, false)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("unexpected automatic plan: %+v %v", items, err)
 	}

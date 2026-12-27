@@ -979,18 +979,18 @@ func PlanDirectoryRenames(
 	scopeKind string,
 	resolveOnline bool,
 ) ([]RenamePlanItem, error) {
-	return planRenames(ctx, client, sc, rootDir, scopeKind, resolveOnline, false, nil)
+	return planRenames(ctx, client, sc, rootDir, scopeKind, resolveOnline, false, nil, true)
 }
 
 // PlanAutoRenames only changes verified files and paired sidecars. Directory
-// changes are reserved for the explicit preview, as they affect every child.
+// changes require a single selected root and complete coverage of its videos.
 func PlanAutoRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scraper,
-	rootDir, scopeKind string, excluded []string) ([]RenamePlanItem, error) {
-	return planRenames(ctx, client, sc, rootDir, scopeKind, true, true, excluded)
+	rootDir, scopeKind string, excluded []string, allowFolders bool) ([]RenamePlanItem, error) {
+	return planRenames(ctx, client, sc, rootDir, scopeKind, true, true, excluded, allowFolders)
 }
 
 func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scraper,
-	rootDir, scopeKind string, resolveOnline, automatic bool, excluded []string) ([]RenamePlanItem, error) {
+	rootDir, scopeKind string, resolveOnline, automatic bool, excluded []string, allowFolders bool) ([]RenamePlanItem, error) {
 	if scopeKind == "video_personal" {
 		return nil, nil
 	}
@@ -1065,12 +1065,14 @@ func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scrape
 			return nil, ctx.Err()
 		}
 		if protected(cur.path) {
+			allowFolders = false
 			continue
 		}
 		visited++
 
 		entries, err := client.ListDir(ctx, cur.path)
 		if err != nil {
+			allowFolders = false
 			if visited == 1 {
 				return nil, err
 			}
@@ -1083,6 +1085,9 @@ func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scrape
 		for _, e := range entries {
 			sibSet[strings.ToLower(e.Name)] = true
 			if e.IsDir {
+				if cur.depth >= 5 {
+					allowFolders = false
+				}
 				if cur.depth < 5 && !strings.HasPrefix(e.Name, ".") && !strings.HasPrefix(e.Name, "@") {
 					queue = append(queue, dirTask{path: path.Join(cur.path, e.Name), depth: cur.depth + 1})
 				}
@@ -1117,6 +1122,7 @@ func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scrape
 		for i, v := range videos {
 			p := parsedList[i]
 			if p.Skip || p.SeriesName == "" {
+				allowFolders = false
 				continue
 			}
 
@@ -1160,6 +1166,7 @@ func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scrape
 
 			if automatic && (!verified || (p.MediaType != "movie" && p.Episode <= 0) ||
 				scraper.ExtractExplicitIDs(v.Name) != (scraper.ExplicitIDs{})) {
+				allowFolders = false
 				continue
 			}
 			recordDirConsensus(cur.path, canonTitle, canonYear, p.MediaType, canonTmdbID, p.Season)
@@ -1246,7 +1253,7 @@ func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scrape
 		}
 	}
 
-	if automatic {
+	if automatic && (!allowFolders || len(queue) > 0) {
 		return plan, nil
 	}
 

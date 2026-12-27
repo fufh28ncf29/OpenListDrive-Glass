@@ -516,6 +516,11 @@ async function run() {
     await page.waitForSelector('.drive-ask[open] input');
     assert.equal(await page.locator('.drive-ask input').inputValue(),'2026_川西航拍.mp4');
     await page.keyboard.press('Escape');
+    await page.locator('#driveMain [aria-label="按类型筛选"]').selectOption('image');
+    await page.waitForSelector('.file-row:has-text("云海.png")');
+    assert.equal(await movieRow.count(),0);
+    await page.locator('#driveMain [aria-label="按类型筛选"]').selectOption('all');
+    await movieRow.waitFor();
     await page.click('#toggleViewModeBtn');
     const tile=page.locator('.file-card .drive-thumb').first();
     const oldSize=await tile.boundingBox();

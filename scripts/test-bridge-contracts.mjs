@@ -216,3 +216,20 @@ test('Cinema bulk rename precedes scraping, partial failures stop and background
   await run('one', true, true);
   assert.deepEqual(calls, [scrape, scrape]);
 });
+
+test('File filtering respects hidden metadata and keeps each pane independent', () => {
+  const source = appHtml.slice(appHtml.indexOf('const kindLabels ='), appHtml.indexOf('async function inspectItem('));
+  const project = runInNewContext(source + '\nfileProjection', {
+    state:{hideSidecar:true}, IMAGE_EXTS:new Set(['jpg']), VIDEO_EXTS:new Set(['mp4']),
+    AUDIO_EXTS:new Set(), BOOK_EXTS:new Set(['pdf']), TEXT_EXTS:new Set()
+  });
+  const files=[{name:'10.jpg',size:4},{name:'a.pdf',size:9},{name:'2.JPG',size:2},
+    {name:'folder',is_dir:true},{name:'poster.jpg',is_sidecar:true}];
+  const left = project({files,fileKind:'image',fileSort:'name'});
+  assert.deepEqual(left.items.map(f=>f.name),['2.JPG','10.jpg']);
+  assert.equal(left.counts.all,4);
+  assert.equal(left.counts.image,2);
+  const right = project({files,fileKind:'all',fileSort:'largest'});
+  assert.deepEqual(right.items.map(f=>f.name),['folder','a.pdf','10.jpg','2.JPG']);
+  assert.equal(files[0].name,'10.jpg');
+});

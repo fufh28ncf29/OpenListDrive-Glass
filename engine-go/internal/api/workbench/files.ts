@@ -7,6 +7,8 @@ type Pane = {
   act:(op:Op,item?:Entry)=>void; select:(paths:Set<string>)=>void;
   icon:(item:Entry)=>{svg:string;color:string}; bytes:(size:number)=>string; date:(date:string)=>string;
   photo:(it:Entry)=>boolean; label:string;
+  filter:string;order:string;kinds:string[][];sortLabels:Record<string,string>;
+  arrange:(kind:string,order:string)=>void;
 };
 (() => {
   const {createElement:h,useState,useRef,useEffect} = React;
@@ -70,7 +72,10 @@ type Pane = {
       else if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){
         const r=e.currentTarget.getBoundingClientRect();openMenu(i,r.left+64,r.bottom);
       } else if(['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.key)){
-        const j=i+(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1);
+        const vertical=e.key==='ArrowUp'||e.key==='ArrowDown';
+        const grid=e.currentTarget.parentElement;
+        const step=p.grid&&vertical&&grid?getComputedStyle(grid).gridTemplateColumns.split(' ').length:1;
+        const j=i+(['ArrowUp','ArrowLeft'].includes(e.key)?-step:step);
         if(p.items[j]){mark(j,e.shiftKey);frame.current?.querySelector<HTMLElement>('[data-fidx="'+j+'"]')?.focus()}
       } else return;
       e.preventDefault();
@@ -80,7 +85,7 @@ type Pane = {
       const stop=(e:React.MouseEvent)=>e.stopPropagation();
       const small=()=>matchMedia('(pointer:coarse), (max-width:639px)').matches;
       return h('div',{key:it.path,tabIndex:0,role:'group','aria-label':it.name,
-        className:(p.grid?'file-card':'file-row')+' drive-item','data-fidx':i,'data-selected':checked,
+        className:(p.grid?'file-card':'file-row')+' drive-item','data-fidx':i,'data-selected':checked,'data-folder':it.is_dir,
         onKeyDown:(e:React.KeyboardEvent<HTMLElement>)=>key(e,i),
         onContextMenu:(e:React.MouseEvent)=>{e.preventDefault();if(!popup.current?.open)openMenu(i,e.clientX,e.clientY,small())},
         onPointerDown:(e:React.PointerEvent)=>{
@@ -137,14 +142,20 @@ type Pane = {
         h('hr'),one&&action('rename','重命名'),action('copy','复制到…'),action('move','移动到…'),
         h('hr'),action('delete','删除'),menu.touch&&h('button',{onClick:()=>popup.current?.close()},'取消')));
     }
-    if(p.loading||p.error||!p.items.length)return h('div',{className:'card empty-state',role:'status'},
+    if(p.loading||p.error||(!p.items.length&&p.filter==='all'))return h('div',{className:'card empty-state',role:'status'},
       p.loading?'正在读取目录…':p.error||(p.search?'未找到匹配文件':'文件夹为空'),
       p.error&&h('button',{className:'btn',onClick:()=>p.act('retry')},'重试'));
     return h('div',{className:'drive-list',ref:frame,'aria-label':p.label},
       h('div',{className:'drive-head'},h('label',{className:'drive-check'},h('input',{type:'checkbox','aria-label':'全选',
-        checked:selected.size===p.items.length,onChange:()=>selected.size===p.items.length?select(new Set()):all()})),
-      h('span',null,'名称 · '+p.items.length),!p.grid&&h('span',{className:'drive-size'},'大小'),!p.grid&&h('span',{className:'drive-date'},'修改时间')),
-      h('div',{className:p.grid?'drive-grid':''},p.items.map(row)),actions());
+        disabled:!p.items.length,checked:p.items.length>0&&selected.size===p.items.length,onChange:()=>selected.size===p.items.length?select(new Set()):all()})),
+      h('div',{className:'drive-arrange'},
+        h('select',{'aria-label':'按类型筛选',value:p.filter,onChange:(e:React.ChangeEvent<HTMLSelectElement>)=>p.arrange(e.target.value,p.order)},
+          p.kinds.map(([key,label])=>h('option',{key,value:key},label))),
+        h('select',{'aria-label':'排序方式',value:p.order,onChange:(e:React.ChangeEvent<HTMLSelectElement>)=>p.arrange(p.filter,e.target.value)},
+          Object.entries(p.sortLabels).map(([key,label])=>h('option',{key,value:key},label)))),!p.grid&&h('span',{className:'drive-size'},'大小'),!p.grid&&h('span',{className:'drive-date'},'修改时间')),
+      p.items.length?h('div',{className:p.grid?'drive-grid':''},p.items.map(row)):
+        h('div',{className:'empty-state',role:'status'},'没有该类型的文件',
+          h('button',{className:'btn btn-ghost',onClick:()=>p.arrange('all',p.order)},'显示全部')),actions());
   }
   function mount(el:Element,props:Pane){
     const root=ReactDOM.createRoot(el);roots.set(el,root);

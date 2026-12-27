@@ -741,6 +741,7 @@
     searchQuery: '',
     viewMode: 'list',
     tileScale:100,
+    fileKind:'all', fileSort:'default',
     hideSidecar: true,
     selectedPaths: new Set(),
     lastSelectedIdx: -1,
@@ -783,7 +784,7 @@
   const SVG = {
     sun: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
     moon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
-    folder: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>`,
+    folder: `<svg width="18" height="18" viewBox="0 0 48 40" aria-hidden="true" class="folder-art"><path fill="currentColor" d="M2 9a5 5 0 0 1 5-5h12l5 5h17a5 5 0 0 1 5 5v17H2Z"/><rect x="5" y="11" width="38" height="16" rx="3" fill="#e1efff"/><path fill="#79b9ff" d="M2 16h44v14a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6Z"/><path fill="#3883ee" d="M2 18h44v12a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6Z"/><path fill="#5399f4" d="M2 18h44L2 34Z"/></svg>`,
     video: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>`,
     audio: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
     image: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>`,
@@ -1165,12 +1166,14 @@
   // ==================== 1. FILES MODULE ====================
   let fileRequest = 0;
   const wide=matchMedia('(min-width:900px)');
-  const right={enabled:false,path:'/',files:[],loading:false,error:'',request:0};
+  const right={fileKind:'all',fileSort:'default',enabled:false,path:'/',files:[],loading:false,error:'',request:0};
   let sourceRight=false;
   const split=()=>right.enabled && wide.matches && !state.searchMode;
   function resetFiles(){
     adminRequest++;state.adminStorages=[];state.adminUsers=[];state.adminError='';
     Object.values(state.mountedHubs).forEach(fr=>fr.remove());state.mountedHubs={};
+    right.fileKind=state.fileKind='all';state.searchMode=false;
+    document.getElementById('globalSearchInput').value='';
     right.enabled=false;right.request++;right.files=[];right.path='/';
     state.files=[];state.currentPath='/';state.pathScrollMemory={};state.inspectorItem=null;
     sourceRight=false;state.selectedPaths.clear();fileRequest++;
@@ -1185,6 +1188,7 @@
   async function browseRight(path,refresh=false){
     const request=++right.request;
     if(sourceRight)state.selectedPaths.clear();
+    if(path!==right.path)right.fileKind='all';
     right.path=path;right.loading=true;right.error='';right.files=[];
     state.inspectorItem=null;renderWorkspace();
     try{
@@ -1221,6 +1225,8 @@
     if (state.nav === 'files' && !state.searchMode) {
       state.pathScrollMemory[state.currentPath] = scrollEl.scrollTop;
     }
+    if(state.searchMode || dirPath!==state.currentPath)state.fileKind='all';
+    if(state.searchMode)document.getElementById('globalSearchInput').value='';
     state.searchMode = false;
     state.currentPath = dirPath || '/';
     state.filesLoading = true;
@@ -1263,6 +1269,8 @@
     state.inspectorItem = null;
     state.selectedPaths.clear();
     state.lastSelectedIdx = -1;
+    state.fileKind='all';
+    gSearch.value=q;
     state.searchMode = true;sourceRight=false;
     state.searchQuery = q;
     state.filesLoading = true;
@@ -1285,9 +1293,44 @@
     }
   }
 
-  function visibleFiles() {
-    return (state.files || []).filter(f => !state.hideSidecar || !f.is_sidecar);
+  const kindLabels = {all:'全部',folder:'文件夹',image:'图片',video:'视频',audio:'音频',doc:'文档',other:'其他'};
+  const sortLabels = {default:'默认顺序',name:'名称升序',reverse:'名称降序',recent:'最近修改',largest:'从大到小',smallest:'从小到大'};
+  const fileNames = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+  const documents = new Set([...BOOK_EXTS,...TEXT_EXTS,'doc','docx','ppt','pptx','xls','xlsx','rtf','odt']);
+  function fileKind(it) {
+    if(it.is_dir)return 'folder';
+    const ext=(it.ext||it.name.split('.').pop()).toLowerCase().replace(/^\./,'');
+    if(IMAGE_EXTS.has(ext))return 'image';
+    if(VIDEO_EXTS.has(ext))return 'video';
+    if(AUDIO_EXTS.has(ext))return 'audio';
+    return documents.has(ext)?'doc':'other';
   }
+  function fileProjection(pane) {
+    const counts={all:0};
+    const items=(pane.files||[]).filter(item=>{
+      if(state.hideSidecar && item.is_sidecar)return false;
+      const type=fileKind(item);
+      counts.all++;
+      counts[type]=(counts[type]||0)+1;
+      return pane.fileKind==='all'||type===pane.fileKind;
+    });
+    const by=pane.fileSort;
+    if(by!=='default')items.sort((a,b)=>{
+      const group=Number(!!b.is_dir)-Number(!!a.is_dir);
+      if(group)return group;
+      if(by==='recent'){
+        const diff=(Date.parse(b.modified)||0)-(Date.parse(a.modified)||0);
+        if(diff)return diff;
+      }
+      if(!a.is_dir && (by==='largest'||by==='smallest')){
+        const diff=(Number(a.size)||0)-(Number(b.size)||0);
+        if(diff)return by==='largest'?-diff:diff;
+      }
+      return fileNames.compare(a.name,b.name)*(by==='reverse'?-1:1);
+    });
+    return {items,counts};
+  }
+  function visibleFiles(){return fileProjection(state).items}
 
   async function inspectItem(it) {
     state.inspectorItem = it;
@@ -1404,7 +1447,6 @@
   }
 
   function renderFilesView() {
-    const items = visibleFiles();
     const segs = state.currentPath.split('/').filter(Boolean);
     let acc = '';
     const crumbsHtml = `<button type="button" class="crumb-btn ${segs.length === 0 ? 'active' : ''}" data-cd="/">全部文件</button>` +
@@ -1459,9 +1501,9 @@
       <div class="toolbar files-toolbar">
         <div style="display:flex;align-items:center;gap:6px;min-width:0;">
           ${state.currentPath !== '/' ? `<button type="button" id="parentDirBtn" class="btn btn-ghost btn-icon" aria-label="返回上级目录">${SVG.back}</button>` : ''}
-          <div class="breadcrumbs">${state.searchMode ? `<span style="font-weight:700;">搜索结果：「${esc(state.searchQuery)}」</span><button type="button" class="btn btn-ghost btn-sm" id="exitSearchBtn">返回目录</button>` : crumbsHtml}</div>
+          <div class="breadcrumbs" aria-label="当前路径">${state.searchMode ? `<span style="font-weight:700;">搜索结果：「${esc(state.searchQuery)}」</span><button type="button" class="btn btn-ghost btn-sm" id="exitSearchBtn">返回目录</button>` : crumbsHtml}</div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+        <div class="file-tools">
           ${state.searchMode?'':`<button id="dualBtn" class="btn btn-ghost btn-sm" aria-pressed="${split()}">${split()?'单栏':'双栏'}</button>`}
           <div class="file-zoom" role="group" aria-label="调整文件显示大小">
             <button type="button" data-zoom="-10" aria-label="缩小缩略图">−</button>
@@ -1470,7 +1512,7 @@
             <button type="button" data-zoom="0" title="恢复默认大小" aria-label="恢复默认大小">${state.tileScale}%</button>
           </div>
           <button type="button" id="toggleViewModeBtn" aria-label="${state.viewMode==='list'?'网格视图':'列表视图'}" class="btn btn-ghost btn-sm">${state.viewMode === 'list' ? SVG.grid + '<span>网格</span>' : SVG.list + '<span>列表</span>'}</button>
-          <details class="file-options"><summary class="btn btn-ghost btn-sm" aria-label="文件选项">更多</summary><div><button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button><button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '已隐藏 NFO/海报' : '显示附属文件'}</button></div></details>
+          <details class="file-options"><summary class="btn btn-ghost btn-sm" aria-label="文件选项">更多</summary><div><button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button><button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '显示 NFO 和配套海报' : '隐藏 NFO 和配套海报'}</button></div></details>
           <button type="button" id="uploadTopBtn" class="btn btn-primary btn-sm">${SVG.upload}<span>上传</span></button>
         </div>
       </div>
@@ -2115,8 +2157,20 @@
   },{passive:false});
 
   function mountFiles(el, side=false) {
-    const items = side?right.files.filter(it=>!state.hideSidecar||!it.is_sidecar):visibleFiles();
+    const pane=side?right:state;
+    const {items,counts}=fileProjection(pane);
     DriveUI.mount(el, {
+      filter:pane.fileKind, order:pane.fileSort, sortLabels,
+      kinds:Object.entries(kindLabels).filter(([key])=>counts[key]||key==='all'||key===pane.fileKind)
+        .map(([key,label])=>[key,label+' · '+(counts[key]||0)]),
+      arrange(kind,order){
+        const filterChanged=kind!==pane.fileKind;
+        if(filterChanged && sourceRight===side){state.selectedPaths.clear();state.inspectorItem=null}
+        pane.fileKind=kind;
+        pane.fileSort=order;
+        renderWorkspace();
+        document.querySelectorAll((side?'#driveSide':'#driveMain')+' .drive-head select')[filterChanged?0:1]?.focus({preventScroll:true});
+      },
       items, selected:sourceRight===side?state.selectedPaths:new Set(), grid:state.viewMode==='grid', search:!side&&state.searchMode,
       loading:side?right.loading:state.filesLoading, error:side?right.error:state.filesError, label:side?'右栏':'全部文件',
       bytes:fmtBytes, date:fmtDate, icon:iconForItem, photo:isPhoto,
@@ -2248,6 +2302,8 @@
     if (upTop) upTop.onclick = () => document.getElementById('hiddenUploadInput').click();
 
     if(state.nav==='files'){
+      const trail=el.querySelector('.files-toolbar .breadcrumbs');
+      if(trail)trail.scrollLeft=trail.scrollWidth;
       zoomFiles(state.tileScale,false);
       document.getElementById('fileZoom').oninput=e=>zoomFiles(Number(e.target.value));
       el.querySelectorAll('[data-zoom]').forEach(b=>b.onclick=()=>zoomFiles(+b.dataset.zoom ? state.tileScale+Number(b.dataset.zoom):100));

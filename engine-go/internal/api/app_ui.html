@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <title>OpenList Drive Glass — Unified Liquid Glass 2.0 Shell</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563EB'/%3E%3Cpath d='M23 22H11.5a5.5 5.5 0 1 1 5.2-7.3h1.4a3.7 3.7 0 1 1 0 7.3Z' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 <style>
@@ -464,6 +464,9 @@
   <!-- Top Liquid Glass Chrome -->
   <header class="topbar">
     <div class="topbar-left">
+      <button type="button" id="railToggle" class="btn btn-icon" aria-controls="primaryRail" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
       <div class="brand-mark" aria-hidden="true">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
       </div>
@@ -473,12 +476,15 @@
       </select>
     </div>
 
-    <div class="search-wrap">
+    <div class="search-wrap" role="search">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input id="globalSearchInput" class="search-input" type="search" placeholder="搜索文件或文件夹" aria-label="搜索全部网盘文件" />
+      <input id="globalSearchInput" class="search-input" type="search" placeholder="搜索文件或文件夹" aria-label="搜索文件或文件夹" enterkeyhint="search" aria-keyshortcuts="Control+k Meta+k" />
+      <kbd id="searchHint" aria-hidden="true">Ctrl K</kbd>
+      <button type="button" id="searchCancel">取消</button>
     </div>
 
     <div class="topbar-right">
+      <button type="button" id="openSearch" class="btn btn-icon" aria-label="搜索文件" aria-controls="globalSearchInput"></button>
       <button type="button" id="themeToggleBtn" class="btn btn-ghost btn-icon" aria-label="切换浅色/深色外观" title="切换浅色/深色外观"></button>
       <button type="button" id="refreshTopBtn" class="btn btn-ghost btn-icon" aria-label="刷新当前视图" title="刷新">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
@@ -488,7 +494,7 @@
 
   <div class="shell-body">
     <!-- Adaptive Desktop Sidebar / Tablet Compact Rail -->
-    <aside class="sidebar" aria-label="主导航">
+    <aside id="primaryRail" class="sidebar" aria-label="主导航">
       <div>
         <div class="nav-group">
           <div class="nav-group-label">网盘与设备</div>
@@ -597,7 +603,7 @@
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/></svg>
       <span>NAS</span>
     </button>
-    <button type="button" class="dock-btn" id="mobileMoreBtn">
+    <button type="button" class="dock-btn" id="mobileMoreBtn" aria-haspopup="dialog" aria-controls="mobileMoreDlg">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
       <span>更多</span>
     </button>
@@ -679,7 +685,7 @@
   <div class="dlg-body"><pre id="logModalBody" class="log-console"></pre></div>
 </dialog>
 
-<dialog id="mobileMoreDlg">
+<dialog id="mobileMoreDlg" aria-label="更多功能">
   <div class="dlg-head">
     <div style="font-size:14px;font-weight:700;">全部工作区与中心</div>
     <button type="button" class="btn btn-ghost btn-icon" data-close-dlg="mobileMoreDlg" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
@@ -1025,6 +1031,7 @@
         else if (state.prefs.reduced_transparency === 'false') state.reducedTransparency = false;
         if (state.prefs.touch_large === 'true') state.touchLarge = true;
         else if (state.prefs.touch_large === 'false') state.touchLarge = false;
+        setRail(state.prefs.compact_rail === 'true');
         const zoom=Number(state.prefs.file_tile_scale);
         if(zoom>=60 && zoom<=200)state.tileScale=zoom;
         if (state.prefs.view_mode === 'grid' || state.prefs.view_mode === 'list') state.viewMode = state.prefs.view_mode;
@@ -1087,6 +1094,15 @@
       else btn.removeAttribute('aria-current');
     });
 
+    const more = document.getElementById('mobileMoreBtn');
+    if (document.querySelector('.mobile-dock [aria-current="page"][data-nav]')) {
+      more.removeAttribute('aria-current');
+      more.querySelector('span').textContent = '更多';
+    } else {
+      more.setAttribute('aria-current','page');
+      more.querySelector('span').textContent = railNames[nav] || '更多';
+    }
+    more.setAttribute('aria-label', more.hasAttribute('aria-current') ? '更多功能，当前为' + more.textContent.trim() : '更多功能');
     const hubBox = document.getElementById('hubContainer');
     const workBox = document.getElementById('workspaceScroll');
 
@@ -2537,6 +2553,24 @@
     };
   }
 
+  const railNames = {files:'文件',transfers:'传输',nas:'NAS',cloud:'站点',mount:'挂载',settings:'设置',cinema:'影院',photos:'相册',music:'音乐',books:'图书'};
+  const railToggle = document.getElementById('railToggle');
+  document.querySelectorAll('#primaryRail [data-nav]').forEach(btn => {
+    btn.dataset.short = railNames[btn.dataset.nav];
+    btn.setAttribute('aria-label',btn.title);
+  });
+  function setRail(compact) {
+    document.body.classList.toggle('compact-rail', compact);
+    railToggle.setAttribute('aria-expanded', String(!compact));
+    railToggle.title = compact ? '展开侧栏' : '收起侧栏';
+    railToggle.setAttribute('aria-label', railToggle.title);
+  }
+  railToggle.onclick = () => {
+    const compact = !document.body.classList.contains('compact-rail');
+    setRail(compact);
+    apiFetch('/v1/app/prefs',{method:'POST',body:JSON.stringify({compact_rail:String(compact)})})
+      .catch(()=>showToast('侧栏偏好未能保存'));
+  };
   // --- Global Bindings ---
   document.querySelectorAll('[data-nav]').forEach(b => b.addEventListener('click', () => switchNav(b.dataset.nav)));
   document.querySelectorAll('[data-close-dlg]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.closeDlg).close()));
@@ -2569,9 +2603,38 @@
   document.getElementById('footerExplorerBtn').onclick = () => emitHost({ type: 'host_action', action: 'open_mount' });
 
   const gSearch = document.getElementById('globalSearchInput');
+  const openSearch = document.getElementById('openSearch');
+  const header = document.querySelector('.topbar');
+  openSearch.append(document.querySelector('.search-wrap svg').cloneNode(true));
+  document.getElementById('searchHint').textContent = PLATFORM === 'macos' ? '⌘ K' : 'Ctrl K';
+  function focusSearch() {
+    header.classList.add('search-active');
+    gSearch.focus();
+    gSearch.select();
+  }
+  function closeSearch(clear) {
+    if (clear) {
+      gSearch.value = '';
+      if (state.searchMode && state.nav === 'files') loadFiles(state.currentPath, false);
+    }
+    header.classList.remove('search-active');
+    gSearch.blur();
+    if (openSearch.offsetWidth) openSearch.focus();
+  }
+  openSearch.onclick = focusSearch;
+  document.getElementById('searchCancel').onclick = () => closeSearch(true);
   gSearch.addEventListener('keydown', e => {
-    if (e.key === 'Enter') runGlobalSearch(gSearch.value);
-    if (e.key === 'Escape') { gSearch.value = ''; if (state.searchMode) loadFiles(state.currentPath, false); }
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!gSearch.value.trim()) return closeSearch(true);
+      runGlobalSearch(gSearch.value);
+      if (matchMedia('(max-width:639px)').matches) closeSearch(false);
+    }
+    if (e.key === 'Escape') { e.preventDefault(); closeSearch(true); }
+  });
+  gSearch.addEventListener('search',()=>{
+    if(!gSearch.value && state.nav==='files' && state.searchMode)loadFiles(state.currentPath,false);
   });
 
   // Keyboard shortcuts (Ctrl+A / Escape / Ctrl+K)
@@ -2581,7 +2644,7 @@
       e.preventDefault();zoomFiles(e.key==='0'?100:state.tileScale+(e.key==='-'?-10:10));return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault(); gSearch.focus(); gSearch.select();
+      e.preventDefault(); focusSearch();
     } else if (state.nav === 'files' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') {
       e.preventDefault();
       sourceRight=false;state.selectedPaths=new Set(visibleFiles().map(i=>i.path));
@@ -2644,14 +2707,18 @@
 
   // Mobile More Sheet
   document.getElementById('mobileMoreBtn').onclick = () => {
-    const items = [
-      ['music', '音乐中心'], ['books', '图书中心'], ['transfers', '传输中心'],
-      ['cloud', '云盘站点与后台'], ['mount', '挂载 · 同步 · 服务'], ['settings', '全局设置']
-    ];
     const grid = document.getElementById('mobileMoreGrid');
-    grid.innerHTML = items.map(([k, lbl]) =>
-      `<button type="button" class="btn btn-ghost" style="min-height:48px;" data-more-nav="${k}">${lbl}</button>`
-    ).join('');
+    grid.replaceChildren();
+    for (const key of ['music','books','transfers','cloud','mount','settings']) {
+      const source = document.querySelector('#primaryRail [data-nav="'+key+'"]');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.moreNav = key;
+      button.className = 'btn';
+      button.append(source.querySelector('svg').cloneNode(true), source.title);
+      if(key===state.nav) button.setAttribute('aria-current','page');
+      grid.append(button);
+    }
     grid.querySelectorAll('[data-more-nav]').forEach(b => b.onclick = () => {
       document.getElementById('mobileMoreDlg').close();
       switchNav(b.dataset.moreNav);

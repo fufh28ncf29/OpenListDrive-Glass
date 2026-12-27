@@ -171,3 +171,8 @@ test('All 4 native shells forward real-time music playback state via __glassAppM
     assert.ok(src.includes('__glassAppMusicState'), `${name} shell must push playback updates to __glassAppMusicState`);
   }
 });
+
+test('Windows exports diagnostics without navigating to native settings', () => {
+  assert.match(winShell,/case "export_diagnostics":\s*_ = ExportDiagnosticsAsync\(\);\s*break;/);
+  assert.match(winShell,/await _coordinator\.ExportDiagnosticBundleToDesktopAsync\(\)/);
+});

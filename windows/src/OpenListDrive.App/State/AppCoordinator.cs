@@ -1269,7 +1269,7 @@ public sealed class AppCoordinator
             using var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
             WriteZipTextEntry(archive, "environment-summary.txt", DiagnosticLogger.RedactSecrets(envSummary));
             WriteZipTextEntry(archive, "openlist-service-live.log", DiagnosticLogger.RedactSecrets(svcLogs));
-            WriteZipTextEntry(archive, "app-runtime-live.log", appRecent);
+            WriteZipTextEntry(archive, "app-runtime-live.log", DiagnosticLogger.RedactSecrets(appRecent));
 
             if (goLogs.Count > 0)
                 WriteZipTextEntry(archive, "glass-engine-live.log", DiagnosticLogger.RedactSecrets(string.Join(Environment.NewLine, goLogs)));

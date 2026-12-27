@@ -506,13 +506,33 @@ public sealed partial class UnifiedShellPage : Page
                 _coordinator.StartLocalDirectoryIndexing("/");
                 _coordinator.PostInfo("已启动后台全站 SQLite 索引更新");
                 break;
+            case "export_diagnostics":
+                _ = ExportDiagnosticsAsync();
+                break;
             case "export_config":
             case "import_config":
-            case "export_diagnostics":
             case "open_native_settings":
                 MainWindow.Current?.OpenNativeUtilityPage(typeof(SettingsPage), "本机设置与配置互导");
                 break;
         }
+    }
+
+    private bool _exportingDiagnostics;
+
+    private async Task ExportDiagnosticsAsync()
+    {
+        if (_exportingDiagnostics) return;
+        _exportingDiagnostics = true;
+        try
+        {
+            var path = await _coordinator.ExportDiagnosticBundleToDesktopAsync();
+            _coordinator.PostInfo($"诊断包已保存到桌面：{System.IO.Path.GetFileName(path)}");
+        }
+        catch (Exception ex)
+        {
+            _coordinator.PostError($"导出诊断包失败：{ex.Message}");
+        }
+        finally { _exportingDiagnostics = false; }
     }
 
     private void HandleOpenVideo(JsonElement root)

@@ -646,6 +646,10 @@ async function run() {
     await page.click('.sidebar [data-nav="settings"]');
     await page.click('#setDarkChk');
     assert.equal(await page.evaluate(() => document.body.dataset.theme), 'dark', 'Dark mode toggle must switch Liquid Glass theme');
+    await page.click('#themeToggleBtn');
+    assert.equal(await page.locator('#setDarkChk').isChecked(),false);
+    await page.click('#themeToggleBtn');
+    assert.equal(await page.locator('#setDarkChk').isChecked(),true);
     await page.click('#setReduceTransChk');
     assert.equal(await page.evaluate(() => document.body.dataset.reducedTransparency), 'true', 'Reduced transparency toggle must apply');
 
@@ -747,6 +751,9 @@ async function run() {
     assert.ok(overflowX <= 1, `Mobile viewport must have zero horizontal overflow, got ${overflowX}px`);
 
     // Test mobile "More" glass sheet opens and navigates to Settings + triggers AndroidAppBridge
+    await mobPage.click('#openSearch');
+    assert.ok(await mobPage.locator('#globalSearchInput:focus').count());
+    await mobPage.click('#searchCancel');
     await mobPage.click('#mobileMoreBtn');
     await mobPage.waitForSelector('#mobileMoreDlg[open]');
     await mobPage.locator('[data-more-nav="settings"]').click();

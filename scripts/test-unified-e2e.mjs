@@ -517,6 +517,12 @@ async function run() {
     assert.equal(await page.locator('.drive-ask input').inputValue(),'2026_川西航拍.mp4');
     await page.keyboard.press('Escape');
     await page.click('#toggleViewModeBtn');
+    const tile=page.locator('.file-card .drive-thumb').first();
+    const oldSize=await tile.boundingBox();
+    await page.locator('#fileZoom').press('End');
+    assert.ok((await tile.boundingBox()).width>oldSize.width,'Grid must zoom without remounting');
+    await page.locator('[data-zoom="0"]').click();
+    assert.equal((await tile.boundingBox()).width,oldSize.width);
     await page.locator('.file-card',{hasText:'云海.png'}).click();
     await page.waitForFunction(()=>document.querySelector('.drive-viewer img')?.naturalWidth===1);
     await page.keyboard.press('Escape');

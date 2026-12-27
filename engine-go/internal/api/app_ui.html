@@ -732,6 +732,7 @@
     searchMode: false,
     searchQuery: '',
     viewMode: 'list',
+    tileScale:100,
     hideSidecar: true,
     selectedPaths: new Set(),
     lastSelectedIdx: -1,
@@ -1020,6 +1021,8 @@
         else if (state.prefs.reduced_transparency === 'false') state.reducedTransparency = false;
         if (state.prefs.touch_large === 'true') state.touchLarge = true;
         else if (state.prefs.touch_large === 'false') state.touchLarge = false;
+        const zoom=Number(state.prefs.file_tile_scale);
+        if(zoom>=60 && zoom<=200)state.tileScale=zoom;
         if (state.prefs.view_mode === 'grid' || state.prefs.view_mode === 'list') state.viewMode = state.prefs.view_mode;
       }
 
@@ -1430,6 +1433,12 @@
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
           ${state.searchMode?'':`<button id="dualBtn" class="btn btn-ghost btn-sm" aria-pressed="${split()}">${split()?'单栏':'双栏'}</button>`}
+          <div class="file-zoom" role="group" aria-label="调整文件显示大小">
+            <button type="button" data-zoom="-10" aria-label="缩小缩略图">−</button>
+            <input type="range" id="fileZoom" min="60" max="200" step="5" value="${state.tileScale}" aria-label="文件缩放比例" />
+            <button type="button" data-zoom="10" aria-label="放大缩略图">+</button>
+            <button type="button" data-zoom="0" title="恢复默认大小" aria-label="恢复默认大小">${state.tileScale}%</button>
+          </div>
           <button type="button" id="toggleViewModeBtn" aria-label="${state.viewMode==='list'?'网格视图':'列表视图'}" class="btn btn-ghost btn-sm">${state.viewMode === 'list' ? SVG.grid + '<span>网格</span>' : SVG.list + '<span>列表</span>'}</button>
           <details class="file-options"><summary class="btn btn-ghost btn-sm" aria-label="文件选项">更多</summary><div><button type="button" id="mkdirTopBtn" class="btn btn-ghost btn-sm">${SVG.plus}<span>新建文件夹</span></button><button type="button" id="toggleSidecarBtn" class="btn btn-ghost btn-sm">${state.hideSidecar ? '已隐藏 NFO/海报' : '显示附属文件'}</button></div></details>
           <button type="button" id="uploadTopBtn" class="btn btn-primary btn-sm">${SVG.upload}<span>上传</span></button>
@@ -2051,6 +2060,30 @@
   }
 
   const isPhoto = it => !it.is_dir && IMAGE_EXTS.has((it.ext || it.name.split('.').pop()).toLowerCase());
+  let zoomDelay;
+  function zoomFiles(value,persist=true) {
+    const scale=state.tileScale=Math.max(60,Math.min(200,Math.round(value/5)*5));
+    const el=document.getElementById('workspaceScroll');
+    el.style.setProperty('--file-zoom',String(scale/100));
+    const slider=document.getElementById('fileZoom');
+    if(slider){
+      slider.value=scale;
+      slider.setAttribute('aria-valuetext',scale+'%');
+      el.querySelector('[data-zoom="0"]').textContent=scale+'%';
+      el.querySelector('[data-zoom="-10"]').disabled=scale===60;
+      el.querySelector('[data-zoom="10"]').disabled=scale===200;
+    }
+    if(!persist)return;
+    clearTimeout(zoomDelay);
+    zoomDelay=setTimeout(()=>apiFetch('/v1/app/prefs',{method:'POST',body:JSON.stringify({file_tile_scale:String(scale)})})
+      .catch(()=>showToast('已调整大小，本次偏好未能保存')),240);
+  }
+  document.getElementById('workspaceScroll').addEventListener('wheel',e=>{
+    if(state.nav!=='files'||!(e.ctrlKey||e.metaKey)||!e.target.closest('.drive-panes')||!e.deltaY)return;
+    e.preventDefault();
+    zoomFiles(state.tileScale-Math.sign(e.deltaY)*5);
+  },{passive:false});
+
   function mountFiles(el, side=false) {
     const items = side?right.files.filter(it=>!state.hideSidecar||!it.is_sidecar):visibleFiles();
     DriveUI.mount(el, {
@@ -2185,6 +2218,9 @@
     if (upTop) upTop.onclick = () => document.getElementById('hiddenUploadInput').click();
 
     if(state.nav==='files'){
+      zoomFiles(state.tileScale,false);
+      document.getElementById('fileZoom').oninput=e=>zoomFiles(Number(e.target.value));
+      el.querySelectorAll('[data-zoom]').forEach(b=>b.onclick=()=>zoomFiles(+b.dataset.zoom ? state.tileScale+Number(b.dataset.zoom):100));
       mountFiles(document.getElementById('driveMain'));
       if(split()){
         mountFiles(document.getElementById('driveSide'),true);
@@ -2527,6 +2563,9 @@
   // Keyboard shortcuts (Ctrl+A / Escape / Ctrl+K)
   window.addEventListener('keydown', e => {
     if (e.defaultPrevented || document.querySelector('dialog[open]') || e.target.closest?.('textarea,[contenteditable]')) return;
+    if(state.nav==='files' && (e.ctrlKey||e.metaKey) && ['+','=','-','0'].includes(e.key) && !e.target.closest?.('input')){
+      e.preventDefault();zoomFiles(e.key==='0'?100:state.tileScale+(e.key==='-'?-10:10));return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); gSearch.focus(); gSearch.select();
     } else if (state.nav === 'files' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') {

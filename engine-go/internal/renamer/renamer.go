@@ -71,6 +71,7 @@ type RenamePlanItem struct {
 }
 
 type ApplyResult struct {
+	AppliedFiles []RenamePlanItem `json:"-"`
 	Renamed     int         `json:"renamed"`
 	Failed      int         `json:"failed"`
 	RenamedDirs [][2]string `json:"renamed_dirs,omitempty"`
@@ -723,12 +724,17 @@ func (c *OpenListClient) ListDir(ctx context.Context, dirPath string) ([]OpenLis
 // BatchRename executes OpenList `/api/fs/batch_rename` in chunks of 20 (ported from openlist_scraper OpenListSource.ts),
 // falling back to single `/api/fs/rename` if a driver rejects batch_rename.
 func (c *OpenListClient) BatchRename(ctx context.Context, srcDir string, pairs [][2]string) (int, []string) {
+	done, errs := c.batchRename(ctx, srcDir, pairs)
+	return len(done), errs
+}
+
+func (c *OpenListClient) batchRename(ctx context.Context, srcDir string, pairs [][2]string) ([][2]string, []string) {
 	if len(pairs) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	cleanDir := path.Clean("/" + strings.TrimSpace(srcDir))
 	const batchSize = 20
-	renamed := 0
+	var renamed [][2]string
 	var errs []string
 
 	for i := 0; i < len(pairs); i += batchSize {
@@ -742,13 +748,13 @@ func (c *OpenListClient) BatchRename(ctx context.Context, srcDir string, pairs [
 			objs = append(objs, map[string]string{"src_name": p[0], "new_name": p[1]})
 		}
 		if err := c.postBatchRename(ctx, cleanDir, objs); err == nil {
-			renamed += len(chunk)
+			renamed = append(renamed, chunk...)
 		} else {
 			// Fallback to individual /api/fs/rename per file
 			for _, p := range chunk {
 				oldPath := path.Join(cleanDir, p[0])
 				if rErr := c.RenameOne(ctx, oldPath, p[1]); rErr == nil {
-					renamed++
+					renamed = append(renamed, p)
 				} else {
 					errs = append(errs, fmt.Sprintf("%s -> %s: %v", p[0], p[1], rErr))
 				}
@@ -939,6 +945,7 @@ func (c *OpenListClient) ReadFile(ctx context.Context, remotePath string, maxByt
 }
 
 type canonicalCacheEntry struct {
+	Verified bool
 	Title  string
 	Year   string
 	TmdbID int
@@ -972,6 +979,18 @@ func PlanDirectoryRenames(
 	scopeKind string,
 	resolveOnline bool,
 ) ([]RenamePlanItem, error) {
+	return planRenames(ctx, client, sc, rootDir, scopeKind, resolveOnline, false, nil)
+}
+
+// PlanAutoRenames only changes verified files and paired sidecars. Directory
+// changes are reserved for the explicit preview, as they affect every child.
+func PlanAutoRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scraper,
+	rootDir, scopeKind string, excluded []string) ([]RenamePlanItem, error) {
+	return planRenames(ctx, client, sc, rootDir, scopeKind, true, true, excluded)
+}
+
+func planRenames(ctx context.Context, client *OpenListClient, sc *scraper.Scraper,
+	rootDir, scopeKind string, resolveOnline, automatic bool, excluded []string) ([]RenamePlanItem, error) {
 	if scopeKind == "video_personal" {
 		return nil, nil
 	}
@@ -1030,9 +1049,24 @@ func PlanDirectoryRenames(
 		}
 	}
 
+	protected := func(dir string) bool {
+		for _, root := range excluded {
+			prefix := strings.TrimSuffix(strings.ToLower(path.Clean("/"+root)), "/") + "/"
+			if strings.HasPrefix(strings.ToLower(dir)+"/", prefix) {
+				return true
+			}
+		}
+		return false
+	}
 	for len(queue) > 0 && visited < 200 {
 		cur := queue[0]
 		queue = queue[1:]
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if protected(cur.path) {
+			continue
+		}
 		visited++
 
 		entries, err := client.ListDir(ctx, cur.path)
@@ -1086,6 +1120,7 @@ func PlanDirectoryRenames(
 				continue
 			}
 
+			verified := false
 			canonTitle := p.SeriesName
 			canonYear := p.Year
 			canonTmdbID := p.ExplicitIDs.TmdbID
@@ -1094,6 +1129,7 @@ func PlanDirectoryRenames(
 					p.MediaType, p.SeriesName, p.AltTitle, p.Year,
 					p.ExplicitIDs.TmdbID, p.ExplicitIDs.BangumiID, p.ExplicitIDs.DoubanID, p.ExplicitIDs.ImdbID))
 				if cached, ok := canonicalCache[cacheKey]; ok {
+					verified = cached.Verified
 					canonTitle, canonYear, canonTmdbID = cached.Title, cached.Year, cached.TmdbID
 				} else {
 					var yrPtr *int
@@ -1102,9 +1138,11 @@ func PlanDirectoryRenames(
 					}
 					lookupCtx, cancelLookup := context.WithTimeout(ctx, 8*time.Second)
 					startLookup := time.Now()
-					best, _ := sc.SmartMatch(lookupCtx, p.MediaType, p.SeriesName, p.AltTitle, yrPtr, p.ExplicitIDs)
+					best, score := sc.SmartMatch(lookupCtx, p.MediaType, p.SeriesName, p.AltTitle, yrPtr, p.ExplicitIDs)
 					cancelLookup()
 					if best != nil && strings.TrimSpace(best.Title) != "" {
+						verified = score >= 0.90 && best.Kind == p.MediaType &&
+							(yrPtr == nil || (best.Year != nil && *best.Year == *yrPtr))
 						canonTitle = best.Title
 						if best.Year != nil && *best.Year > 0 {
 							canonYear = strconv.Itoa(*best.Year)
@@ -1116,10 +1154,14 @@ func PlanDirectoryRenames(
 					} else if time.Since(startLookup) >= 7*time.Second {
 						onlineTimeouts++
 					}
-					canonicalCache[cacheKey] = canonicalCacheEntry{Title: canonTitle, Year: canonYear, TmdbID: canonTmdbID}
+					canonicalCache[cacheKey] = canonicalCacheEntry{Verified: verified, Title: canonTitle, Year: canonYear, TmdbID: canonTmdbID}
 				}
 			}
 
+			if automatic && (!verified || (p.MediaType != "movie" && p.Episode <= 0) ||
+				scraper.ExtractExplicitIDs(v.Name) != (scraper.ExplicitIDs{})) {
+				continue
+			}
 			recordDirConsensus(cur.path, canonTitle, canonYear, p.MediaType, canonTmdbID, p.Season)
 
 			ext := path.Ext(v.Name)
@@ -1202,6 +1244,10 @@ func PlanDirectoryRenames(
 				})
 			}
 		}
+	}
+
+	if automatic {
+		return plan, nil
 	}
 
 	// Stage 2: Plan standardized source-folder & season-folder renames (deepest-first safe order!).
@@ -1327,6 +1373,7 @@ func PlanDirectoryRenames(
 
 func ApplyPlan(ctx context.Context, client *OpenListClient, items []RenamePlanItem) ApplyResult {
 	byDir := map[string][][2]string{}
+	byPath := map[string]RenamePlanItem{}
 	var dirOrder []string
 	var folderItems []RenamePlanItem
 
@@ -1341,6 +1388,7 @@ func ApplyPlan(ctx context.Context, client *OpenListClient, items []RenamePlanIt
 		if _, ok := byDir[it.DirPath]; !ok {
 			dirOrder = append(dirOrder, it.DirPath)
 		}
+		byPath[path.Join(it.DirPath, it.SrcName)] = it
 		byDir[it.DirPath] = append(byDir[it.DirPath], [2]string{it.SrcName, it.NewName})
 	}
 
@@ -1349,12 +1397,20 @@ func ApplyPlan(ctx context.Context, client *OpenListClient, items []RenamePlanIt
 	var out ApplyResult
 	for _, dir := range dirOrder {
 		pairs := byDir[dir]
-		okCount, errs := client.BatchRename(ctx, dir, pairs)
-		out.Renamed += okCount
-		out.Failed += len(pairs) - okCount
+		done, errs := client.batchRename(ctx, dir, pairs)
+		for _, pair := range done {
+			out.AppliedFiles = append(out.AppliedFiles, byPath[path.Join(dir, pair[0])])
+		}
+		out.Renamed += len(done)
+		out.Failed += len(pairs) - len(done)
 		out.Errors = append(out.Errors, errs...)
 	}
 
+	if out.Failed > 0 && len(folderItems) > 0 {
+		out.Failed += len(folderItems)
+		out.Errors = append(out.Errors, "部分文件改名失败，已跳过目录改名")
+		return out
+	}
 	// Step 2: Rename folders BOTTOM-UP (deepest path first: Season folder BEFORE parent show folder!)
 	sort.Slice(folderItems, func(i, j int) bool {
 		di, dj := pathDepth(folderItems[i].OldPath), pathDepth(folderItems[j].OldPath)

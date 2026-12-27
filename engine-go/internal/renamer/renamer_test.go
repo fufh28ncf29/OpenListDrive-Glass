@@ -299,3 +299,43 @@ func TestMixedMovieReleaseNames(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlySuccessfulFilesMigrateAfterPartialRename(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Path string }
+		json.NewDecoder(r.Body).Decode(&body)
+		if r.URL.Path == "/api/fs/rename" && body.Path == "/Movies/A.mkv" {
+			w.Write([]byte(`{"code":200}`))
+			return
+		}
+		w.Write([]byte(`{"code":500}`))
+	}))
+	defer srv.Close()
+	result := ApplyPlan(context.Background(), NewOpenListClient(srv.URL, ""), []RenamePlanItem{
+		{DirPath: "/Movies", SrcName: "A.mkv", NewName: "Alpha.mkv", OldPath: "/Movies/A.mkv"},
+		{DirPath: "/Movies", SrcName: "B.mkv", NewName: "Beta.mkv", OldPath: "/Movies/B.mkv"},
+		{IsDir: true, SrcName: "Movies", NewName: "New", OldPath: "/Movies"},
+	})
+	if result.Renamed != 1 || result.Failed != 2 || len(result.AppliedFiles) != 1 ||
+		result.AppliedFiles[0].SrcName != "A.mkv" || len(result.RenamedDirs) != 0 {
+		t.Fatalf("incorrect migration set: %+v", result)
+	}
+}
+
+func TestUnverifiedAndPersonalFilesStayUnchanged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Path string }
+		json.NewDecoder(r.Body).Decode(&body)
+		if body.Path != "/Movies" {
+			t.Errorf("entered protected path %q", body.Path)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{
+			"content": []OpenListEntry{{Name: "Camera", IsDir: true}, {Name: "Unverified.2018.BluRay.mkv"}},
+		}})
+	}))
+	defer srv.Close()
+	items, err := PlanAutoRenames(context.Background(), NewOpenListClient(srv.URL, ""), nil, "/Movies", "movie", []string{"/Movies/Camera"})
+	if err != nil || len(items) != 0 {
+		t.Fatalf("unexpected automatic plan: %+v %v", items, err)
+	}
+}

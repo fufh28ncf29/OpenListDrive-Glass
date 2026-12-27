@@ -371,7 +371,7 @@ func decodeTitleJSONLD(raw, wantKind, source, imdbID string) *RichSeriesDetails 
 			RatingValue json.Number `json:"ratingValue"`
 		} `json:"aggregateRating"`
 	}
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(raw, "\n", " "))), &ld); err != nil || strings.TrimSpace(ld.Name) == "" {
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(raw, "\n", " ")), &ld); err != nil || strings.TrimSpace(ld.Name) == "" {
 		return nil
 	}
 

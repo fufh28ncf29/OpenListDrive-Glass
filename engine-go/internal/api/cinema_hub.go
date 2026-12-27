@@ -1628,7 +1628,7 @@ func (s *Server) registerCinemaHub() {
 		ol.HTTP = photosDirectHTTP
 		totalIndexed := 0
 		dirsVisited := 0
-		totalRenamed := 0
+		totalRenamed, renameFailed := 0, 0
 		totalHydrated := 0
 		affectedDirSet := map[string]bool{}
 		isExplicitNewScope := strings.TrimSpace(req.RootPath) != "" && isCinemaScopeKind(req.Kind)
@@ -1643,37 +1643,39 @@ func (s *Server) registerCinemaHub() {
 		}
 
 		var autoRenamerScraper *scraper.Scraper
+		var protected []string
 		if shouldAutoRename {
+			all, scopeErr := s.Store.ListScopes(ctx, req.SiteID, "")
+			if scopeErr != nil {
+				http.Error(w, "无法确认自摄目录范围，已停止自动改名", http.StatusInternalServerError)
+				return
+			}
+			for _, scope := range all {
+				if scope.Kind == "video_personal" {
+					protected = append(protected, scope.RootPath)
+				}
+			}
 			cfg := s.effectiveScraperConfig(ctx, "", "", "", "")
 			autoRenamerScraper = scraper.New(cfg)
 		}
 
 		for _, sc := range targets {
-			// Step A: Smart auto-standardize rename (files + source/season folders!) BEFORE indexing
+			// Step A: Standardize verified files before rebuilding the index.
 			// Works with TMDB (when key set) + free Douban / IMDb / Bangumi (zero API key needed!)
 			// Self-shot (`video_personal`) is NEVER touched!
 			if shouldAutoRename && sc.Kind != "video_personal" {
-				if plan, pErr := renamer.PlanDirectoryRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, true); pErr == nil && len(plan) > 0 {
+				plan, pErr := renamer.PlanAutoRenames(ctx, ol, autoRenamerScraper, sc.RootPath, sc.Kind, protected)
+				if pErr != nil {
+					renameFailed++
+				} else if len(plan) > 0 {
 					res := renamer.ApplyPlan(ctx, ol, plan)
 					totalRenamed += res.Renamed
+					renameFailed += res.Failed
 					if res.Renamed > 0 {
-						for _, it := range plan {
+						for _, it := range res.AppliedFiles {
 							if !it.IsDir && it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
 								_ = s.Store.MigrateRenamedPath(ctx, req.SiteID, it.OldPath, it.NewPath, it.NewName)
 								affectedDirSet[db.NormalizePath(it.DirPath)] = true
-							}
-						}
-						for _, dirPair := range res.RenamedDirs {
-							oldD := db.NormalizePath(dirPair[0])
-							newD := db.NormalizePath(dirPair[1])
-							_ = s.Store.MigrateRenamedDirPrefix(ctx, req.SiteID, oldD, newD)
-							affectedDirSet[db.NormalizePath(path.Dir(oldD))] = true
-							affectedDirSet[newD] = true
-							if strings.EqualFold(sc.RootPath, oldD) {
-								sc.RootPath = newD
-								sc.Label = path.Base(newD)
-							} else if strings.HasPrefix(strings.ToLower(sc.RootPath), strings.ToLower(oldD)+"/") {
-								sc.RootPath = newD + sc.RootPath[len(oldD):]
 							}
 						}
 						s.logDiag("INFO", "CinemaAutoRename", fmt.Sprintf("scope=%s renamed=%d dirs=%d failed=%d", sc.RootPath, res.Renamed, len(res.RenamedDirs), res.Failed))
@@ -1753,6 +1755,7 @@ func (s *Server) registerCinemaHub() {
 			"dirs_visited":  dirsVisited,
 			"indexed_files": totalIndexed,
 			"renamed_count": totalRenamed,
+			"rename_failed": renameFailed,
 			"hydrated_nfos": totalHydrated,
 			"affected_dirs": affectedDirs,
 		})

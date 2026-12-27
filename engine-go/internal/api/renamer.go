@@ -82,7 +82,7 @@ func (s *Server) registerRenamer() {
 		// Immediately migrate renamed file & directory paths in SQLite so zero ghost old paths remain & watch progress is preserved!
 		affectedDirSet := map[string]bool{}
 		if req.SiteID != "" && res.Renamed > 0 {
-			for _, it := range req.Items {
+			for _, it := range res.AppliedFiles {
 				if !it.IsDir && it.OldPath != "" && it.NewPath != "" && it.OldPath != it.NewPath {
 					_ = s.Store.MigrateRenamedPath(r.Context(), req.SiteID, it.OldPath, it.NewPath, it.NewName)
 					affectedDirSet[db.NormalizePath(it.DirPath)] = true
@@ -104,7 +104,7 @@ func (s *Server) registerRenamer() {
 		scraped := 0
 		if req.ScrapeAfter && res.Renamed > 0 {
 			sc := scraper.New(s.effectiveScraperConfig(r.Context(), req.TmdbAPIKey, req.TmdbAPIBase, "", ""))
-			for _, it := range req.Items {
+			for _, it := range res.AppliedFiles {
 				if it.IsDir || it.IsSidecar || it.MediaType == "video_personal" {
 					continue
 				}

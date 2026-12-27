@@ -3,7 +3,7 @@
 //    - Excellent Chinese substring/fuzzy search (resolves censored cloud-drive names like `球大战` -> `星球大战`,
 //      `瑞克和莫` -> `瑞克和莫蒂` immediately!) and extracts IMDb `tt...` IDs for seamless TMDB bridging.
 // 2. IMDb Public Suggest API (`v3.sg.media-imdb.com/suggestion/<first>/<query>.json`)
-//    - 100% free, zero API key, fast globally for English / bilingual filenames (`Star Wars`, `Downton Abbey`, `Shameless`).
+//    - Suggestion search and exact title-page JSON-LD, without a user API key.
 // 3. TMDB External-ID Bridge (`/find/<imdb_id>?external_source=imdb_id`)
 //    - Bridges Douban/IMDb hits straight into TMDB when TMDB API key is configured for 4K ClearLogos & episode stills!
 package scraper
@@ -30,7 +30,8 @@ const (
 )
 
 var (
-	jsonLDRx    = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
+	jsonLDRx    = regexp.MustCompile(`(?is)<script[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>`)
+	imdbTitleID  = regexp.MustCompile(`^tt[0-9]{6,12}$`)
 	imdbInlineRx = regexp.MustCompile(`(?i)IMDb[^t]{0,32}(tt\d{6,9})`)
 	digitRunRx  = regexp.MustCompile(`\d+`)
 )
@@ -325,29 +326,66 @@ func (s *Scraper) fetchDoubanSubjectHTML(ctx context.Context, wantKind string, s
 		imdbID = strings.ToLower(m[1])
 	}
 
-	ldMatch := jsonLDRx.FindStringSubmatch(body)
-	if len(ldMatch) < 2 {
+	d := parseTitleJSONLD(body, wantKind, "douban", imdbID)
+	if d != nil {
+		d.DoubanID = &subjectID
+	}
+	return d
+}
+
+// IMDb uses either a single genre or a list, and ratings can be numeric
+// or quoted. Skip unrelated schema blocks (breadcrumbs, recommendations).
+type genreList []string
+
+func (g *genreList) UnmarshalJSON(b []byte) error {
+	var one string
+	if json.Unmarshal(b, &one) == nil {
+		*g = []string{one}
 		return nil
 	}
-	cleanLD := strings.ReplaceAll(strings.TrimSpace(ldMatch[1]), "\n", " ")
+	return json.Unmarshal(b, (*[]string)(g))
+}
+
+func parseTitleJSONLD(body, wantKind, source, imdbID string) *RichSeriesDetails {
+	for _, block := range jsonLDRx.FindAllStringSubmatch(body, 32) {
+		if d := decodeTitleJSONLD(block[1], wantKind, source, imdbID); d != nil {
+			return d
+		}
+	}
+	return nil
+}
+
+func decodeTitleJSONLD(raw, wantKind, source, imdbID string) *RichSeriesDetails {
 	var ld struct {
+		URL           string   `json:"url"`
 		Type          string   `json:"@type"`
 		Name          string   `json:"name"`
 		Image         string   `json:"image"`
 		DatePublished string   `json:"datePublished"`
-		Genre         []string `json:"genre"`
+		Genre         genreList `json:"genre"`
 		Description   string   `json:"description"`
 		Actor         []struct {
 			Name string `json:"name"`
 		} `json:"actor"`
 		AggregateRating struct {
-			RatingValue string `json:"ratingValue"`
+			RatingValue json.Number `json:"ratingValue"`
 		} `json:"aggregateRating"`
 	}
-	if err := json.Unmarshal([]byte(cleanLD), &ld); err != nil || strings.TrimSpace(ld.Name) == "" {
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(raw, "\n", " "))), &ld); err != nil || strings.TrimSpace(ld.Name) == "" {
 		return nil
 	}
 
+	switch strings.ToLower(ld.Type) {
+	case "movie", "tvseries", "tvminiseries", "tvmovie", "creativework":
+	default:
+		return nil
+	}
+	if source == "imdb" && ld.URL != "" {
+		u, err := url.Parse(ld.URL)
+		if err != nil || strings.Trim(u.Path, "/") != "title/"+imdbID {
+			return nil
+		}
+	}
 	// Douban JSON-LD `name` often contains "中文名 Original English Name"
 	title := strings.TrimSpace(html.UnescapeString(ld.Name))
 	origTitle := ""
@@ -370,7 +408,7 @@ func (s *Scraper) fetchDoubanSubjectHTML(ctx context.Context, wantKind string, s
 		}
 	}
 	var rat *float64
-	if rv, err := strconv.ParseFloat(strings.TrimSpace(ld.AggregateRating.RatingValue), 64); err == nil && rv > 0 {
+	if rv, err := strconv.ParseFloat(ld.AggregateRating.RatingValue.String(), 64); err == nil && rv > 0 {
 		rat = &rv
 	}
 	var cast []CastMember
@@ -381,7 +419,6 @@ func (s *Scraper) fetchDoubanSubjectHTML(ctx context.Context, wantKind string, s
 		cast = append(cast, CastMember{Name: strings.TrimSpace(a.Name), Character: "演员"})
 	}
 
-	dbID := subjectID
 	return &RichSeriesDetails{
 		Kind:          kind,
 		Title:         title,
@@ -389,14 +426,60 @@ func (s *Scraper) fetchDoubanSubjectHTML(ctx context.Context, wantKind string, s
 		Year:          yr,
 		Overview:      strings.TrimSpace(html.UnescapeString(ld.Description)),
 		Rating:        rat,
-		DoubanID:      &dbID,
 		ImdbID:        imdbID,
 		PosterURL:     strings.TrimSpace(ld.Image),
-		BackdropURL:   strings.TrimSpace(ld.Image),
 		Genres:        strings.Join(ld.Genre, " · "),
 		Cast:          cast,
-		Source:        "douban",
+		Source:        source,
 	}
+}
+
+// FetchIMDbTitle never associates a different suggestion with an explicit tt ID.
+// A suggestion is a poster/title fallback when the public page is unavailable.
+func (s *Scraper) FetchIMDbTitle(ctx context.Context, kind, id string, hint *MatchCandidate) *RichSeriesDetails {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if !imdbTitleID.MatchString(id) {
+		return nil
+	}
+	base := "https://www.imdb.com"
+	if s.imdbBase() != defaultImdbSuggestBase {
+		base = s.imdbBase()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/title/"+id+"/", nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", scraperBrowserUA)
+	var d *RichSeriesDetails
+	if resp, err := s.Client.Do(req); err == nil {
+		if resp.StatusCode == http.StatusOK {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+			d = parseTitleJSONLD(string(raw), kind, "imdb", id)
+		}
+		resp.Body.Close()
+	}
+	if d != nil && d.PosterURL != "" {
+		return d
+	}
+	if hint == nil || hint.Title == "" || hint.ImdbID != id || hint.Source != "imdb" {
+		hint = nil
+		for _, c := range s.searchIMDbSuggest(ctx, kind, id) {
+			if c.ImdbID == id {
+				hint = &c
+				break
+			}
+		}
+	}
+	if hint != nil {
+		if d == nil && hint.Title != "" {
+			d = &RichSeriesDetails{Kind: kind, ImdbID: id, Title: hint.Title,
+				OriginalTitle: hint.OriginalTitle, Year: hint.Year, Source: "imdb"}
+		}
+		if d != nil {
+			d.PosterURL = hint.PosterURL
+		}
+	}
+	return d
 }
 
 // searchIMDbSuggest queries IMDb's completely free, zero-API-key suggestion CDN (`v3.sg.media-imdb.com`).
@@ -437,7 +520,6 @@ func (s *Scraper) searchIMDbSuggest(ctx context.Context, wantKind, query string)
 			L   string `json:"l"`
 			Q   string `json:"q"`
 			QID string `json:"qid"`
-			S   string `json:"s"`
 			Y   int    `json:"y"`
 			I   struct {
 				ImageURL string `json:"imageUrl"`
@@ -450,7 +532,7 @@ func (s *Scraper) searchIMDbSuggest(ctx context.Context, wantKind, query string)
 
 	var out []MatchCandidate
 	for _, it := range doc.D {
-		if !strings.HasPrefix(it.ID, "tt") {
+		if !imdbTitleID.MatchString(it.ID) || strings.TrimSpace(it.L) == "" {
 			continue // skip actor/name entries (`nm...`)
 		}
 		qid := strings.ToLower(strings.TrimSpace(it.QID))
@@ -474,9 +556,7 @@ func (s *Scraper) searchIMDbSuggest(ctx context.Context, wantKind, query string)
 			Title:         strings.TrimSpace(it.L),
 			OriginalTitle: strings.TrimSpace(it.L),
 			Year:          yr,
-			Overview:      strings.TrimSpace(it.S),
 			PosterURL:     strings.TrimSpace(it.I.ImageURL),
-			BackdropURL:   strings.TrimSpace(it.I.ImageURL),
 		})
 		if len(out) >= 8 {
 			break
@@ -588,4 +668,50 @@ func (s *Scraper) FindTMDBByIMDbID(ctx context.Context, wantKind, imdbID string)
 		}
 	}
 	return nil
+}
+
+// KeylessDetails resolves a ranked Douban/IMDb candidate without a TMDB
+// dependency. Keep the selected subject's artwork if its detail page is down.
+func (s *Scraper) KeylessDetails(ctx context.Context, kind string, c *MatchCandidate, alt string) *RichSeriesDetails {
+	if c == nil || kind == "video_personal" {
+		return nil
+	}
+	if c.Source == "imdb" {
+		return s.FetchIMDbTitle(ctx, kind, c.ImdbID, c)
+	}
+	if c.Source != "douban" || c.ExternalID <= 0 {
+		return nil
+	}
+	d, _ := s.FetchRichDoubanDetails(ctx, kind, c.ExternalID)
+	if d == nil && c.Title != "" {
+		d = &RichSeriesDetails{Kind: kind, Title: c.Title, OriginalTitle: c.OriginalTitle,
+			Year: c.Year, DoubanID: &c.ExternalID, ImdbID: c.ImdbID, Source: "douban"}
+	}
+	if d == nil {
+		return nil
+	}
+	if d.PosterURL == "" {
+		d.PosterURL = c.PosterURL
+	}
+	if d.PosterURL != "" || ctx.Err() != nil {
+		return d
+	}
+	// Only borrow art through a shared external ID or a strong same-year match.
+	if d.ImdbID != "" {
+		if other := s.FetchIMDbTitle(ctx, kind, d.ImdbID, nil); other != nil {
+			d.PosterURL = other.PosterURL
+		}
+	} else if d.Year != nil {
+		q := d.OriginalTitle
+		if q == "" || hasHan(q) {
+			q = alt
+		}
+		if q != "" && !hasHan(q) {
+			best, score := PickBestCandidate(d.Title, q, kind, d.Year, s.searchIMDbSuggest(ctx, kind, q))
+			if best != nil && best.Kind == kind && score >= 0.90 && best.Year != nil && *best.Year == *d.Year {
+				d.PosterURL = best.PosterURL
+			}
+		}
+	}
+	return d
 }

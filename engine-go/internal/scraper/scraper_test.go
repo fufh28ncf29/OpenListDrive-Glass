@@ -230,3 +230,42 @@ func TestEmbeddedPinyinObfuscationAndCase0212Rejection(t *testing.T) {
 		t.Fatalf("expected '疑犯zhui踪' to match '疑犯追踪' via free Douban, got %+v score=%.3f", best, score)
 	}
 }
+
+func TestKeylessDetailsAndExactIMDbBinding(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/title/tt1234567/":
+			w.Write([]byte(`<script type="application/ld+json">{"@type":"BreadcrumbList","name":"Ignore"}</script>
+				<script type="application/ld+json">{"@type":"Movie","url":"/title/tt1234567/","name":"Sample",
+				"datePublished":"2012-01-01","genre":"Drama","description":"A &amp; B","aggregateRating":{"ratingValue":8.4},
+				"actor":[{"name":"Example"}],"image":"https://m.media-amazon.com/poster.jpg"}</script>`))
+		case strings.HasPrefix(r.URL.Path, "/suggestion/"):
+			w.Write([]byte(`{"d":[{"id":"tt9999999","l":"Wrong"},{"id":"tt2345678","l":"Exact","s":"Actor"}]}`))
+		case r.URL.Path == "/subject/42/":
+			w.Write([]byte(`IMDb tt1234567<script type='application/ld+json'>{"@type":"Movie","name":"示例 Sample",
+				"genre":["剧情"],"aggregateRating":{"ratingValue":"8.0"}}</script>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mock.Close()
+	sc := New(Config{ImdbBase: mock.URL, DoubanBase: mock.URL, DoubanMobileBase: mock.URL})
+	ctx := context.Background()
+	d := sc.FetchIMDbTitle(ctx, "movie", "tt1234567", nil)
+	if d == nil || d.Title != "Sample" || d.Year == nil || *d.Year != 2012 || d.Genres != "Drama" ||
+		d.Rating == nil || *d.Rating != 8.4 || len(d.Cast) != 1 || d.Overview != "A & B" {
+		t.Fatalf("IMDb JSON-LD: %+v", d)
+	}
+	exact, _ := sc.SmartMatch(ctx, "movie", "", "", nil, ExplicitIDs{ImdbID: "tt2345678"})
+	if exact == nil || exact.Title != "Exact" || exact.Overview != "" {
+		t.Fatalf("expected exact ID, not cast as synopsis: %+v", exact)
+	}
+	if got := sc.FetchIMDbTitle(ctx, "movie", "tt3333333", nil); got != nil {
+		t.Fatalf("bound unrelated suggestion: %+v", got)
+	}
+	db := sc.KeylessDetails(ctx, "movie", &MatchCandidate{Source: "douban", ExternalID: 42}, "")
+	if db == nil || db.Title != "示例" || db.PosterURL == "" || db.PosterURL != d.PosterURL ||
+		db.Rating == nil || *db.Rating != 8.0 || db.Source != "douban" {
+		t.Fatalf("Douban title + IMDb artwork: %+v", db)
+	}
+}

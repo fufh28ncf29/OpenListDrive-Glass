@@ -268,10 +268,13 @@ func (s *Scraper) SmartMatch(ctx context.Context, kind, query, altQuery string, 
 				return c, 1.18
 			}
 		}
-		if imdbCands := s.searchIMDbSuggest(ctx, kind, ids.ImdbID); len(imdbCands) > 0 {
-			c := imdbCands[0]
-			c.Score = 1.10
-			return &c, 1.10
+		if d := s.FetchIMDbTitle(ctx, kind, ids.ImdbID, nil); d != nil {
+			return &MatchCandidate{Source: "imdb", ImdbID: d.ImdbID, Kind: d.Kind,
+				Title: d.Title, OriginalTitle: d.OriginalTitle, Year: d.Year, Rating: d.Rating,
+				Overview: d.Overview, PosterURL: d.PosterURL, Score: 1.10}, 1.10
+		}
+		if ids.DoubanID == 0 {
+			return nil, 0
 		}
 	}
 	if ids.DoubanID > 0 {
@@ -370,6 +373,9 @@ func (s *Scraper) collectMultiSourceCandidates(ctx context.Context, kind, query,
 	}
 	if len(queries) > 3 {
 		queries = queries[:3]
+		if altQuery != "" && !hasHan(altQuery) && hasHan(query) {
+			queries[2] = altQuery
+		}
 	}
 
 	seen := map[string]bool{}
@@ -421,7 +427,7 @@ func (s *Scraper) collectMultiSourceCandidates(ctx context.Context, kind, query,
 			}
 			// Free IMDb Suggest API for English/ASCII queries when we still lack a strong match
 			if !hasHan(q) {
-				if _, topScore := PickBestCandidate(query, altQuery, kind, year, out); topScore < 0.85 {
+				if winner, topScore := PickBestCandidate(query, altQuery, kind, year, out); winner == nil || topScore < 0.85 || winner.PosterURL == "" {
 					addAll(s.searchIMDbSuggest(ctx, kind, q))
 				}
 			}
@@ -431,7 +437,7 @@ func (s *Scraper) collectMultiSourceCandidates(ctx context.Context, kind, query,
 			}
 		}
 		// Early exit once we already have a near-exact high-confidence hit
-		if _, topScore := PickBestCandidate(query, altQuery, kind, year, out); topScore >= 0.92 {
+		if winner, topScore := PickBestCandidate(query, altQuery, kind, year, out); winner != nil && winner.PosterURL != "" && topScore >= 0.92 {
 			break
 		}
 	}
@@ -454,11 +460,11 @@ func (s *Scraper) SearchCandidates(ctx context.Context, kind, query string, year
 			out = append(out, *c)
 		}
 	}
-	if ids.ImdbID != "" && strings.TrimSpace(s.Cfg.TmdbAPIKey) != "" {
-		if c := s.FindTMDBByIMDbID(ctx, kind, ids.ImdbID); c != nil {
-			c.Score = 1.18
-			out = append(out, *c)
+	if ids.ImdbID != "" || ids.DoubanID > 0 {
+		if c, _ := s.SmartMatch(ctx, kind, query, "", year, ids); c != nil {
+			return []MatchCandidate{*c}
 		}
+		return out
 	}
 	raw := s.collectMultiSourceCandidates(ctx, kind, query, "", year)
 	ranked := RankCandidates(query, "", kind, year, raw)

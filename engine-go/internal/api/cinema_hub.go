@@ -1955,58 +1955,50 @@ func (s *Server) registerCinemaHub() {
 			var details *scraper.RichSeriesDetails
 			var richEps []scraper.RichEpisodeDetails
 
-			// Resolve external ID using MoviePilot/Filmly-grade SmartMatch:
-			//   1. Explicit IDs (`tmdb-1061474`, `tt...`, `douban-...`, `bgm-...`) win immediately (100% accuracy!)
-			//   2. Wildcard/censored query expansion (`x球大战` -> `星球大战`, `R 瑞克和莫D` -> `瑞克和莫蒂`)
-			//   3. Multi-source scoring across TMDB + free Douban + free IMDb + free Bangumi (rejects low-confidence garbage!)
-			tmdbID := 0
-			bgmID := 0
-			doubanID := 0
-			var imdbFallback *scraper.MatchCandidate
-
+			if ctx.Err() != nil {
+				return
+			}
+			q, altQ := strings.TrimSpace(card.SearchQueryHint), strings.TrimSpace(card.AltTitleHint)
+			if q == "" {
+				q = card.Title
+			}
+			if altQ == "" && card.RootDir != "" {
+				dirTitle := renamer.CleanTitleFragment(path.Base(card.RootDir))
+				if !strings.EqualFold(dirTitle, q) {
+					altQ = dirTitle
+				}
+			}
+			ids := card.ExplicitIDs
+			tmdbID, bgmID := ids.TmdbID, ids.BangumiID
 			if card.TmdbID != nil && *card.TmdbID > 0 {
 				tmdbID = *card.TmdbID
-			} else if card.ExplicitIDs.TmdbID > 0 {
-				tmdbID = card.ExplicitIDs.TmdbID
 			}
 			if card.BangumiID != nil && *card.BangumiID > 0 {
 				bgmID = *card.BangumiID
-			} else if card.ExplicitIDs.BangumiID > 0 {
-				bgmID = card.ExplicitIDs.BangumiID
 			}
-			if card.ExplicitIDs.DoubanID > 0 {
-				doubanID = card.ExplicitIDs.DoubanID
+			if strings.TrimSpace(cfg.TmdbAPIKey) == "" {
+				tmdbID = 0
 			}
-
-			if tmdbID == 0 && bgmID == 0 && doubanID == 0 {
-				q := strings.TrimSpace(card.SearchQueryHint)
-				if q == "" {
-					q = card.Title
+			var candidate *scraper.MatchCandidate
+			if tmdbID == 0 && bgmID == 0 {
+				switch {
+				case ids.DoubanID > 0:
+					candidate = &scraper.MatchCandidate{Source: "douban", ExternalID: ids.DoubanID}
+				case ids.ImdbID != "":
+					candidate = &scraper.MatchCandidate{Source: "imdb", ImdbID: ids.ImdbID}
+				default:
+					candidate, _ = sc.SmartMatch(ctx, card.Kind, q, altQ, card.Year, ids)
 				}
-				altQ := strings.TrimSpace(card.AltTitleHint)
-				if altQ == "" && card.RootDir != "" {
-					dirTitle := renamer.CleanTitleFragment(path.Base(card.RootDir))
-					if dirTitle != "" && !strings.EqualFold(dirTitle, q) {
-						altQ = dirTitle
-					}
-				}
-				best, _ := sc.SmartMatch(ctx, card.Kind, q, altQ, card.Year, card.ExplicitIDs)
-				if best != nil {
-					switch best.Source {
+				if candidate != nil {
+					switch candidate.Source {
 					case "tmdb":
-						tmdbID = best.ExternalID
+						tmdbID = candidate.ExternalID
 					case "bangumi":
-						bgmID = best.ExternalID
-					case "douban":
-						doubanID = best.ExternalID
-					case "imdb":
-						cp := *best
-						imdbFallback = &cp
+						bgmID = candidate.ExternalID
 					}
 				}
 			}
-
-			if tmdbID > 0 && cfg.TmdbAPIKey != "" {
+			if tmdbID > 0 {
 				var dErr error
 				details, dErr = sc.FetchRichTMDBDetails(ctx, card.Kind, tmdbID)
 				if dErr != nil && firstErr == "" {
@@ -2025,25 +2017,16 @@ func (s *Server) registerCinemaHub() {
 				if dErr != nil && firstErr == "" {
 					firstErr = dErr.Error()
 				}
-			} else if doubanID > 0 {
-				var dErr error
-				details, dErr = sc.FetchRichDoubanDetails(ctx, card.Kind, doubanID)
-				if dErr != nil && firstErr == "" {
-					firstErr = dErr.Error()
-				}
-			} else if imdbFallback != nil {
-				details = &scraper.RichSeriesDetails{
-					Kind:          card.Kind,
-					Title:         imdbFallback.Title,
-					OriginalTitle: imdbFallback.OriginalTitle,
-					Year:          imdbFallback.Year,
-					Overview:      imdbFallback.Overview,
-					Rating:        imdbFallback.Rating,
-					ImdbID:        imdbFallback.ImdbID,
-					PosterURL:     imdbFallback.PosterURL,
-					BackdropURL:   imdbFallback.BackdropURL,
-					Source:        "imdb",
-				}
+			} else {
+				details = sc.KeylessDetails(ctx, card.Kind, candidate, altQ)
+			}
+			if details == nil && (tmdbID > 0 || bgmID > 0) && ctx.Err() == nil {
+				fallback := *sc
+				fallback.Cfg.TmdbAPIKey = ""
+				ids.TmdbID, ids.BangumiID = 0, 0
+				free, _ := fallback.SmartMatch(ctx, card.Kind, q, altQ, card.Year, ids)
+				details = fallback.KeylessDetails(ctx, card.Kind, free, altQ)
+				richEps = nil
 			}
 
 			if details == nil {
@@ -2076,9 +2059,13 @@ func (s *Server) registerCinemaHub() {
 		} else if len(targets) == 0 {
 			diag = "所有电影/剧集均已就绪（已复用云盘 NFO 与海报，如需强制重刮请点「强制刷新」）"
 		} else if firstErr != "" {
-			diag = "刮削源请求异常：" + firstErr + "（免 Key 豆瓣/IMDb/Bangumi 与 TMDB 均已尝试，请检查网络或代理设置）"
+			diag = "刮削源请求异常：" + firstErr + "（可检查网络或在详情页修正匹配）"
 		} else {
-			diag = "已过滤低置信度错误匹配（防止误刮）；可在详情页点击「🎯 修正匹配」搜索 TMDB / 豆瓣 / Bangumi 手动绑定"
+			diag = "已过滤低置信度错误匹配（防止误刮）；可在详情页点击「🎯 修正匹配」搜索豆瓣 / IMDb / TMDB / Bangumi 手动绑定"
+		}
+
+		if scrapedSeries > 0 && failedSeries > 0 {
+			diag += fmt.Sprintf("，另有 %d 部未匹配，可在详情页修正", failedSeries)
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2195,14 +2182,7 @@ func (s *Server) registerCinemaHub() {
 				}
 			}
 			if details == nil {
-				if cands := sc.SearchCandidates(ctx, kind, req.ImdbID, nil); len(cands) > 0 {
-					c := cands[0]
-					details = &scraper.RichSeriesDetails{
-						Kind: kind, Title: c.Title, OriginalTitle: c.OriginalTitle, Year: c.Year,
-						Overview: c.Overview, Rating: c.Rating, ImdbID: req.ImdbID,
-						PosterURL: c.PosterURL, BackdropURL: c.BackdropURL, Source: c.Source,
-					}
-				}
+				details = sc.FetchIMDbTitle(ctx, kind, req.ImdbID, nil)
 			}
 			if details == nil {
 				http.Error(w, "IMDb 绑定失败，请检查 ID 或改选豆瓣/TMDB 候选", http.StatusBadGateway)
@@ -2345,7 +2325,9 @@ func (s *Server) persistRichSeries(
 		newKey = fmt.Sprintf("tmdb:%s:%d", bucket, *details.TmdbID)
 	} else if details.BangumiID != nil && *details.BangumiID > 0 {
 		newKey = fmt.Sprintf("bgm:%d", *details.BangumiID)
-	} else if details.DoubanID != nil && *details.DoubanID > 0 {
+	} else if details.DoubanID != nil && card.ExplicitIDs.DoubanID == *details.DoubanID && *details.DoubanID > 0 {
+		// An inferred Douban ID is not stored on MediaEnrichment. Keep the
+		// filename key for such cards, so a library rebuild finds the rich row.
 		newKey = fmt.Sprintf("douban:%d", *details.DoubanID)
 	}
 

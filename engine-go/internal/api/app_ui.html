@@ -431,6 +431,8 @@
   @media (max-width: 639px) {
     .sidebar { display: none; }
     .mobile-dock { display: flex; }
+    .hub-host[data-hub=music]{bottom:calc(74px + var(--safe-bottom))}
+    .hub-host[data-hub=music] .hub-iframe{min-height:0}
     .topbar { padding: 0 10px; gap: 6px; }
     .brand-mark, .brand-title { display: none; }
     .site-select { max-width: 112px; min-width: 0; padding: 4px 6px; font-size: 12px; }
@@ -848,7 +850,7 @@
   const commonActions = ['export_config', 'import_config', 'export_diagnostics', 'restart_service', 'open_native_settings'];
   const desktopActions = ['open_mount', 'mount_disk', 'unmount_disk', 'open_native_mount', 'manage_sync', 'rebuild_index'];
   const actionsByPlatform = {
-    windows: [...desktopActions, 'open_cfapi', 'refresh_cfapi'], macos: desktopActions, ios: [], android: []
+    windows: [...desktopActions, 'open_cfapi', 'refresh_cfapi', 'music_hub_shown', 'music_hub_hidden'], macos: desktopActions, ios: [], android: []
   };
   const hubMessages = {
     cinema: ['play', 'scope_deleted', 'scraper_saved', 'cloud_files_updated'],
@@ -954,7 +956,9 @@
       } catch (_) {}
     });
   };
+  let lastMusicState=null;
   window.__glassAppMusicState = function(st) {
+    lastMusicState=st;
     const fr = state.mountedHubs.music;
     if (fr) {
       try {
@@ -1072,6 +1076,12 @@
   function switchNav(nav) {
     if(state.nav!==nav)document.getElementById('workspaceScroll').scrollTop=0;
     state.nav = nav;
+    const music=nav==='music';
+    document.getElementById('hubContainer').dataset.hub=nav;
+    if(PLATFORM==='windows' && state.musicSurface!==music){
+      state.musicSurface=music;
+      emitHost({type:'host_action',action:music?'music_hub_shown':'music_hub_hidden'});
+    }
     document.querySelectorAll('[data-nav]').forEach(btn => {
       if (btn.dataset.nav === nav) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
@@ -1126,6 +1136,9 @@
       const fr = document.createElement('iframe');
       fr.className = 'hub-iframe';
       fr.title = hub;
+      if(hub==='music')fr.addEventListener('load',()=>{
+        if(lastMusicState)window.__glassAppMusicState(lastMusicState);
+      });
       fr.src = `${pathMap[hub]}#key=${encodeURIComponent(k)}&site_id=${encodeURIComponent(SITE_ID)}&platform=${encodeURIComponent(PLATFORM)}&theme=${encodeURIComponent(state.theme)}&embedded=1`;
       box.appendChild(fr);
       state.mountedHubs[hub] = fr;

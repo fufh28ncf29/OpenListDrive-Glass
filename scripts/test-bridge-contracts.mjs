@@ -176,3 +176,14 @@ test('Windows exports diagnostics without navigating to native settings', () => 
   assert.match(winShell,/case "export_diagnostics":\s*_ = ExportDiagnosticsAsync\(\);\s*break;/);
   assert.match(winShell,/await _coordinator\.ExportDiagnosticBundleToDesktopAsync\(\)/);
 });
+
+test('Windows keeps one active playback surface and reserves native player height', () => {
+  const source = read('windows/src/OpenListDrive.App/MainWindow.xaml.cs');
+  const layout = read('windows/src/OpenListDrive.App/MainWindow.xaml');
+  assert.ok(source.includes('_immersiveReaderActive || _musicHubVisible'));
+  assert.ok(layout.includes('x:Name="AudioMiniPlayerBar" Grid.Row="1"'));
+  for(const action of ['music_hub_shown','music_hub_hidden']){
+    assert.ok(protocol('windows').nativeEnvelope({type:'host_action',action},'app'));
+    assert.equal(protocol('ios').nativeEnvelope({type:'host_action',action},'app'),null);
+  }
+});

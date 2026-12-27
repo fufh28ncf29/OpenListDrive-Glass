@@ -61,6 +61,7 @@ public sealed partial class UnifiedShellPage : Page
         VideoPlayerWindow.PlaybackClosed -= OnNativePlaybackClosed;
         _telemetryTimer?.Stop();
         _telemetryTimer = null;
+        MainWindow.Current?.SetMusicHubVisible(false);
     }
 
     public void SwitchTab(string tab)
@@ -102,11 +103,19 @@ public sealed partial class UnifiedShellPage : Page
 
     private void RetryBoot_Click(object sender, RoutedEventArgs e) => _ = InitializeUnifiedShellAsync(force: true);
 
+    private bool _lastTrackSent;
     private void PushAudioStateToWebView()
     {
         if (!_webViewReady || AppShellWebView.CoreWebView2 is null) return;
         var track = _audio.CurrentTrack;
-        if (track is null) return;
+        if (track is null)
+        {
+            if (_lastTrackSent)
+                _ = AppShellWebView.ExecuteScriptAsync("window.__glassAppMusicState?.({path:'',is_playing:false,position_ms:0,duration_ms:0})");
+            _lastTrackSent = false;
+            return;
+        }
+        _lastTrackSent = true;
         var repeatStr = _audio.RepeatMode switch
         {
             AudioRepeatMode.One => "one",
@@ -505,6 +514,11 @@ public sealed partial class UnifiedShellPage : Page
             case "rebuild_index":
                 _coordinator.StartLocalDirectoryIndexing("/");
                 _coordinator.PostInfo("已启动后台全站 SQLite 索引更新");
+                break;
+            case "music_hub_shown":
+            case "music_hub_hidden":
+                MainWindow.Current?.SetMusicHubVisible(action == "music_hub_shown");
+                if (action == "music_hub_shown") PushAudioStateToWebView();
                 break;
             case "export_diagnostics":
                 _ = ExportDiagnosticsAsync();

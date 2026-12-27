@@ -31,6 +31,10 @@
 
             <!-- Primary Unified Apple Liquid Glass 2.0 Shell Surface -->
             <Grid Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Frame x:Name="UnifiedShellFrame" />
 
                 <!-- Native Windows Utility Overlay (CFAPI/WinFsp/Sync/Immersive Book Reader) -->
@@ -66,7 +70,7 @@
                         Visibility="Collapsed"
                         VerticalAlignment="Bottom"
                         HorizontalAlignment="Right"
-                        Margin="0,0,18,86"
+                        Margin="0,0,18,8"
                         Width="400"
                         MaxHeight="420"
                         CornerRadius="20"
@@ -115,7 +119,7 @@
                 </Border>
 
                 <!-- Floating Apple Liquid Glass Continuous Audio Mini-Player Capsule -->
-                <Border x:Name="AudioMiniPlayerBar"
+                <Border x:Name="AudioMiniPlayerBar" Grid.Row="1"
                         Visibility="Collapsed"
                         VerticalAlignment="Bottom"
                         HorizontalAlignment="Stretch"

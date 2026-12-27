@@ -194,6 +194,13 @@ public sealed partial class MainWindow : Window
 
     // MARK: - Floating Liquid Glass Continuous Audio Mini-Player
 
+    private bool _musicHubVisible;
+    internal void SetMusicHubVisible(bool visible)
+    {
+        _musicHubVisible = visible;
+        RefreshAudioMiniPlayer();
+    }
+
     private void RefreshAudioMiniPlayer()
     {
         var svc = AudioPlaybackService.Shared;
@@ -208,14 +215,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_immersiveReaderActive)
+        if (_immersiveReaderActive || _musicHubVisible)
         {
+            _audioTimer.Stop();
             AudioMiniPlayerBar.Visibility = Visibility.Collapsed;
             AudioQueueDrawer.Visibility = Visibility.Collapsed;
             return;
         }
         AudioMiniPlayerBar.Visibility = Visibility.Visible;
-        ToastInfoBar.Margin = new Thickness(0, 0, 0, 92);
+        ToastInfoBar.Margin = new Thickness(0, 0, 0, 18);
         if (!_audioTimer.IsEnabled) _audioTimer.Start();
 
         MiniPlayerTitleText.Text = track.DisplayTitle;

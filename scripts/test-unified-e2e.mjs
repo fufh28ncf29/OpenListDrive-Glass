@@ -666,6 +666,8 @@ async function run() {
       assert.ok(bodyLen > 200, `Embedded ${hub} hub iframe must render full UI`);
     }
 
+    const surfaces=await page.evaluate(()=>window.__e2eBridgeLog.filter(m=>/^music_hub_/.test(m.action)).map(m=>m.action));
+    assert.deepEqual(surfaces.slice(-2),['music_hub_shown','music_hub_hidden']);
     // Verify iframe -> parent __glassHubBridge -> native bridge relay works!
     const relayOk = await page.evaluate(() => window.__glassHubBridge('cinema', { type: 'play', remote_path: '/test.mkv' }));
     assert.equal(relayOk, true, '__glassHubBridge must return true');

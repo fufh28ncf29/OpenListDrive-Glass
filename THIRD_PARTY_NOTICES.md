@@ -185,3 +185,8 @@ https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210 .
 Build recipes and sources: https://github.com/shinchiro/mpv-winbuild-cmake
 and https://github.com/mpv-player/mpv/tree/afd386480c . See the bundled
 GPLv3 and accompanying player distribution notices.
+
+## go-parse-torrent-name
+
+The cinema renamer uses the release parser from https://github.com/middelink/go-parse-torrent-name/tree/3ff4efacd4c4f1d986926da2289f428c89971594.
+The parser.go (with a slice bounds guard) and patterns.go are included in engine-go/internal/thirdparty/ptn/ with the MIT license (Copyright 2017 Pauline Middelink).

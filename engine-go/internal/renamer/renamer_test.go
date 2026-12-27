@@ -286,3 +286,16 @@ func TestRealWorldFoldersSourceDirRenameAndExplicitIDs(t *testing.T) {
 		t.Fatalf("unexpected apply result: %+v files=%v dirs=%v", res, renamedFiles, renamedDirs)
 	}
 }
+
+func TestMixedMovieReleaseNames(t *testing.T) {
+	for _, tc := range []struct{ name, cn, en, year string }{
+		{"暮光之城4：破晓（下）.The.Twilight.Saga.Breaking.Dawn.Part.2.2012.1080p.mkv", "暮光之城4：破晓下", "The Twilight Saga Breaking Dawn Part 2", "2012"},
+		{"星际穿越.Interstellar.2014.BluRay.x264.mkv", "星际穿越", "Interstellar", "2014"},
+		{"星际穿越.Interstellar.WEBRip.1080p-GROUP.mkv", "星际穿越", "Interstellar", ""},
+	} {
+		m := ParseMediaItem("/Movies", tc.name, "movie")
+		if m.SeriesName != tc.cn || m.AltTitle != tc.en || m.Year != tc.year {
+			t.Errorf("%s: %+v", tc.name, m)
+		}
+	}
+}

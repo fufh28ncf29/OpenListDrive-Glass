@@ -684,6 +684,32 @@ async function run() {
     assert.ok(navTouchH >= 44, `Tablet touch targets must be >= 44px, got ${navTouchH}`);
 
     // === TEST 3: iPhone Duo / Android Mobile Viewport (390x844) ===
+    // A feed can finish before a hidden gallery ever gets a usable width.
+    const gallery=await ctxWin.newPage();
+    gallery.on('pageerror',e=>pageErrors.push('gallery: '+e.message));
+    await gallery.route('**/v1/photos/feed?*',route=>route.fulfill({json:{
+      scopes:[{}],items:Array.from({length:80},(_,i)=>({id:String(i),name:'test.jpg',
+        aspect:i<40?1.33:1.77,is_video:i>=40,date_key:i<40?'2026-12-27':'2026-12-26',
+        month_key:'2026-12',year:2026,remote_path:'/fixture/'+i}))
+    }}));
+    await gallery.route('**/v1/photos-ui*',async route=>{
+      const response=await route.fetch();
+      const body=(await response.text()).replace('<main class="main-stage">','<main class="main-stage" style="display:none">');
+      await route.fulfill({response,body});
+    });
+    await gallery.goto(engine.baseUrl+'/v1/photos-ui#site_id=site-e2e&platform=windows');
+    await gallery.waitForFunction(()=>document.querySelector('#totalBadge')?.textContent.includes('80'));
+    await gallery.locator('.main-stage').evaluate(el=>el.style.removeProperty('display'));
+    await gallery.waitForSelector('.photo-tile');
+    for(const width of [1050,1290]){
+      await gallery.setViewportSize({width,height:760});
+      await gallery.waitForFunction(()=>{
+        const rows=Array.from(document.querySelectorAll('.justified-row'));
+        return [rows[0],rows.find(r=>r.querySelector('.tile-badge'))].every(r=>
+          r && r.children.length>2 && Math.abs(r.lastElementChild.getBoundingClientRect().right-r.getBoundingClientRect().right)<4);
+      });
+    }
+    await gallery.close();
     const ctxMob = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const mobPage = await ctxMob.newPage();
     mobPage.on('pageerror', (err) => pageErrors.push('mobile: ' + err.message));

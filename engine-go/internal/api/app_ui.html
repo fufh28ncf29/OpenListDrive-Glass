@@ -1130,6 +1130,7 @@
       box.appendChild(fr);
       state.mountedHubs[hub] = fr;
     }
+    if(hub==='photos') requestAnimationFrame(()=>state.mountedHubs.photos?.contentWindow?.__glassPhotosLayout?.());
   }
 
   // ==================== 1. FILES MODULE ====================

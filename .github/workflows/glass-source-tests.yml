@@ -1,0 +1,25 @@
+name: Glass source tests
+on:
+  push:
+    branches: [codex/glass-ux-b87]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: Test shared UI contracts
+        run: node --test scripts/test-bridge-contracts.mjs
+      - name: Test cinema engine and HTTP handlers
+        working-directory: engine-go
+        run: |
+          go mod tidy
+          go test -count=1 ./internal/scraper ./internal/renamer ./internal/api
